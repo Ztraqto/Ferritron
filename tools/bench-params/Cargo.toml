@@ -1,0 +1,13 @@
+[package]
+name = "ferritron-bench-params"
+description = "S10: framework cost with many parameters (650, as Athena-QX), performance guide A-1"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+ferritron = { workspace = true, default-features = false, features = ["alloc-check", "gpu-view"] }

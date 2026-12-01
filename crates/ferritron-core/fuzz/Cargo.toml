@@ -1,0 +1,23 @@
+# Security hardening §9.5 (2026-11-16): `cargo +nightly fuzz run state_store` (from crates/ferritron-core).
+[package]
+name = "ferritron-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ferritron-core = { path = ".." }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "state_store"
+path = "fuzz_targets/state_store.rs"
+test = false
+doc = false
+bench = false

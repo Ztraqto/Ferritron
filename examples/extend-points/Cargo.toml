@@ -1,0 +1,13 @@
+[package]
+name = "extend-points"
+description = "Ferritron example: the extension points (admit, block hook, reserved blob, background work, halt)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ferritron = { workspace = true, features = ["vst3", "clap"] }

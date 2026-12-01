@@ -1,0 +1,14 @@
+[package]
+name = "ferritron-graph"
+description = "Hybrid CPU/GPU node graph of the Ferritron audio plugin framework"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[features]
+# Shipping builds: development environment switches are not read (security hardening SC-3).
+shipping = []
+
+[dependencies]

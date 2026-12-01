@@ -1,0 +1,18 @@
+[package]
+name = "ferritron-diag"
+description = "Ferritron diagnostic reports: a PDF (with its data attached as JSON) about the computer, the host, the editor's graphics, how each instance has been processing and a plugin's self-test"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[features]
+# `Graphics::current()`: what draws the editors (ferritron-gpu-view's renderer information).
+gpu-view = ["dep:ferritron-gpu-view"]
+
+[dependencies]
+# The plugin's in-memory log (`Report::add_log`).
+ferritron-core.workspace = true
+ferritron-gpu-view = { workspace = true, optional = true }

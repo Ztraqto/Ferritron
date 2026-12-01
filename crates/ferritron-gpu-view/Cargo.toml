@@ -1,0 +1,38 @@
+[package]
+name = "ferritron-gpu-view"
+description = "GPU (wgpu) view backend of the Ferritron audio plugin framework"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[features]
+# Editors drawn with Ferritron Native Graphics (`FngEditor`, `FngAdapter`), on the GPU and,
+# when the window has no GPU, on the CPU (`cpu` backend).
+fng = ["dep:ferritron-native-graphics", "ferritron-native-graphics/cpu"]
+
+[dependencies]
+ferritron-native-graphics = { workspace = true, optional = true }
+ferritron-core.workspace = true
+# Only the backend each system's editors use (performance plan MW-8): no Vulkan or OpenGL on
+# Windows, no WebGPU. A machine without DX12/Metal gets the CPU drawing.
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl"] }
+
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["dx12"] }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["metal"] }
+
+[target.'cfg(not(any(windows, target_vendor = "apple", target_family = "wasm")))'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["vulkan"] }
+
+# Embedding in the host's window; on Linux plugins build without an editor for now.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+raw-window-handle = "0.6"
+pollster = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "objc2", "CFCGTypes"] }

@@ -1,0 +1,10 @@
+[plugin]
+id     = "dev.ferritron.examples.extend-points"
+name   = "Ferritron Extend Points"
+vendor = "Ztraqto"
+
+[build]
+formats = ["vst3", "clap"]
+
+[params]
+gain = { type = "float", range = [-60, 12], default = 0, unit = "dB" }
