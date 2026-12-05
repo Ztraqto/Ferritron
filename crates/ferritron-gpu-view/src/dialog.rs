@@ -1,4 +1,4 @@
-//! File dialogs for GPU editors (performance guide F7): the system's open and save dialogs,
+//! File dialogs for GPU editors (performance guide F7): the system's open, save and folder dialogs,
 //! shown on a thread of their own so that the editor's window keeps running (a modal dialog on
 //! the UI thread would call back into the editor while it is busy with the click that asked).
 //! The answer arrives in a [`FileRequest`] the editor looks at when it draws; the editor is
@@ -11,13 +11,15 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 /// What to ask: the title, the filters as `(name, extensions)` (`["aqp"]`; none: all files),
-/// and for a save dialog the file name to suggest.
+/// and for a save dialog the file name to suggest. `folder`: choose a folder (filters and `save`
+/// are not used then).
 #[derive(Clone, Debug, Default)]
 pub struct FileDialog {
     pub title: String,
     pub filters: Vec<(String, Vec<String>)>,
     pub name: String,
     pub save: bool,
+    pub folder: bool,
 }
 
 impl FileDialog {
@@ -27,6 +29,11 @@ impl FileDialog {
 
     pub fn save(title: &str, name: &str) -> Self {
         Self { title: title.to_string(), name: name.to_string(), save: true, ..Default::default() }
+    }
+
+    /// Choose a folder (an existing one, or one made in the dialog). Windows and macOS.
+    pub fn folder(title: &str) -> Self {
+        Self { title: title.to_string(), folder: true, ..Default::default() }
     }
 
     pub fn filter(mut self, name: &str, extensions: &[&str]) -> Self {
@@ -142,6 +149,9 @@ mod platform {
     }
 
     pub fn ask(d: &FileDialog) -> Option<PathBuf> {
+        if d.folder {
+            return folder::ask(d);
+        }
         let filters = filter_list(&d.filters);
         let title = wide(&d.title);
         let ext = d.filters.first().and_then(|f| f.1.first()).map(|e| wide(e));
@@ -182,6 +192,111 @@ mod platform {
         }
         let len = file.iter().position(|&c| c == 0).unwrap_or(file.len());
         Some(PathBuf::from(String::from_utf16_lossy(&file[..len])))
+    }
+
+    /// The folder dialog: the common item dialog (`IFileOpenDialog` with `FOS_PICKFOLDERS`), called
+    /// through its COM vtable on this (the dialog's own) thread.
+    mod folder {
+        use super::{FileDialog, GetForegroundWindow, wide};
+        use std::ffi::c_void;
+        use std::path::PathBuf;
+
+        #[repr(C)]
+        struct Guid(u32, u16, u16, [u8; 8]);
+
+        const CLSID_FILE_OPEN_DIALOG: Guid = Guid(0xdc1c_5a9c, 0xe88a, 0x4dde, [0xa5, 0xa1, 0x60, 0xf8, 0x2a, 0x20, 0xae, 0xf7]);
+        const IID_IFILE_OPEN_DIALOG: Guid = Guid(0xd57c_7288, 0xd4ad, 0x4768, [0xbe, 0x02, 0x9d, 0x96, 0x95, 0x32, 0xd9, 0x60]);
+        const COINIT_APARTMENTTHREADED: u32 = 0x2;
+        const CLSCTX_INPROC_SERVER: u32 = 0x1;
+        const FOS_NOCHANGEDIR: u32 = 0x8;
+        const FOS_PICKFOLDERS: u32 = 0x20;
+        const FOS_FORCEFILESYSTEM: u32 = 0x40;
+        const SIGDN_FILESYSPATH: u32 = 0x8005_8000;
+        // Vtable slots: IUnknown (0-2), IModalWindow::Show (3), then IFileDialog in declaration order.
+        const RELEASE: usize = 2;
+        const SHOW: usize = 3;
+        const SET_OPTIONS: usize = 9;
+        const GET_OPTIONS: usize = 10;
+        const SET_TITLE: usize = 17;
+        const GET_RESULT: usize = 20;
+        /// IShellItem::GetDisplayName.
+        const GET_DISPLAY_NAME: usize = 5;
+
+        #[link(name = "ole32")]
+        unsafe extern "system" {
+            fn CoInitializeEx(reserved: *mut c_void, coinit: u32) -> i32;
+            fn CoUninitialize();
+            fn CoCreateInstance(clsid: *const Guid, outer: *mut c_void, context: u32, iid: *const Guid, out: *mut *mut c_void) -> i32;
+            fn CoTaskMemFree(p: *mut c_void);
+        }
+
+        /// Method `index` of the COM object `this`, as the function type `F`.
+        ///
+        /// SAFETY: `this` is a live COM object, its vtable has slot `index`, and `F` is the
+        /// `extern "system"` signature of that method.
+        unsafe fn method<F: Copy>(this: *mut c_void, index: usize) -> F {
+            unsafe {
+                let vtable = *(this as *const *const *const c_void);
+                std::mem::transmute_copy::<*const c_void, F>(&*vtable.add(index))
+            }
+        }
+
+        type Release = unsafe extern "system" fn(*mut c_void) -> u32;
+
+        pub fn ask(d: &FileDialog) -> Option<PathBuf> {
+            // A thread of its own (see `ask` above): COM is this thread's to set up.
+            let init = unsafe { CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED) };
+            let mut dialog: *mut c_void = std::ptr::null_mut();
+            let created = unsafe { CoCreateInstance(&CLSID_FILE_OPEN_DIALOG, std::ptr::null_mut(), CLSCTX_INPROC_SERVER, &IID_IFILE_OPEN_DIALOG, &mut dialog) };
+            let answer = if created >= 0 && !dialog.is_null() {
+                let answer = show(dialog, d);
+                unsafe { method::<Release>(dialog, RELEASE)(dialog) };
+                answer
+            } else {
+                None
+            };
+            if init >= 0 {
+                unsafe { CoUninitialize() };
+            }
+            answer
+        }
+
+        /// Shows the dialog (an IFileOpenDialog) and reads the chosen folder.
+        fn show(dialog: *mut c_void, d: &FileDialog) -> Option<PathBuf> {
+            unsafe {
+                let mut options = 0u32;
+                method::<unsafe extern "system" fn(*mut c_void, *mut u32) -> i32>(dialog, GET_OPTIONS)(dialog, &mut options);
+                let options = options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR;
+                if method::<unsafe extern "system" fn(*mut c_void, u32) -> i32>(dialog, SET_OPTIONS)(dialog, options) < 0 {
+                    return None;
+                }
+                let title = wide(&d.title);
+                if !d.title.is_empty() {
+                    method::<unsafe extern "system" fn(*mut c_void, *const u16) -> i32>(dialog, SET_TITLE)(dialog, title.as_ptr());
+                }
+                // The host's window, which has the editor in it (as for the file dialogs).
+                if method::<unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32>(dialog, SHOW)(dialog, GetForegroundWindow()) < 0 {
+                    return None; // cancelled (or failed)
+                }
+                let mut item: *mut c_void = std::ptr::null_mut();
+                if method::<unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32>(dialog, GET_RESULT)(dialog, &mut item) < 0 || item.is_null() {
+                    return None;
+                }
+                let mut name: *mut u16 = std::ptr::null_mut();
+                let got = method::<unsafe extern "system" fn(*mut c_void, u32, *mut *mut u16) -> i32>(item, GET_DISPLAY_NAME)(item, SIGDN_FILESYSPATH, &mut name);
+                method::<Release>(item, RELEASE)(item);
+                if got < 0 || name.is_null() {
+                    return None;
+                }
+                let mut len = 0;
+                while *name.add(len) != 0 {
+                    len += 1;
+                }
+                let path = PathBuf::from(String::from_utf16_lossy(std::slice::from_raw_parts(name, len)));
+                CoTaskMemFree(name as *mut c_void);
+                Some(path)
+            }
+        }
     }
 }
 
@@ -233,22 +348,28 @@ mod platform {
         let d = job.dialog;
         let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             autoreleasepool(|_| unsafe {
-                let class = AnyClass::get(if d.save { c"NSSavePanel" } else { c"NSOpenPanel" })?;
-                let panel: *mut AnyObject = if d.save { msg_send![class, savePanel] } else { msg_send![class, openPanel] };
+                let save = d.save && !d.folder;
+                let class = AnyClass::get(if save { c"NSSavePanel" } else { c"NSOpenPanel" })?;
+                let panel: *mut AnyObject = if save { msg_send![class, savePanel] } else { msg_send![class, openPanel] };
                 let panel = panel.as_ref()?;
                 if !d.title.is_empty() {
                     let _: () = msg_send![panel, setTitle: ns_string(&d.title)];
                     let _: () = msg_send![panel, setMessage: ns_string(&d.title)];
                 }
                 let exts: Vec<&String> = d.filters.iter().flat_map(|(_, e)| e.iter()).collect();
-                if !exts.is_empty() {
+                if !exts.is_empty() && !d.folder {
                     let array: *mut AnyObject = msg_send![AnyClass::get(c"NSMutableArray")?, array];
                     for e in exts {
                         let _: () = msg_send![array, addObject: ns_string(e)];
                     }
                     let _: () = msg_send![panel, setAllowedFileTypes: array];
                 }
-                if d.save {
+                if d.folder {
+                    let _: () = msg_send![panel, setCanChooseFiles: Bool::NO];
+                    let _: () = msg_send![panel, setCanChooseDirectories: Bool::YES];
+                    let _: () = msg_send![panel, setCanCreateDirectories: Bool::YES];
+                    let _: () = msg_send![panel, setAllowsMultipleSelection: Bool::NO];
+                } else if save {
                     if !d.name.is_empty() {
                         let _: () = msg_send![panel, setNameFieldStringValue: ns_string(&d.name)];
                     }
@@ -294,6 +415,53 @@ mod tests {
         let f = filter_list(&[("Preset".into(), vec!["aqp".into()])]);
         let s = String::from_utf16_lossy(&f);
         assert_eq!(s, "Preset (*.aqp)\0*.aqp\0\0");
+    }
+
+    #[test]
+    fn a_folder_dialog_asks_for_a_folder() {
+        let d = FileDialog::folder("Export");
+        assert!(d.folder && !d.save);
+        assert_eq!(d.title, "Export");
+        assert!(!FileDialog::open("t").folder && !FileDialog::save("t", "a").folder);
+    }
+
+    /// Opens the system's folder dialog and answers it from another thread: OK (the folder it
+    /// shows), then Cancel. Needs a desktop session: `cargo test -p ferritron-gpu-view --lib --
+    /// --ignored folder_dialog_answers`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn the_folder_dialog_answers() {
+        use std::ffi::c_void;
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn FindWindowW(class: *const u16, title: *const u16) -> *mut c_void;
+            fn PostMessageW(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> i32;
+        }
+        let answer = |button: usize, title: &'static str| {
+            std::thread::spawn(move || {
+                let class: Vec<u16> = "#32770\0".encode_utf16().collect();
+                let name: Vec<u16> = format!("{title}\0").encode_utf16().collect();
+                for _ in 0..200 {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    let hwnd = unsafe { FindWindowW(class.as_ptr(), name.as_ptr()) };
+                    if !hwnd.is_null() {
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                        unsafe { PostMessageW(hwnd, 0x0111, button, 0) }; // WM_COMMAND IDOK / IDCANCEL
+                        return true;
+                    }
+                }
+                false
+            })
+        };
+        let ok = answer(1, "Ferritron folder test OK");
+        let chosen = platform::ask(&FileDialog::folder("Ferritron folder test OK"));
+        assert!(ok.join().unwrap(), "the dialog was shown");
+        let chosen = chosen.expect("OK answers the folder shown");
+        assert!(chosen.is_dir(), "{chosen:?}");
+        let cancel = answer(2, "Ferritron folder test Cancel");
+        assert_eq!(platform::ask(&FileDialog::folder("Ferritron folder test Cancel")), None);
+        assert!(cancel.join().unwrap());
     }
 
     #[test]

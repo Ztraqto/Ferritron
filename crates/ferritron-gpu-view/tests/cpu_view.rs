@@ -123,3 +123,21 @@ fn an_editor_without_a_cpu_constructor_does_not_open_without_a_gpu() {
     let ui = Ui::for_tests::<Plug>(64.0, 32.0);
     assert!(<GpuOnly as GpuEditor>::new_cpu(&ui).is_none());
 }
+
+#[test]
+fn an_editor_gives_its_own_size_limits_and_ratio() {
+    use ferritron_gpu_view::SizeLimits;
+    let ui = Ui::for_tests::<Plug>(64.0, 32.0);
+    assert_eq!(ui.size_limits(), None);
+    ui.set_size_limits(Some(SizeLimits { min: (288.0, 81.6), max: (960.0, 272.0), aspect: Some((480.0, 136.0)) }));
+    let l = ui.size_limits().unwrap();
+    assert_eq!((l.min_width, l.min_height, l.max_width, l.max_height), (288, 82, 960, 272));
+    // The ratio as whole numbers: 480 : 136 with the smaller side at 1000.
+    assert_eq!((l.aspect_width, l.aspect_height), (3529, 1000));
+    // A maximum under the minimum is raised to it; no ratio gives 0 x 0.
+    ui.set_size_limits(Some(SizeLimits { min: (500.0, 300.0), max: (400.0, 200.0), aspect: None }));
+    let l = ui.size_limits().unwrap();
+    assert_eq!((l.max_width, l.max_height, l.aspect_width, l.aspect_height), (500, 300, 0, 0));
+    ui.set_size_limits(None);
+    assert_eq!(ui.size_limits(), None);
+}

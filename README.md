@@ -843,6 +843,43 @@ if let Some(r) = level.read(&mut v) { /* r.age tells how fresh */ }
 プロジェクトを開き直したときに相手と自動でつながります。
 [examples/gain-match](examples/gain-match) を参照してください。
 
+### MegaLink: プラグインとプロセスをまたぐデータの流れ
+
+DirectLink は 1 つのポートに float 64 個までの小さな値を運びます。音声のブロックや解析データの
+ような**流れ**を運ぶには **MegaLink** を使います。録画アプリにマスターの音を渡す、別プロセスの
+解析器にサンプルを送る、といった用途です:
+
+```rust
+use ferritron::megalink::{MegaLink, as_bytes};
+
+// activate: 1 MiB は 48 kHz ステレオ f32 で約 2.7 秒分
+let link = MegaLink::open("com.example.recorder", "take 1", 1 << 20)?;
+let writer = link.writer().expect("another writer holds the channel");
+// オーディオスレッド: ブロックの 2 チャンネルを 1 つのレコードとして（つなげ直さずに）書く
+writer.write(TAG_AUDIO, &[as_bytes(left), as_bytes(right)]);
+
+// 別プロセス（録画アプリなど）
+let mut reader = MegaLink::join("com.example.recorder", "take 1")?.reader();
+let mut buf = vec![0u8; reader.max_record()];
+while let Ok(Some(rec)) = reader.read(&mut buf) { /* rec.tag, rec.time_ns, rec.seq, &buf[..rec.len] */ }
+```
+
+- チャンネルは DirectLink と同じく名前空間とチャンネル名で決まり、名前付き共有メモリの
+  リングを 1 つ持ちます（4 KiB〜1 GiB、2 の累乗。最初の利用者が決め、後から来た側は
+  `join` でその大きさを使います）。最後の利用者がいなくなると OS が解放します。
+- 書き手は 1 つです。書き込みは待たず、ロックもメモリ確保もしないので、オーディオスレッドで
+  使えます。1 つのレコードはタグ、時刻、通し番号と、リングの半分までのバイト列です。
+- 読み手はいくつでも、それぞれの速さで読めます。書き手は読み手を待ちません。リング 1 周分
+  より遅れた読み手は最新の位置へ飛び、失ったレコード数（`lost_records`）を知ります。
+  書き換えの途中のレコードを返すことはありません。
+- 時刻 `now_ns()` はマシン全体で共通の単調な時計です（Windows は `QueryPerformanceCounter`、
+  Unix は `CLOCK_MONOTONIC`）。別プロセスの映像フレームなどと時刻を合わせられます。
+- `writer.has_reader(d)` で読み手がいるかを、`link.has_writer(d)` で書き手がいるかを確かめ
+  られます。書き手のプロセスが手放さずに終わった（クラッシュした）ときは、次の `writer()`
+  がそれを置き換えます。
+- `megalink` は既定で有効な feature です（`default-features = false` のときは
+  `cargo ferritron sync` がソースを見て足します）。
+
 ### インストゥルメント
 
 `[plugin]` に `kind = "instrument"` を設定します。プラグインは音声入力の代わりにノートを

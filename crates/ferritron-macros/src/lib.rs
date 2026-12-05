@@ -63,6 +63,16 @@ fn expand(item: TokenStream, worker: Option<String>) -> Result<TokenStream, Stri
     let parallel = if manifest.parallel { "const PARALLEL: bool = true;" } else { "" };
     let process = format!("const AUTOMATION: u8 = {}; const CONTROL_BLOCK: u32 = {};", manifest.automation, manifest.control_block);
     let mcp = if manifest.mcp { "const MCP: bool = true;" } else { "" };
+    // (2.1) Parts of the core that are features: the build says what to do when one is off.
+    if manifest.mcp {
+        generated.push_str("::ferritron::__require_mcp!();\n");
+    }
+    if manifest.isolate {
+        generated.push_str("::ferritron::__require_isolation!(\"[isolation] mode = \\\"process\\\"\");\n");
+    }
+    if view.as_ref().is_some_and(|v| v.process) {
+        generated.push_str("::ferritron::__require_isolation!(\"[view] process = true\");\n");
+    }
     let quality = if manifest.quality { "const QUALITY: bool = true;" } else { "" };
     let worker = match &worker {
         Some(w) => {

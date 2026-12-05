@@ -32,6 +32,10 @@ pub trait PluginMeta {
     fn view() -> Option<&'static crate::abi::ViewApi> {
         None
     }
+    /// The limits the open editor gives itself (GPU views: `Ui::set_size_limits`).
+    fn view_limits() -> Option<&'static crate::abi::ViewLimitsApi> {
+        None
+    }
     /// `[presets.<id>]` in the project file: the factory presets.
     fn presets() -> &'static [crate::presets::Preset] {
         &[]

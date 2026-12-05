@@ -14,6 +14,9 @@
 //! outlives the plugin library). The audio thread only copies samples into
 //! capture rings, allocated when the switch is first turned on.
 
+// Without the `mcp` feature only the switch's data (`Shared`, `Tap`) remains.
+#![cfg_attr(not(feature = "mcp"), allow(unused_imports, dead_code))]
+
 use serde_json::{Value, json};
 use std::cell::UnsafeCell;
 use std::io::{BufRead, BufReader, Write};
@@ -25,6 +28,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// Default hub port on 127.0.0.1 (`FERRITRON_MCP_PORT` overrides).
+#[cfg(feature = "mcp")]
 pub const DEFAULT_PORT: u16 = 47_801;
 /// Seconds of audio kept for `capture`.
 const CAPTURE_SECONDS: f64 = 10.0;
@@ -33,6 +37,7 @@ const CAPTURE_CHANNELS: usize = 2;
 
 /// Where the hub keeps the token that plugins and bridges must present:
 /// `FERRITRON_MCP_TOKEN` (a path), else `<Ferritron data folder>/mcp-token`.
+#[cfg(feature = "mcp")]
 pub fn token_path() -> Option<PathBuf> {
     if let Some(path) = crate::util::dev_env("FERRITRON_MCP_TOKEN") {
         return Some(PathBuf::from(path));
@@ -40,6 +45,7 @@ pub fn token_path() -> Option<PathBuf> {
     crate::i18n::data_dir().map(|d| d.join("mcp-token"))
 }
 
+#[cfg(feature = "mcp")]
 pub fn port() -> u16 {
     crate::util::dev_env_str("FERRITRON_MCP_PORT").and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT)
 }
@@ -47,6 +53,7 @@ pub fn port() -> u16 {
 /// The proof that a party holds `token`, for one step of the handshake: HMAC-SHA256 over
 /// `role`, `a` and `b` (newline-separated), in lowercase hex. The token itself never crosses
 /// the connection. `role` is "hub" or "client", so a proof for one direction is not one for the other.
+#[cfg(feature = "mcp")]
 pub fn proof(token: &str, role: &str, a: &str, b: &str) -> String {
     use hmac::{Hmac, Mac};
     let mut mac = Hmac::<sha2::Sha256>::new_from_slice(token.as_bytes()).expect("HMAC takes a key of any length");
@@ -56,6 +63,7 @@ pub fn proof(token: &str, role: &str, a: &str, b: &str) -> String {
 
 /// Checks a proof from the other side. The comparison looks at every byte, so its timing
 /// does not show how many leading bytes were right.
+#[cfg(feature = "mcp")]
 pub fn verify(token: &str, role: &str, a: &str, b: &str, claimed: &str) -> bool {
     let expected = proof(token, role, a, b);
     expected.len() == claimed.len() && expected.bytes().zip(claimed.bytes()).fold(0u8, |diff, (x, y)| diff | (x ^ y)) == 0
@@ -63,6 +71,7 @@ pub fn verify(token: &str, role: &str, a: &str, b: &str, claimed: &str) -> bool 
 
 /// `bytes` random bytes from the operating system, in lowercase hex (`2 * bytes` characters).
 /// Falls back to the hasher seeds of the standard library when the system's generator fails.
+#[cfg(feature = "mcp")]
 pub fn random_hex(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
     if getrandom::fill(&mut buf).is_err() {
@@ -73,6 +82,7 @@ pub fn random_hex(bytes: usize) -> String {
 
 /// `bytes` bytes of hex from the standard library's hasher seeds, used only if the system's
 /// generator fails. Each `RandomState` is seeded from the operating system's randomness.
+#[cfg(feature = "mcp")]
 fn fallback_hex(bytes: usize) -> String {
     use std::hash::{BuildHasher, Hasher};
     let mut out = String::new();
@@ -89,6 +99,7 @@ fn fallback_hex(bytes: usize) -> String {
 
 /// A fresh 128-bit nonce from the operating system's random source, in hex
 /// (see `random_hex`). Each connection uses new ones, so a recorded proof cannot be replayed.
+#[cfg(feature = "mcp")]
 pub fn nonce() -> String {
     random_hex(16)
 }
@@ -198,6 +209,7 @@ impl Shared {
 
 /// Runs `f` while the instance is alive (holding its read lock); None once it was unregistered.
 /// Any access to the instance itself (its switch, its sample rate) goes through here.
+#[cfg(feature = "mcp")]
 fn while_alive<T>(e: &dyn Endpoint, f: impl FnOnce() -> T) -> Option<T> {
     let alive = e.shared().alive.read().unwrap_or_else(PoisonError::into_inner);
     if *alive { Some(f()) } else { None }
@@ -226,15 +238,22 @@ pub(crate) trait Endpoint: Send + Sync {
     fn set(&self, parameter: &str, value: f64) -> Result<Value, String>;
 }
 
+#[cfg(feature = "mcp")]
 struct Agent {
     endpoints: Vec<Arc<dyn Endpoint>>,
     thread: Option<(Arc<AtomicBool>, JoinHandle<()>)>,
 }
 
+#[cfg(feature = "mcp")]
 static AGENT: Mutex<Agent> = Mutex::new(Agent { endpoints: Vec::new(), thread: None });
 
 /// Registers an MCP-capable instance; starts the agent thread with the first.
 pub(crate) fn register(endpoint: Arc<dyn Endpoint>) {
+    // Without the `mcp` feature there is no agent: the switch is kept, and nothing connects.
+    #[cfg(not(feature = "mcp"))]
+    let _ = endpoint;
+    #[cfg(feature = "mcp")]
+    {
     let mut agent = AGENT.lock().unwrap_or_else(PoisonError::into_inner);
     agent.endpoints.push(endpoint);
     if agent.thread.is_none() {
@@ -244,12 +263,17 @@ pub(crate) fn register(endpoint: Arc<dyn Endpoint>) {
             agent.thread = Some((stop, thread));
         }
     }
+    }
 }
 
 /// Unregisters an instance before it is freed; the last one stops and joins the thread.
 /// Called from `destroy` (the host's thread, never the audio thread). It waits until the agent
 /// has finished any request on the instance, so the instance can be freed after it returns.
 pub(crate) fn unregister(handle: u64) {
+    #[cfg(not(feature = "mcp"))]
+    let _ = handle;
+    #[cfg(feature = "mcp")]
+    {
     // The target is found and cloned under AGENT, which is released before the write lock
     // is taken (the agent takes AGENT, then the instance's read lock, never the other way).
     if let Some(target) = endpoints().into_iter().find(|e| e.shared().handle == handle) {
@@ -264,19 +288,23 @@ pub(crate) fn unregister(handle: u64) {
         stop.store(true, Ordering::Relaxed);
         let _ = thread.join();
     }
+    }
 }
 
+#[cfg(feature = "mcp")]
 fn endpoints() -> Vec<Arc<dyn Endpoint>> {
     AGENT.lock().unwrap_or_else(PoisonError::into_inner).endpoints.clone()
 }
 
 /// The DAW this plugin runs in.
+#[cfg(feature = "mcp")]
 fn process_info() -> Value {
     let exe = std::env::current_exe().ok();
     let name = exe.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     json!({ "pid": std::process::id(), "name": name, "path": exe.map(|p| p.display().to_string()) })
 }
 
+#[cfg(feature = "mcp")]
 fn describe(e: &dyn Endpoint) -> Value {
     let (id, name, vendor) = e.identity();
     let track = e.shared().link.track_name();
@@ -284,6 +312,7 @@ fn describe(e: &dyn Endpoint) -> Value {
 }
 
 /// What one read from the hub gave.
+#[cfg(feature = "mcp")]
 #[derive(Debug, PartialEq)]
 enum HubLine {
     /// A whole request, with its newline.
@@ -296,6 +325,7 @@ enum HubLine {
 
 /// Reads up to the next newline. A read that times out keeps the bytes it already got in
 /// `pending`, so the next call completes the same line instead of starting in its middle.
+#[cfg(feature = "mcp")]
 fn read_hub_line<R: BufRead>(reader: &mut R, pending: &mut Vec<u8>) -> HubLine {
     match reader.read_until(b'\n', pending) {
         Ok(0) => HubLine::Closed,
@@ -311,6 +341,7 @@ fn read_hub_line<R: BufRead>(reader: &mut R, pending: &mut Vec<u8>) -> HubLine {
     }
 }
 
+#[cfg(feature = "mcp")]
 fn run(stop: &AtomicBool) {
     let mut link: Option<(TcpStream, BufReader<TcpStream>)> = None;
     let mut announced = String::new();
@@ -370,6 +401,7 @@ fn run(stop: &AtomicBool) {
 /// Connects to the hub and proves both ways that each holds the token: the hub's challenge must
 /// verify (so a program that merely listens on the port is refused), and our answer must verify
 /// on the hub's side. Returns None on any failure; the agent retries later.
+#[cfg(feature = "mcp")]
 fn connect() -> Option<(TcpStream, BufReader<TcpStream>)> {
     let token = std::fs::read_to_string(token_path()?).ok()?;
     let token = token.trim();
@@ -394,6 +426,7 @@ fn connect() -> Option<(TcpStream, BufReader<TcpStream>)> {
 }
 
 /// Handles one request from the hub.
+#[cfg(feature = "mcp")]
 fn serve(line: &str, enabled: &[Arc<dyn Endpoint>]) -> Value {
     let Ok(request) = serde_json::from_str::<Value>(line) else { return json!({ "type": "reply", "ok": false, "error": "bad request" }) };
     let id = request["id"].clone();
@@ -426,6 +459,7 @@ fn serve(line: &str, enabled: &[Arc<dyn Endpoint>]) -> Value {
 
 /// Writes the last `seconds` of audio before and after the plugin to WAV
 /// files and returns their paths and levels.
+#[cfg(feature = "mcp")]
 fn capture(e: &dyn Endpoint, seconds: f64) -> Result<Value, String> {
     let tap = e.shared().tap().ok_or("nothing captured yet")?;
     let frames = (seconds.clamp(0.05, CAPTURE_SECONDS) * tap.sample_rate) as usize;
@@ -444,6 +478,7 @@ fn capture(e: &dyn Endpoint, seconds: f64) -> Result<Value, String> {
 }
 
 /// Deletes the WAV files of earlier captures that are over an hour old.
+#[cfg(feature = "mcp")]
 fn remove_old_captures(dir: &std::path::Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
@@ -459,6 +494,7 @@ fn remove_old_captures(dir: &std::path::Path) {
 }
 
 /// Peak and RMS per channel, in dBFS.
+#[cfg(feature = "mcp")]
 fn levels(audio: &[Vec<f32>]) -> Value {
     let db = |v: f64| if v > 0.0 { (20.0 * v.log10() * 100.0).round() / 100.0 } else { -200.0 };
     Value::Array(
@@ -473,6 +509,7 @@ fn levels(audio: &[Vec<f32>]) -> Value {
     )
 }
 
+#[cfg(feature = "mcp")]
 fn write_wav(path: &std::path::Path, audio: &[Vec<f32>], rate: u32) -> std::io::Result<()> {
     let channels = audio.len().max(1) as u16;
     let frames = audio.first().map_or(0, Vec::len);
@@ -498,6 +535,7 @@ fn write_wav(path: &std::path::Path, audio: &[Vec<f32>], rate: u32) -> std::io::
     w.flush()
 }
 
+#[cfg(feature = "mcp")]
 #[cfg(test)]
 mod tests {
     use super::*;

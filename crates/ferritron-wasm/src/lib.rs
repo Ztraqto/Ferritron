@@ -1029,6 +1029,33 @@ mod host {
     }
 }
 
+/// How WebAssembly isolation answers each extension (checked against
+/// `ferritron_core::abi::EXTENSIONS` by a test). Each extension that is not forwarded needs
+/// calls into the guest per call; they are left out until a plugin needs them.
+pub const WASM_EXTENSIONS: &[(&std::ffi::CStr, ferritron_core::abi::Coverage)] = {
+    use ferritron_core::abi::Coverage::{Forward, Unsupported};
+    use ferritron_core::abi::*;
+    const NOT_YET: &str = "not passed to the WebAssembly guest yet";
+    &[
+        (EXT_VIEW, Unsupported("an editor cannot run inside the sandbox")),
+        (EXT_VIEW_ASPECT, Unsupported("an editor cannot run inside the sandbox")),
+        (EXT_VIEW_LIMITS, Unsupported("an editor cannot run inside the sandbox")),
+        (EXT_LATENCY, Forward),
+        (EXT_RENDER, Forward),
+        (EXT_HOST, Unsupported(NOT_YET)),
+        (EXT_EDITOR_SIZE, Unsupported("an editor cannot run inside the sandbox")),
+        (EXT_ARA, Unsupported("ARA hands the plugin pointers into the host's memory")),
+        (EXT_SLEEP, Unsupported(NOT_YET)),
+        (EXT_HOST2, Unsupported(NOT_YET)),
+        (EXT_TRACK, Unsupported(NOT_YET)),
+        (EXT_MAIN, Unsupported(NOT_YET)),
+        (EXT_LAYOUT, Unsupported(NOT_YET)),
+        (EXT_VOICES, Unsupported(NOT_YET)),
+        (EXT_ROLE, Unsupported(NOT_YET)),
+        (EXT_DESCRIBE, Unsupported(NOT_YET)),
+    ]
+};
+
 /// Defines `ferritron_plugin_entry` as the WebAssembly guest in `$wasm`
 /// (bytes, e.g. `include_bytes!`).
 #[macro_export]
@@ -1043,3 +1070,37 @@ macro_rules! wasm_plugin {
 }
 
 pub use ferritron_core::abi::PluginApi;
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use ferritron_core::abi_layout::{Target, layout};
+
+    #[test]
+    fn covers_every_extension() {
+        ferritron_core::abi::check_coverage("WebAssembly isolation", WASM_EXTENSIONS);
+    }
+
+    /// The numbers this crate writes into a guest's memory, against the ABI table (wasm32).
+    #[test]
+    fn guest_constants_match_the_wasm32_layout() {
+        let l = |c: &str| layout(c, Target::Wasm32).unwrap();
+        assert_eq!(GUEST_ABI_VERSION, ferritron_core::abi::ABI_VERSION);
+        let pd = l("ferritron_process_data");
+        assert_eq!(GUEST_PROCESS_DATA_SIZE, pd.size);
+        // `process` writes these as consecutive 4-byte words from the start of the struct.
+        let words = [
+            "size", "frames", "num_channels", "num_events", "channels", "events", "executor", "out_events", "out_capacity", "num_queues", "queues",
+            "sidechain", "transport",
+        ];
+        for (k, name) in words.iter().enumerate() {
+            assert_eq!(pd.offset(name), 4 * k, "{name}");
+        }
+        assert_eq!((pd.offset("silent_inputs"), pd.offset("num_sidechain"), pd.offset("flags")), (56, 64, 68));
+        assert_eq!(GUEST_QUEUE_SIZE, l("ferritron_param_queue").size);
+        assert_eq!(POINT_SIZE, l("ferritron_param_point").size);
+        assert_eq!(TRANSPORT_SIZE, l("ferritron_transport").size);
+        assert_eq!(l("ferritron_plugin_api").offset("get_extension"), 68);
+        assert_eq!(l("ferritron_plugin_api").offset("abi_version"), 4);
+    }
+}

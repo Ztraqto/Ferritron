@@ -126,6 +126,60 @@ static inline bool ferritron_copy_quiet(float* dst, const float* src, uint32_t n
     return ferritron_is_quiet(dst, n);
 }
 
+/* (2.1) One MIDI channel message as an event, the same in every shim and in the Rust adapters
+   (ferritron_core::abi::Event::from_midi): note on (velocity 0: note off), note off, and the other
+   channel messages 0xA0..0xE0 (poly pressure, controller, program, channel pressure, pitch bend)
+   as FERRITRON_EVENT_MIDI. Data bytes are taken as 7 bits. False for system messages (0xF0..) and
+   bytes without a status bit: the caller skips them. */
+static inline bool ferritron_event_from_midi(uint32_t offset, uint8_t b0, uint8_t b1, uint8_t b2, ferritron_event* out) {
+    const uint8_t status = b0 & 0xF0, channel = b0 & 0x0F, d1 = b1 & 0x7F, d2 = b2 & 0x7F;
+    memset(out, 0, sizeof *out);
+    out->offset = offset;
+    if (status == 0x90 || status == 0x80) {
+        out->type = status == 0x90 && d2 > 0 ? FERRITRON_EVENT_NOTE_ON : FERRITRON_EVENT_NOTE_OFF;
+        out->data.note.note_id = -1;
+        out->data.note.channel = channel;
+        out->data.note.key = d1;
+        out->data.note.velocity = (float)d2 / 127.0f;
+        return true;
+    }
+    if (status >= 0xA0 && status <= 0xE0) {
+        out->type = FERRITRON_EVENT_MIDI;
+        out->data.midi.status = status;
+        out->data.midi.channel = channel;
+        out->data.midi.data1 = d1;
+        out->data.midi.data2 = d2;
+        return true;
+    }
+    return false;
+}
+
+/* (2.1) An event as a MIDI channel message: notes and FERRITRON_EVENT_MIDI; false for others.
+   Velocity is rounded to 0..127 (a note on keeps at least 1, as 0 would mean note off). Returns
+   the message length in `*len`: 2 for program change and channel pressure, else 3. */
+static inline bool ferritron_event_to_midi(const ferritron_event* e, uint8_t out[3], uint32_t* len) {
+    if (e->type == FERRITRON_EVENT_NOTE_ON || e->type == FERRITRON_EVENT_NOTE_OFF) {
+        const float v = e->data.note.velocity;
+        int vel = v != v ? 0 : v <= 0.0f ? 0 : v >= 1.0f ? 127 : (int)(v * 127.0f + 0.5f);
+        if (e->type == FERRITRON_EVENT_NOTE_ON && vel == 0) vel = 1;
+        out[0] = (uint8_t)((e->type == FERRITRON_EVENT_NOTE_ON ? 0x90 : 0x80) | (e->data.note.channel & 0x0F));
+        out[1] = (uint8_t)(e->data.note.key & 0x7F);
+        out[2] = (uint8_t)vel;
+        *len = 3;
+        return true;
+    }
+    if (e->type == FERRITRON_EVENT_MIDI) {
+        const uint8_t status = e->data.midi.status & 0xF0;
+        if (status < 0x80 || status > 0xE0) return false;
+        out[0] = (uint8_t)(status | (e->data.midi.channel & 0x0F));
+        out[1] = e->data.midi.data1 & 0x7F;
+        out[2] = e->data.midi.data2 & 0x7F;
+        *len = status == 0xC0 || status == 0xD0 ? 2 : 3;
+        return true;
+    }
+    return false;
+}
+
 #ifdef __cplusplus
 }
 #endif

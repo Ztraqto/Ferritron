@@ -331,15 +331,13 @@ fn midi_events(me: &mut Instance, frames: u32) {
             // Two-byte messages (program change, channel pressure) are read as two bytes.
             let len = (event.body.size as usize).min(3);
             let bytes = unsafe { std::slice::from_raw_parts(data, len) };
-            let (status, channel) = (bytes[0] & 0xf0, (bytes[0] & 0x0f) as i16);
             let at = (event.frames.max(0) as u32).min(frames.saturating_sub(1));
-            let data2 = bytes.get(2).copied().unwrap_or(0);
-            match status {
-                0x90 if len == 3 && data2 > 0 => me.events.push(Event::note(at, true, bytes[1] as i16, channel, data2 as f32 / 127.0, -1)),
-                0x80 | 0x90 if len == 3 => me.events.push(Event::note(at, false, bytes[1] as i16, channel, data2 as f32 / 127.0, -1)),
-                // Controllers, pressure, pitch bend, program changes.
-                0xA0..=0xE0 => me.events.push(Event::midi(at, status, channel as u8, bytes[1], data2)),
-                _ => {}
+            // Notes need all three bytes; the conversion is the one every shim uses.
+            let note = matches!(bytes[0] & 0xf0, 0x80 | 0x90);
+            if (!note || len == 3)
+                && let Some(e) = Event::from_midi(at, [bytes[0], bytes[1], bytes.get(2).copied().unwrap_or(0)])
+            {
+                me.events.push(e);
             }
         }
         // Events are padded to 8 bytes.

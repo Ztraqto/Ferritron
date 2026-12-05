@@ -15,7 +15,23 @@ shipping = ["ferritron-core/shipping", "ferritron-dsp?/shipping", "ferritron-vst
 # Formats are chosen per plugin (performance plan BL-2): list them in the plugin's dependency
 # (`features = ["vst3", "clap"]`), or in the project file's `[build] formats` and let
 # `cargo ferritron sync` write them. Ferritron 2.0.0 betas had every format on by default.
-default = ["dsp"]
+default = ["dsp", "mcp", "directlink", "megalink", "share", "isolation", "hot-reload"]
+# (2.1) Parts of the core a plugin can leave out (with `default-features = false`). On by default,
+# as in 2.0. `cargo ferritron sync` turns on the ones the project file and the sources use, and
+# the build stops with a message when the project file needs one that is off.
+# The AI Access switch's agent (`[mcp]`).
+mcp = ["ferritron-core/mcp"]
+# `ferritron::directlink`: plugins talking to each other.
+directlink = ["ferritron-core/directlink"]
+# `ferritron::megalink`: streams of data between plugins and processes.
+megalink = ["ferritron-core/megalink"]
+# `ferritron::share`: resources shared between instances and processes.
+share = ["ferritron-core/share"]
+# Process isolation (`[isolation] mode = "process"`) and editors in their own process
+# (`[view] process = true`).
+isolation = ["ferritron-core/isolation"]
+# Hot reload of `cargo ferritron bundle --dev` (debug builds; `bundle --dev` turns it on).
+hot-reload = ["ferritron-core/hot-reload"]
 # DSP building blocks (SIMD, filters, delay lines, smoothers): `ferritron::dsp`.
 dsp = ["dep:ferritron-dsp"]
 vst3 = ["dep:ferritron-vst3"]

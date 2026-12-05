@@ -205,34 +205,7 @@ impl Port {
 
 /// A monotonic clock shared by all processes of the machine.
 fn now_ns() -> u64 {
-    #[cfg(windows)]
-    {
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn QueryPerformanceCounter(count: *mut i64) -> i32;
-            fn QueryPerformanceFrequency(freq: *mut i64) -> i32;
-        }
-        let (mut count, mut freq) = (0i64, 0i64);
-        unsafe {
-            QueryPerformanceCounter(&mut count);
-            QueryPerformanceFrequency(&mut freq);
-        }
-        (count as u128 * 1_000_000_000 / freq.max(1) as u128) as u64
-    }
-    #[cfg(unix)]
-    {
-        #[repr(C)]
-        struct Timespec {
-            sec: i64,
-            nsec: i64,
-        }
-        unsafe extern "C" {
-            fn clock_gettime(clock: i32, ts: *mut Timespec) -> i32;
-        }
-        let mut ts = Timespec { sec: 0, nsec: 0 };
-        unsafe { clock_gettime(1, &mut ts) }; // CLOCK_MONOTONIC
-        ts.sec as u64 * 1_000_000_000 + ts.nsec as u64
-    }
+    crate::shmem::clock_ns()
 }
 
 #[cfg(test)]

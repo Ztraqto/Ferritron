@@ -53,9 +53,45 @@ pub(crate) struct RuntimeApi {
     /// The host's Audio Workgroup (`os_workgroup_t`, macOS) the workers
     /// join, or null. Retained while in use. Any thread.
     set_workgroup: unsafe extern "C" fn(*mut c_void),
+    /// (v2, 2.1) The vendor key of the library that owns this Runtime ([`vendor_key`]). Libraries
+    /// share a Runtime only with libraries of the same vendor: a plugin is never slowed down or
+    /// taken down by another vendor's plugin, or by another vendor's Ferritron version.
+    vendor: unsafe extern "C" fn() -> u64,
 }
 
-const RUNTIME_VERSION: u32 = 1;
+/// This library's vendor key: FNV-1a of the plugin's vendor name (0 until the plugin is known).
+static VENDOR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// FNV-1a, never 0.
+fn vendor_hash(vendor: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in vendor.as_bytes() {
+        h = (h ^ *b as u64).wrapping_mul(0x100_0000_01b3);
+    }
+    h.max(1)
+}
+
+/// Tells the Runtime lookup which vendor this library belongs to (the plugin's `vendor` from the
+/// project file). Called before the first lookup: when an instance is created, and by the hot
+/// reload proxy. The first call wins.
+pub(crate) fn set_vendor(vendor: &str) {
+    let _ = VENDOR.compare_exchange(0, vendor_hash(vendor), std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// The vendor key this library looks for: its plugin's vendor, or a key of its own when the
+/// plugin is not known yet (then it shares with no one).
+fn vendor_key() -> u64 {
+    let v = VENDOR.load(std::sync::atomic::Ordering::SeqCst);
+    if v != 0 { v } else { vendor_hash(&format!("ferritron-unknown-{:p}", &VENDOR)) }
+}
+
+unsafe extern "C" fn local_vendor() -> u64 {
+    vendor_key()
+}
+
+/// 2 (2.1): the Runtime has a vendor key and is shared per vendor. Libraries of 2.0 look for
+/// version 1 only, so they and 2.1 libraries never share a Runtime.
+const RUNTIME_VERSION: u32 = 2;
 
 static LOCAL_RUNTIME: RuntimeApi = RuntimeApi {
     struct_size: size_of::<RuntimeApi>() as u32,
@@ -64,6 +100,7 @@ static LOCAL_RUNTIME: RuntimeApi = RuntimeApi {
     release: local_release,
     run: local_run,
     set_workgroup: local_set_workgroup,
+    vendor: local_vendor,
 };
 
 static RUNTIME: OnceLock<&'static RuntimeApi> = OnceLock::new();
@@ -72,8 +109,8 @@ static RUNTIME: OnceLock<&'static RuntimeApi> = OnceLock::new();
 /// resolved). Only reachable in-process (GetProcAddress); see `sys::find_or_publish` (Windows).
 #[cfg(windows)]
 #[unsafe(no_mangle)]
-pub extern "C" fn ferritron_runtime_v1() -> *const c_void {
-    const _: () = assert!(RUNTIME_VERSION == 1, "rename the export with the version");
+pub extern "C" fn ferritron_runtime_v2() -> *const c_void {
+    const _: () = assert!(RUNTIME_VERSION == 2, "rename the export with the version");
     RUNTIME.get().map_or(std::ptr::null(), |api| *api as *const RuntimeApi as *const c_void)
 }
 
@@ -85,7 +122,7 @@ fn runtime() -> &'static RuntimeApi {
 /// Makes sure the process has a Runtime, without starting any threads. The
 /// hot reload proxy calls this so the library the host loaded (which lives
 /// as long as the plugin is in use) owns it, not a temporary copy.
-#[cfg_attr(not(all(any(windows, unix), debug_assertions)), allow(dead_code))]
+#[cfg_attr(not(all(feature = "hot-reload", any(windows, unix), debug_assertions)), allow(dead_code))]
 pub(crate) fn register() {
     runtime();
 }
@@ -401,7 +438,7 @@ mod sys {
     }
 
     /// Security hardening F-1 (2026-11-16): the Runtime is found among the modules LOADED IN THIS PROCESS, through
-    /// their exported `ferritron_runtime_v1` (GetProcAddress) — no named mutex or shared memory that another
+    /// their exported `ferritron_runtime_v2` (GetProcAddress) — no named mutex or shared memory that another
     /// process of the same logon session could create first to hang the host (an INFINITE wait) or to plant a
     /// pointer we would call. Whatever an export returns is accepted only if it and its `run` entry lie in a loaded
     /// image, and its version matches. Without one, this library's own Runtime is used (and offered to the others).
@@ -428,7 +465,7 @@ mod sys {
             if module.is_null() || module == own {
                 continue;
             }
-            let entry = unsafe { GetProcAddress(module, c"ferritron_runtime_v1".as_ptr() as *const u8) };
+            let entry = unsafe { GetProcAddress(module, c"ferritron_runtime_v2".as_ptr() as *const u8) };
             if entry.is_null() || !in_image(entry) {
                 continue;
             }
@@ -439,6 +476,10 @@ mod sys {
             }
             let found = unsafe { &*api };
             if found.version != RUNTIME_VERSION || (found.struct_size as usize) < size_of::<RuntimeApi>() || !in_image(found.run as *const c_void) {
+                continue;
+            }
+            // Another vendor's Runtime is not ours to use.
+            if !in_image(found.vendor as *const c_void) || unsafe { (found.vendor)() } != super::vendor_key() {
                 continue;
             }
             // Keep the owner's code loaded for as long as we may call into it.
@@ -493,15 +534,18 @@ mod sys {
         }
         let api = unsafe { &*api };
         api.version == RUNTIME_VERSION
-            && api.struct_size as usize >= size_of::<usize>() * 4
+            && api.struct_size as usize >= size_of::<RuntimeApi>()
             && unsafe { libc::dladdr(api.run as *const c_void, &mut info) } != 0
+            && unsafe { libc::dladdr(api.vendor as *const c_void, &mut info) } != 0
+            && unsafe { (api.vendor)() } == super::vendor_key()
     }
 
     /// Looks up the process's Runtime in a process-local named shared memory
     /// slot, claiming it for `local` when it is empty. The publishing library
     /// pins itself so the code others call into stays loaded.
     pub fn find_or_publish(local: &'static RuntimeApi) -> &'static RuntimeApi {
-        let key = format!("v{RUNTIME_VERSION}-{}", std::process::id());
+        // One slot per vendor: libraries of other vendors never see this one.
+        let key = format!("v{RUNTIME_VERSION}-{:016x}-{}", super::vendor_key(), std::process::id());
         let Ok(map) = crate::shmem::Mapping::open(&crate::shmem::name_for("runtime", &key), size_of::<usize>()) else {
             return local;
         };
@@ -683,6 +727,23 @@ mod tests {
 
     // The pool is global; run the pool tests one at a time.
     static SERIAL: Mutex<()> = Mutex::new(());
+
+    /// 2.1: Runtimes are shared per vendor. Keys differ between vendors, are never 0 (0 means
+    /// "not known yet"), and the table carries this library's key.
+    #[test]
+    fn runtime_vendor_keys() {
+        assert_ne!(vendor_hash("Ztraqto"), vendor_hash("Other Audio"));
+        assert_eq!(vendor_hash("Ztraqto"), vendor_hash("Ztraqto"));
+        assert_ne!(vendor_hash(""), 0);
+        // Other tests of this process may have created instances (which set the vendor) first.
+        set_vendor("Ztraqto");
+        let first = vendor_key();
+        set_vendor("Someone Else"); // the first call wins
+        assert_eq!(vendor_key(), first);
+        assert_ne!(first, vendor_hash("Someone Else"));
+        assert_eq!(unsafe { (LOCAL_RUNTIME.vendor)() }, first);
+        assert_eq!(LOCAL_RUNTIME.version, 2);
+    }
 
     /// F-1: a named mutex held by someone else and a planted shared-memory pointer (the objects the old lookup
     /// used) neither block the lookup nor get called.

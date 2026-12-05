@@ -173,6 +173,10 @@ pub const EXT_VIEW: &std::ffi::CStr = c"ferritron.view.v1";
 /// (2.0) The editor keeps the width : height of its default size when resized
 /// (`[view] keep_aspect`): the `ViewApi` whose `width` and `height` give it; NULL otherwise.
 pub const EXT_VIEW_ASPECT: &std::ffi::CStr = c"ferritron.view-aspect.v1";
+/// (2.1) The open editor's own resize limits and ratio, which it may change while it runs
+/// (`Ui::set_size_limits`): a [`ViewLimitsApi`]. They take the place of the `ViewApi` limits and
+/// of `EXT_VIEW_ASPECT` while the editor gives them; NULL where editors cannot.
+pub const EXT_VIEW_LIMITS: &std::ffi::CStr = c"ferritron.view-limits.v1";
 pub const EXT_LATENCY: &std::ffi::CStr = c"ferritron.latency.v1";
 pub const EXT_RENDER: &std::ffi::CStr = c"ferritron.render.v1";
 pub const EXT_HOST: &std::ffi::CStr = c"ferritron.host.v1";
@@ -187,6 +191,51 @@ pub const EXT_LAYOUT: &std::ffi::CStr = c"ferritron.layout.v1";
 pub const EXT_VOICES: &std::ffi::CStr = c"ferritron.voices.v1";
 /// (2.0, audit fix f4) `ferritron_role_api`: marks an instance as the controller copy of a `[vst3] controller_id` plugin.
 pub const EXT_ROLE: &std::ffi::CStr = c"ferritron.role.v1";
+
+/// Every extension of this ABI. A test checks that it names every `EXT_*` constant of this
+/// file, and that each path that stands between a shim and the plugin (the hot-reload proxy,
+/// process isolation, WebAssembly isolation) says how it answers each one ([`Coverage`]).
+/// A new extension therefore cannot be forgotten by one of them.
+pub const EXTENSIONS: &[&std::ffi::CStr] = &[
+    EXT_VIEW,
+    EXT_VIEW_ASPECT,
+    EXT_VIEW_LIMITS,
+    EXT_LATENCY,
+    EXT_RENDER,
+    EXT_HOST,
+    EXT_EDITOR_SIZE,
+    EXT_ARA,
+    EXT_SLEEP,
+    EXT_HOST2,
+    EXT_TRACK,
+    EXT_MAIN,
+    EXT_LAYOUT,
+    EXT_VOICES,
+    EXT_ROLE,
+    EXT_DESCRIBE,
+];
+
+/// How a path between a shim and the plugin answers an extension.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Coverage {
+    /// Offered whenever the plugin offers it, with calls passed on to the plugin.
+    Forward,
+    /// Not offered on this path, for the reason given (documented, not forgotten).
+    Unsupported(&'static str),
+}
+
+/// Checks a path's list against [`EXTENSIONS`]: every extension exactly once, nothing else.
+/// For tests of the paths (here and in `ferritron-wasm`).
+pub fn check_coverage(path: &str, list: &[(&std::ffi::CStr, Coverage)]) {
+    for id in EXTENSIONS {
+        let n = list.iter().filter(|(e, _)| e == id).count();
+        assert_eq!(n, 1, "{path}: {id:?} is listed {n} times (must be once, as Forward or Unsupported with a reason)");
+    }
+    for (id, _) in list {
+        assert!(EXTENSIONS.contains(id), "{path}: {id:?} is not an extension of the ABI");
+    }
+}
+
 /// One point of a [`ParamQueue`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -209,6 +258,27 @@ pub struct ParamQueue {
 /// How many queues one block may pass (more: the shim sets the others' last values with
 /// `set_param` before the block).
 pub const MAX_PARAM_QUEUES: usize = 256;
+
+/// `ferritron_view_limits`: an open editor's resize limits in logical pixels, and the
+/// width : height it keeps (`aspect_width` and `aspect_height` 0: none).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ViewLimits {
+    pub min_width: u32,
+    pub min_height: u32,
+    pub max_width: u32,
+    pub max_height: u32,
+    pub aspect_width: u32,
+    pub aspect_height: u32,
+}
+
+/// `ferritron_view_limits_api` (`ferritron.view-limits.v1`).
+#[repr(C)]
+pub struct ViewLimitsApi {
+    /// Writes the limits of `view` (what `ViewApi::open` returned) to `out`; false while the
+    /// editor gives none (the `ViewApi` limits apply then). `main`
+    pub get: unsafe extern "C" fn(view: *mut c_void, out: *mut ViewLimits) -> bool,
+}
 
 /// `ferritron_voices_api` (`ferritron.voices.v1`); offered only when `Process::VOICES > 0`.
 #[repr(C)]
@@ -736,6 +806,8 @@ pub(crate) unsafe extern "C" fn get_extension<P: Process + PluginMeta>(id: *cons
         Some(view) if id == EXT_VIEW => crate::isolation::editor(view, P::VIEW_PROCESS),
         Some(view) if id == EXT_VIEW_ASPECT && P::VIEW_KEEP_ASPECT => view as *const ViewApi as *const c_void,
         Some(_) if id == EXT_EDITOR_SIZE => &Latency::<P>::EDITOR_SIZE as *const EditorSizeApi as *const c_void,
+        // An editor in a process of its own hands the shim a remote view: its limits stay there.
+        Some(_) if id == EXT_VIEW_LIMITS && !P::VIEW_PROCESS => P::view_limits().map_or(std::ptr::null(), |l| l as *const ViewLimitsApi as *const c_void),
         _ => std::ptr::null(),
     }
 }
@@ -1219,6 +1291,8 @@ impl<P: Process + PluginMeta> crate::mcp::Endpoint for Endpoint<P> {
 }
 
 pub(crate) unsafe extern "C" fn create<P: Process + PluginMeta>() -> *mut c_void {
+    // 2.1: the shared Runtime is looked up per vendor; say which vendor this library is.
+    crate::parallel::set_vendor(P::INFO.vendor);
     // PX-1, PX-10: asked once per process; a halted plugin makes no new instance.
     if !crate::extend::admitted(P::admit, P::INFO.id) {
         return std::ptr::null_mut();
@@ -1560,6 +1634,49 @@ impl Event {
     /// The voice of a note ended (`EVENT_NOTE_END`, plugin to host).
     pub fn note_end(offset: u32, note_id: i32, channel: i16, key: i16) -> Self {
         Self { offset, kind: EVENT_NOTE_END, data: EventData { note: NoteData { note_id, channel, key, velocity: 0.0 } } }
+    }
+
+    /// (2.1) One MIDI channel message as an event, the same as `ferritron_event_from_midi` in
+    /// `ferritron_events.h` (a test compares the two on every input): note on (velocity 0: note
+    /// off), note off, and the other channel messages 0xA0..0xE0 as `EVENT_MIDI`. Data bytes are
+    /// taken as 7 bits. `None` for system messages and bytes without a status bit.
+    pub fn from_midi(offset: u32, bytes: [u8; 3]) -> Option<Self> {
+        let (status, channel, d1, d2) = (bytes[0] & 0xF0, bytes[0] & 0x0F, bytes[1] & 0x7F, bytes[2] & 0x7F);
+        match status {
+            0x80 | 0x90 => Some(Self::note(offset, status == 0x90 && d2 > 0, d1 as i16, channel as i16, d2 as f32 / 127.0, -1)),
+            0xA0..=0xE0 => Some(Self::midi(offset, status, channel, d1, d2)),
+            _ => None,
+        }
+    }
+
+    /// (2.1) The event as a MIDI channel message and its length (2 for program change and
+    /// channel pressure, else 3), the same as `ferritron_event_to_midi`: notes (velocity rounded
+    /// to 0..127; a note on keeps at least 1) and `EVENT_MIDI`. `None` for other events.
+    pub fn to_midi(&self) -> Option<([u8; 3], usize)> {
+        match self.kind {
+            EVENT_NOTE_ON | EVENT_NOTE_OFF => {
+                // SAFETY: notes carry `NoteData`.
+                let n = unsafe { self.data.note };
+                let v = n.velocity;
+                let mut vel = if v.is_nan() || v <= 0.0 { 0 } else if v >= 1.0 { 127 } else { (v * 127.0 + 0.5) as u8 };
+                let on = self.kind == EVENT_NOTE_ON;
+                if on && vel == 0 {
+                    vel = 1;
+                }
+                Some(([if on { 0x90 } else { 0x80 } | (n.channel as u8 & 0x0F), n.key as u8 & 0x7F, vel], 3))
+            }
+            EVENT_MIDI => {
+                // SAFETY: `EVENT_MIDI` carries `MidiData`.
+                let m = unsafe { self.data.midi };
+                let status = m.status & 0xF0;
+                if !(0x80..=0xE0).contains(&status) {
+                    return None;
+                }
+                let len = if status == 0xC0 || status == 0xD0 { 2 } else { 3 };
+                Some(([status | (m.channel & 0x0F), m.data1 & 0x7F, m.data2 & 0x7F], len))
+            }
+            _ => None,
+        }
     }
 }
 
@@ -3368,6 +3485,36 @@ mod tests {
         assert_eq!(size_of::<PluginInfoC>(), 176);
         assert_eq!(size_of::<PluginApi>(), 144);
         assert_eq!(size_of::<crate::transport::TransportC>(), 56);
+    }
+
+    /// `EXTENSIONS` names every `EXT_*` constant of this file, and the C header defines each id.
+    #[test]
+    fn extensions_list_every_ext_constant() {
+        let source = include_str!("abi.rs");
+        let header = include_str!("../include/ferritron_abi.h");
+        let mut declared = Vec::new();
+        for line in source.lines() {
+            if let Some(rest) = line.strip_prefix("pub const EXT_")
+                && let Some((_, value)) = rest.split_once("c\"")
+            {
+                declared.push(value.trim_end_matches(['"', ';']).to_string());
+            }
+        }
+        let listed: Vec<String> = EXTENSIONS.iter().map(|e| e.to_str().unwrap().to_string()).collect();
+        for id in &declared {
+            assert!(listed.contains(id), "EXT constant {id} is missing from abi::EXTENSIONS");
+            assert!(header.contains(&format!("\"{id}\"")), "ferritron_abi.h does not define {id}");
+        }
+        assert_eq!(declared.len(), listed.len(), "abi::EXTENSIONS lists something that is not an EXT constant");
+    }
+
+    /// Every path between a shim and the plugin says how it answers every extension.
+    #[test]
+    fn every_path_covers_every_extension() {
+        #[cfg(all(feature = "hot-reload", any(windows, unix), debug_assertions))]
+        check_coverage("hot-reload proxy", crate::reload::PROXY_EXTENSIONS);
+        #[cfg(all(feature = "isolation", any(windows, unix)))]
+        check_coverage("process isolation", crate::isolation::ISOLATION_EXTENSIONS);
     }
 }
 

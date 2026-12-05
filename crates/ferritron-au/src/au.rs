@@ -14,8 +14,8 @@
 
 use crate::sys::*;
 use ferritron_core::abi::{
-    EVENT_MIDI, EVENT_NOTE_OFF, EVENT_NOTE_ON, EVENT_PARAM, EXT_EDITOR_SIZE, EXT_HOST, EXT_LATENCY, EXT_RENDER, EXT_VIEW, EditorSizeApi,
-    Event, EventData, HostApi, LatencyApi, NoteData, ParamData, ParamInfoC, PluginApi, RenderApi, ViewApi,
+    EVENT_MIDI, EVENT_PARAM, EXT_EDITOR_SIZE, EXT_HOST, EXT_LATENCY, EXT_RENDER, EXT_VIEW, EditorSizeApi,
+    Event, EventData, HostApi, LatencyApi, ParamData, ParamInfoC, PluginApi, RenderApi, ViewApi,
 };
 use std::cell::UnsafeCell;
 use std::collections::HashSet;
@@ -967,21 +967,12 @@ impl Unit {
         }
     }
 
+    /// Notes (velocity 0: note off), controllers, pressure, pitch bend and program changes, by
+    /// the conversion every shim uses.
     fn midi(&self, status: u32, data1: u32, data2: u32, offset: u32) {
-        let status_byte = status;
-        let kind = match status & 0xF0 {
-            0x90 if data2 > 0 => EVENT_NOTE_ON,
-            0x80 | 0x90 => EVENT_NOTE_OFF,
-            // Controllers, pressure, pitch bend, program changes.
-            status @ (0xA0..=0xE0) => {
-                let m = ferritron_core::abi::MidiData { status: status as u8, channel: (status_byte & 0x0F) as u8, data1: (data1 & 0x7F) as u8, data2: (data2 & 0x7F) as u8 };
-                self.events.push(Event { offset, kind: ferritron_core::abi::EVENT_MIDI, data: EventData { midi: m } });
-                return;
-            }
-            _ => return,
-        };
-        let note = NoteData { note_id: -1, channel: (status & 0x0F) as i16, key: (data1 & 0x7F) as i16, velocity: (data2 & 0x7F) as f32 / 127.0 };
-        self.events.push(Event { offset, kind, data: EventData { note } });
+        if let Some(event) = Event::from_midi(offset, [status as u8, data1 as u8, data2 as u8]) {
+            self.events.push(event);
+        }
     }
 }
 

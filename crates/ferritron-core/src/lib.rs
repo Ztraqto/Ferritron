@@ -4,18 +4,23 @@
 //! (VST3, CLAP, AU, ...) translate between these types and the host.
 
 pub mod abi;
+pub mod abi_layout;
 #[cfg(any(windows, unix))]
 pub mod companion;
 mod audio;
 mod describe;
 pub mod display;
-#[cfg(any(windows, unix))]
+#[cfg(all(feature = "directlink", any(windows, unix)))]
 pub mod directlink;
 pub mod i18n;
 pub mod log;
-#[cfg(any(windows, unix))]
+#[cfg(all(feature = "megalink", any(windows, unix)))]
+pub mod megalink;
+#[cfg(all(feature = "share", any(windows, unix)))]
 pub mod share;
 #[cfg(any(windows, unix))]
+// Used by `directlink`, `megalink` and `share`, and by the Runtime lookup on Unix.
+#[cfg_attr(not(any(feature = "directlink", feature = "megalink", feature = "share", unix)), allow(dead_code))]
 mod shmem;
 #[cfg(any(windows, unix))]
 pub mod mcp;

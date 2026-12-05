@@ -52,7 +52,7 @@
 #![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code, clippy::extra_unused_type_parameters))]
 
 use ferritron_core::__private::PluginMeta;
-use ferritron_core::abi::{ViewApi, ViewHost};
+use ferritron_core::abi::{ViewApi, ViewHost, ViewLimits, ViewLimitsApi};
 use ferritron_core::{InstanceHandle, InstanceId, ParamInfo, ParamSet, Process, TrackInfo};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -420,6 +420,8 @@ pub struct Ui {
     test_screen: Cell<Option<([f64; 4], [f64; 4])>>,
     /// Set for a `Ui` made by [`Ui::for_instance`]: what its host callbacks reach.
     peer: Option<Box<PeerCtx>>,
+    /// The limits the editor gave itself ([`set_size_limits`](Ui::set_size_limits)), logical.
+    size_limits: Cell<Option<ViewLimits>>,
 }
 
 /// The other instance a [`Ui::for_instance`] `Ui` works on, and its parameters by ID.
@@ -535,6 +537,7 @@ impl Ui {
             track_screen: Cell::new(false),
             last_screen: Cell::new(None),
             test_screen: Cell::new(None),
+            size_limits: Cell::new(None),
             peer: None,
         }
         .with_streams()
@@ -690,6 +693,7 @@ impl Ui {
             track_screen: Cell::new(false),
             last_screen: Cell::new(None),
             test_screen: Cell::new(None),
+            size_limits: Cell::new(None),
             peer: Some(peer),
         })
     }
@@ -888,7 +892,7 @@ impl Ui {
         self.cursor.get()
     }
 
-    /// Shows the system's file dialog (open or save, see [`FileDialog`]) without blocking the
+    /// Shows the system's file dialog (open, save or folder, see [`FileDialog`]) without blocking the
     /// editor: the answer arrives in the returned request, and the editor is redrawn then, so
     /// it can look at [`FileRequest::take`] when it draws.
     pub fn file_dialog(&self, dialog: FileDialog) -> FileRequest {
@@ -1049,6 +1053,40 @@ impl Ui {
     }
 
     /// The user's language, e.g. `"ja"`.
+    /// The editor's own resize limits from now on, in place of the `[view]` ones: what the
+    /// user can drag the window to, and the width : height it keeps (`None`: none), e.g. a
+    /// compact layout that only scales. `None` goes back to the `[view]` limits.
+    ///
+    /// Set them before [`request_resize`](Self::request_resize) to a size outside the old
+    /// limits: the host checks the size it is asked for against them. VST3, CLAP and the
+    /// standalone window follow them; an editor in a process of its own (`[view] process`) and
+    /// Audio Units keep the `[view]` limits.
+    pub fn set_size_limits(&self, limits: Option<SizeLimits>) {
+        self.size_limits.set(limits.map(|l| {
+            let px = |v: f64| v.round().clamp(1.0, 16_384.0) as u32;
+            let (min_w, min_h) = (px(l.min.0), px(l.min.1));
+            let aspect = l.aspect.filter(|(w, h)| *w > 0.0 && *h > 0.0);
+            // A ratio as whole numbers precise enough for any window (x 1000).
+            let (aw, ah) = aspect.map_or((0, 0), |(w, h)| {
+                let k = 1000.0 / w.min(h);
+                ((w * k).round() as u32, (h * k).round() as u32)
+            });
+            ViewLimits {
+                min_width: min_w,
+                min_height: min_h,
+                max_width: px(l.max.0).max(min_w),
+                max_height: px(l.max.1).max(min_h),
+                aspect_width: aw,
+                aspect_height: ah,
+            }
+        }));
+    }
+
+    /// The limits given with [`set_size_limits`](Self::set_size_limits) (the ratio as whole numbers).
+    pub fn size_limits(&self) -> Option<ViewLimits> {
+        self.size_limits.get()
+    }
+
     /// Asks the host to make the editor window `width` x `height` logical
     /// pixels. Returns whether the request was passed on; the host decides and
     /// answers with the new size (the editor is resized then). Formats that
@@ -1121,6 +1159,18 @@ impl Ui {
     }
 }
 
+/// What an editor may drag its window to ([`Ui::set_size_limits`]), in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SizeLimits {
+    pub min: (f64, f64),
+    pub max: (f64, f64),
+    /// The width : height the window keeps, if any.
+    pub aspect: Option<(f64, f64)>,
+}
+
+/// The `ferritron.view-limits.v1` table of GPU views (`PluginMeta::view_limits`).
+pub static VIEW_LIMITS: ViewLimitsApi = ViewLimitsApi { get: view_limits };
+
 /// The `ferritron.view.v1` table for plugin `P` with editor `E`: default size
 /// and resize limits in logical pixels.
 pub const fn view_api<P: Process + PluginMeta, E: GpuEditor>(size: (u32, u32), min: (u32, u32), max: (u32, u32)) -> ViewApi {
@@ -1176,9 +1226,14 @@ mod imp;
 mod mac;
 
 #[cfg(windows)]
-use imp::{close, open, set_size};
+use imp::{close, open, set_size, view_limits};
 #[cfg(target_os = "macos")]
-use mac::{close, open, set_size};
+use mac::{close, open, set_size, view_limits};
+
+#[cfg(not(any(windows, target_os = "macos")))]
+unsafe extern "C" fn view_limits(_view: *mut std::ffi::c_void, _out: *mut ViewLimits) -> bool {
+    false
+}
 
 #[cfg(not(any(windows, target_os = "macos")))]
 unsafe extern "C" fn open<P: Process + PluginMeta, E: GpuEditor>(

@@ -11,7 +11,8 @@ crate-type = ["cdylib"]
 
 [dependencies]
 # Only the format adapters: the plugin itself is C++ (src/gain.cpp).
-ferritron-core.workspace = true
+# The core's default parts (the C ABI host has no `ferritron` crate to choose them).
+ferritron-core = { workspace = true, features = ["mcp", "directlink", "share", "isolation", "hot-reload"] }
 ferritron-vst3.workspace = true
 ferritron-clap.workspace = true
 

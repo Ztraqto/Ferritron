@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "examples/*", "tools/*"]
 
 [workspace.package]
-version = "2.0.0"
+version = "2.1.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
@@ -11,7 +11,8 @@ authors = ["Ztraqto"]
 
 [workspace.dependencies]
 ferritron = { path = "crates/ferritron" }
-ferritron-core = { path = "crates/ferritron-core" }
+# Without its default features: the `ferritron` crate chooses them (2.1), so that a plugin can leave parts out.
+ferritron-core = { path = "crates/ferritron-core", default-features = false }
 ferritron-build = { path = "crates/ferritron-build" }
 ferritron-sdk = { path = "crates/ferritron-sdk" }
 ferritron-macros = { path = "crates/ferritron-macros" }

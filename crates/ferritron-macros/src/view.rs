@@ -179,6 +179,10 @@ pub fn generate(view: &View, self_ty: &str) -> (String, String) {
             if view.preload && !view.process {
                 method.push_str("\n    fn preload_view(created: bool) { ::ferritron::gpu_view::preload(created) }");
             }
+            // The editor's own limits (`Ui::set_size_limits`); not from a process of its own.
+            if !view.process {
+                method.push_str("\n    fn view_limits() -> ::core::option::Option<&'static ::ferritron::abi::ViewLimitsApi> { ::core::option::Option::Some(&::ferritron::gpu_view::VIEW_LIMITS) }");
+            }
             let items = format!(
                 "::ferritron::__require_gpu_view!();
 static __FERRITRON_VIEW: ::ferritron::abi::ViewApi = ::ferritron::gpu_view::view_api::<{self_ty}, {editor}>(({}, {}), {:?}, {:?});

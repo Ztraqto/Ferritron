@@ -7,5 +7,5 @@ license.workspace = true
 publish = false
 
 [dependencies]
-ferritron-core.workspace = true
+ferritron-core = { workspace = true, features = ["mcp"] }
 serde_json = "1"

@@ -4,7 +4,7 @@
 use std::process::Command;
 
 fn main() {
-    for file in ["plugin/Gain.cs", "plugin/CSharpGain.csproj", "../../bindings/csharp/Ferritron.cs"] {
+    for file in ["plugin/Gain.cs", "plugin/CSharpGain.csproj", "../../bindings/csharp/Ferritron.cs", "../../bindings/csharp/FerritronAbi.g.cs"] {
         println!("cargo::rerun-if-changed={file}");
     }
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("managed");

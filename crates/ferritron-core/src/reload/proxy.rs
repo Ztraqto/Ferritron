@@ -10,9 +10,12 @@
 use super::MARKER_SUFFIX;
 use crate::os_module::{Library, current_module_path};
 use crate::abi::{
-    ABI_VERSION, EXT_LATENCY, EXT_RENDER, EXT_VIEW, Event, Executor, FerritronStr, LatencyApi, ParamInfoC, PluginApi, RenderApi, ViewApi,
-    ViewHost,
+    ABI_VERSION, DescribeApi, EXT_DESCRIBE, EXT_EDITOR_SIZE, EXT_HOST, EXT_HOST2, EXT_LATENCY, EXT_LAYOUT, EXT_MAIN, EXT_RENDER, EXT_ROLE,
+    EXT_SLEEP, EXT_TRACK, EXT_VIEW, EXT_VIEW_ASPECT, EXT_VIEW_LIMITS, EXT_VOICES, EditorSizeApi, FerritronStr, HostApi, HostApi2, LatencyApi, LayoutApi,
+    MainApi, ParamInfoC, PluginApi, RenderApi, RoleApi, SleepApi, TAIL_UNKNOWN, TrackApi, ViewApi, ViewHost, ViewLimits, ViewLimitsApi, VoicesApi,
 };
+use crate::instance::{HostCallbacks, HostCallbacks2, TrackInfoC};
+use std::ffi::CStr;
 use std::ffi::c_void;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -50,7 +53,26 @@ struct Proxy {
     setup: Mutex<Option<(f64, u32)>>,
     /// Offline rendering, as last told by the shim; new code inherits it.
     offline: AtomicBool,
+    /// What the shim told the instance through extensions, told again to the instance that
+    /// replaces it on reload. Written on the main thread under `Global::state`.
+    told: Mutex<Told>,
 }
+
+/// The shim's settings of one instance (see `Proxy::told`).
+#[derive(Default)]
+struct Told {
+    role: Option<u32>,
+    host: Option<HostCallbacks>,
+    host2: Option<HostCallbacks2>,
+    track_name: Option<String>,
+    /// The track info with its name kept apart (`TrackInfoC::name` points into the shim's memory).
+    track: Option<(TrackInfoC, String)>,
+    layout: Option<Vec<u32>>,
+}
+
+// SAFETY: the callbacks are the shim's, callable from any thread (see `HostCallbacks`); the
+// track info's name pointer is replaced by the kept copy before use.
+unsafe impl Send for Told {}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Stamp {
@@ -121,7 +143,11 @@ fn wait_for_readers() {
 pub fn install(original: &'static PluginApi) -> Option<&'static PluginApi> {
     GLOBAL.get_or_init(|| discover(original)).as_ref()?;
     // Own the shared Runtime here, in the library the host loaded, so that
-    // temporary copies loaded for reloading never have to stay pinned.
+    // temporary copies loaded for reloading never have to stay pinned. It is
+    // shared per vendor: say which one first.
+    if let Some(vendor) = unsafe { original.info.as_ref().and_then(|i| i.vendor.to_str()) } {
+        crate::parallel::set_vendor(vendor);
+    }
     crate::parallel::register();
     Some(PROXY_API.get_or_init(|| table(original)))
 }
@@ -214,13 +240,16 @@ fn param_ids(api: &PluginApi) -> Vec<u32> {
 }
 
 /// Creates an instance in `to` that continues where `old` is.
-fn migrate(old: &Slot, to: &Arc<Loaded>, setup: Option<(f64, u32)>, offline: bool) -> Option<*mut c_void> {
+fn migrate(old: &Slot, to: &Arc<Loaded>, proxy: &Proxy) -> Option<*mut c_void> {
     let (from, api) = (old.loaded.api, to.api);
+    let setup = *proxy.setup.lock().unwrap_or_else(PoisonError::into_inner);
+    let offline = proxy.offline.load(SeqCst);
     unsafe {
         let core = (api.create)();
         if core.is_null() {
             return None;
         }
+        tell(api, core, &proxy.told.lock().unwrap_or_else(PoisonError::into_inner));
         let size = (from.save_state)(old.core, std::ptr::null_mut(), 0);
         let mut state = vec![0u8; size as usize];
         (from.save_state)(old.core, state.as_mut_ptr(), size);
@@ -258,8 +287,7 @@ fn reload(g: &Global, now: Stamp) {
     let mut retired = Vec::new();
     for proxy in &proxies {
         let old = unsafe { &*proxy.slot.load(SeqCst) };
-        let setup = *proxy.setup.lock().unwrap_or_else(PoisonError::into_inner);
-        match migrate(old, &loaded, setup, proxy.offline.load(SeqCst)) {
+        match migrate(old, &loaded, proxy) {
             Some(core) => {
                 let slot = Box::into_raw(Box::new(Slot { loaded: loaded.clone(), core }));
                 retired.push(proxy.slot.swap(slot, SeqCst));
@@ -368,21 +396,189 @@ unsafe extern "C" fn proxy_latency(ptr: *mut c_void) -> u32 {
     }
 }
 
-unsafe extern "C" fn get_extension(id: *const std::ffi::c_char) -> *const c_void {
-    if !id.is_null() && unsafe { std::ffi::CStr::from_ptr(id) } == EXT_LATENCY {
-        return &PROXY_LATENCY as *const LatencyApi as *const c_void;
+/// How the proxy answers each extension (a test checks that every extension of `abi` is
+/// listed). `Forward`: answered with the proxy's own table while the latest library has the
+/// extension; each call goes to the code the instance currently runs.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const PROXY_EXTENSIONS: &[(&CStr, crate::abi::Coverage)] = {
+    use crate::abi::Coverage::{Forward, Unsupported};
+    &[
+        (EXT_VIEW, Forward),
+        (EXT_VIEW_ASPECT, Forward),
+        (EXT_VIEW_LIMITS, Forward),
+        (EXT_LATENCY, Forward),
+        (EXT_RENDER, Forward),
+        (EXT_HOST, Forward),
+        (EXT_EDITOR_SIZE, Forward),
+        (crate::abi::EXT_ARA, Unsupported("ARA documents keep pointers into the plugin library, which a reload unloads")),
+        (EXT_SLEEP, Forward),
+        (EXT_HOST2, Forward),
+        (EXT_TRACK, Forward),
+        (EXT_MAIN, Forward),
+        (EXT_LAYOUT, Forward),
+        (EXT_VOICES, Forward),
+        (EXT_ROLE, Forward),
+        (EXT_DESCRIBE, Forward),
+    ]
+};
+
+/// An extension of a loaded library.
+unsafe fn ext_of<T>(api: &PluginApi, id: &CStr) -> Option<&'static T> {
+    unsafe { ((api.get_extension)(id.as_ptr()) as *const T).as_ref() }
+}
+
+/// Runs `f` with the extension `id` of the code the instance currently runs, or returns `default`.
+unsafe fn with_ext<T: 'static, R>(ptr: *mut c_void, id: &CStr, default: R, f: impl FnOnce(&T, *mut c_void) -> R) -> R {
+    unsafe {
+        with_slot(ptr, |s| match ext_of::<T>(s.loaded.api, id) {
+            Some(t) => f(t, s.core),
+            None => default,
+        })
     }
-    if !id.is_null() && unsafe { std::ffi::CStr::from_ptr(id) } == EXT_RENDER {
-        return &PROXY_RENDER as *const RenderApi as *const c_void;
+}
+
+/// Tells a new instance what the shim told the one it replaces (the role first: it decides
+/// what the instance registers).
+unsafe fn tell(api: &PluginApi, core: *mut c_void, told: &Told) {
+    unsafe {
+        if let (Some(role), Some(ext)) = (told.role, ext_of::<RoleApi>(api, EXT_ROLE)) {
+            (ext.set_role)(core, role);
+        }
+        if let (Some(host), Some(ext)) = (&told.host, ext_of::<HostApi>(api, EXT_HOST)) {
+            (ext.attach)(core, host);
+        }
+        if let (Some(host), Some(ext)) = (&told.host2, ext_of::<HostApi2>(api, EXT_HOST2)) {
+            (ext.attach)(core, host);
+        }
+        if let (Some(name), Some(ext)) = (&told.track_name, ext_of::<HostApi>(api, EXT_HOST)) {
+            (ext.set_track_name)(core, FerritronStr { ptr: name.as_ptr(), len: name.len() as u32 });
+        }
+        if let (Some((info, name)), Some(ext)) = (&told.track, ext_of::<TrackApi>(api, EXT_TRACK)) {
+            let info = TrackInfoC { name: FerritronStr { ptr: name.as_ptr(), len: name.len() as u32 }, ..*info };
+            (ext.set_track_info)(core, &info);
+        }
+        if let (Some(speakers), Some(ext)) = (&told.layout, ext_of::<LayoutApi>(api, EXT_LAYOUT)) {
+            (ext.set)(core, speakers.as_ptr(), speakers.len() as u32);
+        }
     }
-    if id.is_null() || unsafe { std::ffi::CStr::from_ptr(id) } != EXT_VIEW {
-        return std::ptr::null();
-    }
+}
+
+/// Records a setting of the shim (main thread, serialized with reloads) and passes it on.
+unsafe fn remember<T: 'static>(ptr: *mut c_void, id: &CStr, record: impl FnOnce(&mut Told), f: impl FnOnce(&T, *mut c_void)) {
+    let _st = global().lock();
+    let proxy = unsafe { &*(ptr as *const Proxy) };
+    record(&mut proxy.told.lock().unwrap_or_else(PoisonError::into_inner));
+    unsafe { with_ext(ptr, id, (), f) }
+}
+
+unsafe extern "C" fn proxy_set_role(ptr: *mut c_void, role: u32) {
+    unsafe { remember::<RoleApi>(ptr, EXT_ROLE, |t| t.role = Some(role), |e, core| (e.set_role)(core, role)) }
+}
+
+unsafe extern "C" fn proxy_attach(ptr: *mut c_void, host: *const HostCallbacks) {
+    let Some(host) = (unsafe { host.as_ref() }).copied() else { return };
+    unsafe { remember::<HostApi>(ptr, EXT_HOST, |t| t.host = Some(host), |e, core| (e.attach)(core, &host)) }
+}
+
+unsafe extern "C" fn proxy_set_track_name(ptr: *mut c_void, name: FerritronStr) {
+    let text = unsafe { name.to_str() }.unwrap_or_default().to_owned();
+    unsafe { remember::<HostApi>(ptr, EXT_HOST, |t| t.track_name = Some(text), |e, core| (e.set_track_name)(core, name)) }
+}
+
+unsafe extern "C" fn proxy_attach2(ptr: *mut c_void, host: *const HostCallbacks2) {
+    let Some(host) = (unsafe { host.as_ref() }).copied() else { return };
+    unsafe { remember::<HostApi2>(ptr, EXT_HOST2, |t| t.host2 = Some(host), |e, core| (e.attach)(core, &host)) }
+}
+
+unsafe extern "C" fn proxy_set_track_info(ptr: *mut c_void, info: *const TrackInfoC) {
+    let Some(info) = (unsafe { info.as_ref() }).copied() else { return };
+    let name = unsafe { info.name.to_str() }.unwrap_or_default().to_owned();
+    unsafe { remember::<TrackApi>(ptr, EXT_TRACK, |t| t.track = Some((info, name)), |e, core| (e.set_track_info)(core, &info)) }
+}
+
+unsafe extern "C" fn proxy_set_layout(ptr: *mut c_void, speakers: *const u32, n: u32) {
+    let list = if speakers.is_null() { Vec::new() } else { unsafe { std::slice::from_raw_parts(speakers, n as usize) }.to_vec() };
+    unsafe { remember::<LayoutApi>(ptr, EXT_LAYOUT, |t| t.layout = Some(list), |e, core| (e.set)(core, speakers, n)) }
+}
+
+unsafe extern "C" fn proxy_take_requests(ptr: *mut c_void) -> u32 {
+    unsafe { with_ext::<MainApi, _>(ptr, EXT_MAIN, 0, |e, core| (e.take_requests)(core)) }
+}
+
+unsafe extern "C" fn proxy_pending(ptr: *mut c_void) -> bool {
+    unsafe { with_ext::<MainApi, _>(ptr, EXT_MAIN, false, |e, core| (e.pending)(core)) }
+}
+
+unsafe extern "C" fn proxy_tail(ptr: *mut c_void) -> u32 {
+    unsafe { with_ext::<SleepApi, _>(ptr, EXT_SLEEP, TAIL_UNKNOWN, |e, core| (e.tail)(core)) }
+}
+
+unsafe extern "C" fn proxy_capacity(ptr: *mut c_void) -> u32 {
+    unsafe { with_ext::<VoicesApi, _>(ptr, EXT_VOICES, 0, |e, core| (e.capacity)(core)) }
+}
+
+unsafe extern "C" fn proxy_get_editor_size(ptr: *mut c_void, width: *mut u32, height: *mut u32) -> bool {
+    unsafe { with_ext::<EditorSizeApi, _>(ptr, EXT_EDITOR_SIZE, false, |e, core| (e.get)(core, width, height)) }
+}
+
+unsafe extern "C" fn proxy_set_editor_size(ptr: *mut c_void, width: u32, height: u32) {
+    unsafe { with_ext::<EditorSizeApi, _>(ptr, EXT_EDITOR_SIZE, (), |e, core| (e.set)(core, width, height)) }
+}
+
+/// The description of the latest code (it has no instance).
+unsafe extern "C" fn proxy_describe(buf: *mut u8, cap: u32) -> u32 {
     let _reading = Reading::enter();
-    let Some(view) = (unsafe { ((latest_api().get_extension)(id) as *const ViewApi).as_ref() }) else {
+    match unsafe { ext_of::<DescribeApi>(latest_api(), EXT_DESCRIBE) } {
+        Some(e) => unsafe { (e.describe)(buf, cap) },
+        None => 0,
+    }
+}
+
+static PROXY_ROLE: RoleApi = RoleApi { struct_size: size_of::<RoleApi>() as u32, set_role: proxy_set_role };
+static PROXY_HOST: HostApi = HostApi { attach: proxy_attach, set_track_name: proxy_set_track_name };
+static PROXY_HOST2: HostApi2 = HostApi2 { attach: proxy_attach2 };
+static PROXY_TRACK: TrackApi = TrackApi { set_track_info: proxy_set_track_info };
+static PROXY_LAYOUT: LayoutApi = LayoutApi { set: proxy_set_layout };
+static PROXY_MAIN: MainApi = MainApi { take_requests: proxy_take_requests, pending: proxy_pending };
+static PROXY_SLEEP: SleepApi = SleepApi { tail: proxy_tail };
+static PROXY_VOICES: VoicesApi = VoicesApi { capacity: proxy_capacity };
+static PROXY_EDITOR_SIZE: EditorSizeApi = EditorSizeApi { get: proxy_get_editor_size, set: proxy_set_editor_size };
+static PROXY_DESCRIBE: DescribeApi = DescribeApi { describe: proxy_describe };
+static PROXY_VIEW_LIMITS: ViewLimitsApi = ViewLimitsApi { get: view_limits };
+
+unsafe extern "C" fn get_extension(id: *const std::ffi::c_char) -> *const c_void {
+    if id.is_null() {
         return std::ptr::null();
-    };
-    let proxy = PROXY_VIEW.get_or_init(|| ViewApi {
+    }
+    let id = unsafe { CStr::from_ptr(id) };
+    let _reading = Reading::enter();
+    // Offered while the latest code offers it.
+    let latest = unsafe { (latest_api().get_extension)(id.as_ptr()) };
+    if latest.is_null() {
+        return std::ptr::null();
+    }
+    match id {
+        id if id == EXT_MAIN => &PROXY_MAIN as *const MainApi as *const c_void,
+        id if id == EXT_LATENCY => &PROXY_LATENCY as *const LatencyApi as *const c_void,
+        id if id == EXT_RENDER => &PROXY_RENDER as *const RenderApi as *const c_void,
+        id if id == EXT_SLEEP => &PROXY_SLEEP as *const SleepApi as *const c_void,
+        id if id == EXT_HOST => &PROXY_HOST as *const HostApi as *const c_void,
+        id if id == EXT_HOST2 => &PROXY_HOST2 as *const HostApi2 as *const c_void,
+        id if id == EXT_TRACK => &PROXY_TRACK as *const TrackApi as *const c_void,
+        id if id == EXT_LAYOUT => &PROXY_LAYOUT as *const LayoutApi as *const c_void,
+        id if id == EXT_VOICES => &PROXY_VOICES as *const VoicesApi as *const c_void,
+        id if id == EXT_ROLE => &PROXY_ROLE as *const RoleApi as *const c_void,
+        id if id == EXT_DESCRIBE => &PROXY_DESCRIBE as *const DescribeApi as *const c_void,
+        id if id == EXT_EDITOR_SIZE => &PROXY_EDITOR_SIZE as *const EditorSizeApi as *const c_void,
+        id if id == EXT_VIEW_LIMITS => &PROXY_VIEW_LIMITS as *const ViewLimitsApi as *const c_void,
+        // The aspect extension hands out the editor's table for its ratio.
+        id if id == EXT_VIEW || id == EXT_VIEW_ASPECT => proxy_view(unsafe { &*(latest as *const ViewApi) }) as *const ViewApi as *const c_void,
+        _ => std::ptr::null(),
+    }
+}
+
+fn proxy_view(view: &ViewApi) -> &'static ViewApi {
+    PROXY_VIEW.get_or_init(|| ViewApi {
         width: view.width,
         height: view.height,
         min_width: view.min_width,
@@ -392,8 +588,7 @@ unsafe extern "C" fn get_extension(id: *const std::ffi::c_char) -> *const c_void
         open: view_open,
         close: view_close,
         set_size: view_set_size,
-    });
-    proxy as *const ViewApi as *const c_void
+    })
 }
 
 unsafe extern "C" fn view_open(parent: *mut c_void, host: *const ViewHost, width: u32, height: u32, scale: f64) -> *mut c_void {
@@ -412,6 +607,13 @@ unsafe extern "C" fn view_set_size(ptr: *mut c_void, width: u32, height: u32, sc
     if let Some(proxy) = unsafe { (ptr as *mut ProxyView).as_ref() } {
         unsafe { (proxy.api.set_size)(proxy.view, width, height, scale) };
     }
+}
+
+/// The limits of the editor a proxy view holds, asked of the library that made it.
+unsafe extern "C" fn view_limits(ptr: *mut c_void, out: *mut ViewLimits) -> bool {
+    let Some(proxy) = (unsafe { (ptr as *mut ProxyView).as_ref() }) else { return false };
+    let api = unsafe { ((proxy.loaded.api.get_extension)(EXT_VIEW_LIMITS.as_ptr()) as *const ViewLimitsApi).as_ref() };
+    api.is_some_and(|api| unsafe { (api.get)(proxy.view, out) })
 }
 
 unsafe extern "C" fn view_close(ptr: *mut c_void) {
@@ -453,7 +655,8 @@ unsafe extern "C" fn create() -> *mut c_void {
         return std::ptr::null_mut();
     }
     let slot = Box::into_raw(Box::new(Slot { loaded, core }));
-    let proxy = Arc::new(Proxy { slot: AtomicPtr::new(slot), setup: Mutex::new(None), offline: AtomicBool::new(false) });
+    let proxy =
+        Arc::new(Proxy { slot: AtomicPtr::new(slot), setup: Mutex::new(None), offline: AtomicBool::new(false), told: Mutex::default() });
     st.proxies.push(Arc::downgrade(&proxy));
     if st.watcher.is_none() {
         let stop = Arc::new(AtomicBool::new(false));

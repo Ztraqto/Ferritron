@@ -563,6 +563,18 @@ pub(crate) unsafe extern "C" fn set_size(view: *mut c_void, width: u32, height: 
     }));
 }
 
+/// `ferritron.view-limits.v1`: the limits the editor gave itself.
+pub(crate) unsafe extern "C" fn view_limits(view: *mut c_void, out: *mut ferritron_core::abi::ViewLimits) -> bool {
+    let (Some(view), false) = ((unsafe { (view as *mut View).as_ref() }), out.is_null()) else { return false };
+    match view.canvas.ui().size_limits() {
+        Some(limits) => {
+            unsafe { out.write(limits) };
+            true
+        }
+        None => false,
+    }
+}
+
 pub(crate) unsafe extern "C" fn close(view: *mut c_void) {
     if view.is_null() {
         return;

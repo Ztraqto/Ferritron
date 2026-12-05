@@ -894,6 +894,45 @@ allocation-free, and several writers never tear a value. Keep the channel
 name in a parameter or the state, and reopening the project reconnects the
 peers by themselves. See [examples/gain-match](examples/gain-match).
 
+### MegaLink: streams of data across plugins and processes
+
+DirectLink carries small values (64 floats a port). For a **stream** (blocks of
+audio, analysis data) use **MegaLink**: hand the master bus to a recorder app,
+send samples to an analyzer in another process:
+
+```rust
+use ferritron::megalink::{MegaLink, as_bytes};
+
+// activate: 1 MiB is about 2.7 s of stereo f32 at 48 kHz
+let link = MegaLink::open("com.example.recorder", "take 1", 1 << 20)?;
+let writer = link.writer().expect("another writer holds the channel");
+// audio thread: the block's two channels as one record, not copied together first
+writer.write(TAG_AUDIO, &[as_bytes(left), as_bytes(right)]);
+
+// another process (a recorder, say)
+let mut reader = MegaLink::join("com.example.recorder", "take 1")?.reader();
+let mut buf = vec![0u8; reader.max_record()];
+while let Ok(Some(rec)) = reader.read(&mut buf) { /* rec.tag, rec.time_ns, rec.seq, &buf[..rec.len] */ }
+```
+
+- A channel is named like a DirectLink channel and holds one ring of named
+  shared memory (4 KiB to 1 GiB, a power of two; the first user sets it and
+  `join` takes it). The OS frees it with its last user.
+- One writer. Writing never waits, locks or allocates, so it is safe on the
+  audio thread. A record is a tag, a time stamp, a sequence number and up to
+  half the ring of bytes.
+- Any number of readers, each at its own pace; the writer never waits for
+  them. A reader more than a ring behind skips to the newest data and learns
+  how many records it lost (`lost_records`). It never gets a torn record.
+- `now_ns()` is one monotonic clock for every process of the machine
+  (Windows `QueryPerformanceCounter`, Unix `CLOCK_MONOTONIC`), so records line
+  up with events in another process, such as video frames.
+- `writer.has_reader(d)` and `link.has_writer(d)` tell whether the other side
+  is there. A writer whose process ended without letting go (a crash) is
+  replaced by the next `writer()`.
+- `megalink` is a default feature (with `default-features = false`,
+  `cargo ferritron sync` adds it when the sources use it).
+
 ### Instruments
 
 Set `kind = "instrument"` under `[plugin]`. The plugin then gets notes instead

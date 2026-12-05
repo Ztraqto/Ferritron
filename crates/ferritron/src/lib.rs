@@ -23,6 +23,44 @@ pub use ferritron_macros::plugin;
 /// The Ferritron version this plugin is built with (e.g. `"2.0.0"`).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+// (2.1) `#[ferritron::plugin]` calls these when the project file needs a part of the core that
+// is a feature: with the feature they expand to nothing, without it the build stops and says
+// what to do. Plugins keep the defaults unless they turn them off.
+#[doc(hidden)]
+#[cfg(feature = "mcp")]
+#[macro_export]
+macro_rules! __require_mcp {
+    () => {};
+}
+#[doc(hidden)]
+#[cfg(not(feature = "mcp"))]
+#[macro_export]
+macro_rules! __require_mcp {
+    () => {
+        ::core::compile_error!(
+            "the project file has [mcp], which needs the `mcp` feature of ferritron: run `cargo ferritron sync`, or add \"mcp\" to the ferritron dependency's features"
+        );
+    };
+}
+#[doc(hidden)]
+#[cfg(feature = "isolation")]
+#[macro_export]
+macro_rules! __require_isolation {
+    ($what:literal) => {};
+}
+#[doc(hidden)]
+#[cfg(not(feature = "isolation"))]
+#[macro_export]
+macro_rules! __require_isolation {
+    ($what:literal) => {
+        ::core::compile_error!(::core::concat!(
+            "the project file has ",
+            $what,
+            ", which needs the `isolation` feature of ferritron: run `cargo ferritron sync`, or add \"isolation\" to the ferritron dependency's features"
+        ));
+    };
+}
+
 // Plugin formats. Linking a format crate is all it takes to export that
 // format; each one is a feature here. Third-party formats are linked the same
 // way from the plugin crate: `use ferritron_aax as _;`.

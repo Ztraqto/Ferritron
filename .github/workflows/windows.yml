@@ -1,5 +1,6 @@
 # Windows: unit tests of the crates that need no plugin-format SDK (ferritron-core,
-# ferritron-dsp, ferritron-manifest, ferritron-macros). SDK-free crates only.
+# ferritron-dsp, ferritron-manifest, ferritron-macros, ferritron-shim-tests, ferritron-cli).
+# SDK-free crates only.
 # The format adapters and the validators are not in this job: they need the
 # VST3, CLAP, ARA and AAX SDKs, which the user fetches under their own license
 # terms, so nothing is fetched or accepted here.
@@ -22,3 +23,13 @@ jobs:
 
       - name: Unit tests
         run: cargo test -p ferritron-core -p ferritron-dsp -p ferritron-manifest -p ferritron-macros
+
+      # (2.1) The C helpers every shim shares, compiled as C and C++, against the Rust core;
+      # the generated ABI files (ferritron_abi_layout.h, FerritronAbi.g.cs, abi.js) are current
+      # (checked by ferritron-core's abi_layout tests above).
+      - name: Shim helpers and the CLI
+        run: cargo test -p ferritron-shim-tests -p ferritron-cli
+
+      # (2.1) The core without its optional parts (mcp, directlink, share, isolation, hot-reload).
+      - name: Core without default features
+        run: cargo test -p ferritron-core --no-default-features

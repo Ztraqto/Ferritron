@@ -6,7 +6,158 @@ every crate of the workspace shares one version (`[workspace.package]` in
 `ferritron = { path = "...", version = "2.0.0" }`, and read it at run time as
 `ferritron::VERSION`.
 
-## Unreleased
+## 2.1.0 Alpha 6 — 2026-12-05
+
+No breaking changes, except that `gpu_view::FileDialog` has a new field (`folder`): code that
+builds a `FileDialog` with every field named and no `..Default::default()` adds `folder: false`.
+
+### A folder dialog
+
+- `gpu_view::FileDialog::folder(title)` (field `folder`): the system's folder picker, so a plugin
+  no longer borrows the save dialog to choose an output folder. Windows (`IFileOpenDialog` with
+  `FOS_PICKFOLDERS`) and macOS (`NSOpenPanel`). Used by Wipper on Windows; not tried on a Mac.
+
+### An editor's own size limits
+
+- `Ui::set_size_limits(Some(SizeLimits { min, max, aspect }))`: a GPU editor sets its own resize
+  limits and the width : height it keeps, and may change them while it runs (e.g. a compact layout
+  that only scales, next to a full layout that resizes freely). `None` goes back to the `[view]`
+  limits. Set them before `request_resize` to a size outside the old ones.
+- New extension `ferritron.view-limits.v1` (`ferritron_view_limits_api`, `ferritron_view_limits`
+  in `ferritron_abi.h`; `abi::ViewLimitsApi`, `abi::ViewLimits`): `get(view, out)` returns the open
+  editor's limits; while it does they take the place of the `ferritron_view_api` limits and of
+  `ferritron.view-aspect.v1`. GPU views offer it (generated `PluginMeta::view_limits`), not from
+  `[view] process`. The hot-reload proxy forwards it; process and WebAssembly isolation do not.
+- VST3: `checkSizeConstraint` follows those limits and keeps the ratio (the `[view] keep_aspect`
+  ratio too, which VST3 did not keep before), following the side the user moved more.
+- CLAP: `get_resize_hints` and `adjust_size` follow them; `set_size` accepts a size within a pixel
+  of the adjusted one. The editor's `request_resize` now works in CLAP: the host is told the hints
+  changed, then asked; an accepted size is applied by the shim.
+- Standalone (Windows): the window follows the editor's limits and ratio while it is dragged
+  (`WM_SIZING`, `WM_GETMINMAXINFO`), and `request_resize` resizes the window (it did nothing
+  before). Audio Units and the macOS standalone keep the `[view]` limits.
+- Tested: `ferritron-gpu-view`'s `cpu_view` test (the limits as given, the ratio as whole numbers), the ABI
+  layout files regenerated. The shims were built with Wipper; resizing was not tried in a host.
+
+### MegaLink from C and C++
+
+- New `crates/ferritron-core/include/ferritron_megalink.h`: the reader side of MegaLink for
+  programs not written with Ferritron (an OBS source, a streaming tool, a game engine). One
+  header of `static inline` functions, no library: `ferritron_megalink_join` (never creates a
+  channel; `FERRITRON_MEGALINK_NOT_FOUND` until someone made it), `_read` (1 a record, 0 caught
+  up, `_TOO_SMALL` with the size needed), `_wait`, `_has_writer`, `_pending`, `_max_record`,
+  `_now_ns` (the records' clock: `QueryPerformanceCounter` on Windows, as OBS's
+  `os_gettime_ns`), `_close`. It reads the format as **MegaLink 1** (`FML1`): the layout is fixed
+  for that format, and a channel of another one is refused (`FERRITRON_MEGALINK_INCOMPATIBLE`).
+  Windows and Unix, 64-bit targets. For Wipper's OBS source "Wipper Audio".
+- Checked on Windows: `tools/shim-tests` compiles it as C11 and as C++17 (MSVC) and reads the Rust
+  writer with both: order, tag, time and bytes; 5000 records around a 4 KiB ring; a reader left
+  behind skips and counts exactly as the Rust reader; a small buffer keeps the record next; no
+  torn record with a writer thread at full speed; presence both ways; records from another
+  process; a channel nobody made is not created by joining. Also compiled with Clang (C and C++)
+  and GCC (MinGW), whose atomics take the other path of the header; not run on Linux or macOS.
+
+## 2.1.0 Alpha 5 — not published on its own; released with Alpha 6
+
+No breaking changes to plugin code, the C ABI (version 3), parameter IDs or saved state. One
+case needs a command: a plugin whose Cargo.toml was written by `cargo ferritron sync` in 2.0
+(`default-features = false`) and that uses `[mcp]`, process isolation or `[view] process = true`
+runs `cargo ferritron sync` once; the build says so. Details: [docs/migration-2.1.md](docs/migration-2.1.md).
+
+### MegaLink: streams between plugins and processes
+
+- New `ferritron::megalink` (feature `megalink`, on by default): where DirectLink carries 64 floats a
+  port, a MegaLink channel carries a stream of records through one ring of named shared memory
+  (4 KiB to 1 GiB). One writer, which never waits, locks or allocates (safe on the audio thread) and
+  gathers a record from several slices (`write(tag, &[as_bytes(left), as_bytes(right)])`); any number
+  of readers at their own pace, which skip ahead when a full ring behind, count what they lost and
+  never return a torn record (the writer marks the bytes it is about to change before changing
+  them). Records carry a tag, a sequence number and a time stamp on `megalink::now_ns()`, one
+  monotonic clock for all processes (the clock DirectLink already used, now in `shmem::clock_ns`).
+  `has_reader` / `has_writer` tell whether the other side is there; a writer whose process ended
+  without letting go is replaced. `cargo ferritron sync` turns it on when the sources use
+  `ferritron::megalink`. For Wipper (a recorder taking the master bus out of the DAW).
+- Checked on Windows: 11 unit tests (order, wrapping, a reader left behind, no torn record with a
+  writer thread at full speed, small buffers, record size limit, one writer and replacing a dead
+  one, capacity from the first user, presence, **records from another process**) in debug and
+  release, and `tests/megalink_alloc.rs` (`--features alloc-check`: 1000 blocks written and read
+  with no allocation). Type-checked for x86_64-unknown-linux-gnu and aarch64-apple-darwin; not run
+  there.
+
+### The C ABI from one source
+
+- The Rust structs are the source of the ABI's layout. `ferritron_core::abi_layout` names every
+  field as C calls it; a test checks it against the Rust structs (size, alignment, every offset).
+  From it come `include/ferritron_abi_layout.h` (static asserts on every size and offset, for 64-bit
+  targets and wasm32, included by `ferritron_abi.h`), `bindings/csharp/FerritronAbi.g.cs` (the C#
+  binding's explicit layouts use it and check every struct's size at registration) and
+  `crates/ferritron-wam/web/abi.js`. `FERRITRON_UPDATE_ABI=1 cargo test -p ferritron-core --lib abi_layout`
+  rewrites them; without it the test fails while one is out of date. `ferritron-wasm` checks its
+  wasm32 constants against the same table.
+- **Fixed: web builds (WAM) did not load since 2.0.** `guest.js` still required ABI version 1 and
+  called the 1.x `process`. It now reads the generated layout, hands parameter changes over as
+  ABI 3 queues and the block as `ferritron_process_data`. Checked in Node with the gain and
+  sine-synth web bundles (parameters, notes, state); not run in a browser's AudioWorklet.
+
+### Paths between shim and plugin
+
+- `abi::EXTENSIONS` lists every extension; each path that stands between a shim and the plugin
+  says how it answers each one (`abi::Coverage`: `Forward`, or `Unsupported` with the reason), and
+  a test fails when an extension is missing from a path's list.
+- The hot-reload proxy (`bundle --dev`) forwarded only latency, render and the editor; plugins in a
+  dev bundle had no sleep, host edits, track info, main-thread requests, speaker layout, voices,
+  role, description, editor size or aspect. It now forwards all of them to the code each instance
+  runs, and gives the settings a shim made (role, host callbacks, track, layout) to the instance
+  that replaces the old one on reload. ARA is not reloaded (documented).
+- Process isolation also forwards describe, view-aspect and voices; WebAssembly isolation lists
+  what it does not pass on.
+
+### Shims
+
+- One MIDI conversion: `ferritron_event_from_midi` / `ferritron_event_to_midi` in
+  `ferritron_events.h` and `Event::from_midi` / `Event::to_midi` in the core, used by the VST2,
+  CLAP and AAX shims and the LV2, AU and standalone adapters (six copies before). The AAX input
+  did not take the key and velocity bytes as 7 bits.
+- `tools/shim-tests`: the shared C helpers compiled as C11 and C++17 and compared with the Rust core
+  (every MIDI status and velocity byte, note velocity rounding, the event sort, the silence test).
+  Needs no SDK; the Windows workflow runs it.
+
+### Runtime
+
+- The worker pool is shared per vendor. 2.0 shared one Runtime between every Ferritron library in
+  a process, whatever the vendor or Ferritron version. Runtime ABI version 2 has a vendor key
+  (the plugin's `vendor`); `ferritron_runtime_v2` replaces `ferritron_runtime_v1`, so 2.0 and 2.1
+  libraries keep separate pools.
+
+### Optional parts of the core
+
+- `mcp`, `directlink`, `share`, `isolation` and `hot-reload` are features of `ferritron-core` and
+  `ferritron`, on by default. A plugin that turns the defaults off leaves them out (a gain plugin
+  with CLAP only: 536 KB instead of 868 KB, release, Windows). `hmac`, `sha2` and `getrandom` are
+  needed only with `mcp`.
+- `cargo ferritron sync` keeps every default feature of a dependency that had them on, and turns on
+  what the project file needs (`[mcp]`, `[isolation] mode = "process"`, `[view] process = true`,
+  `[ara]`) and what the sources use (`ferritron::directlink`, `ferritron::share`).
+- `#[ferritron::plugin]` stops the build with a message naming the feature when the project file
+  needs one that is off. `bundle --dev` always turns `hot-reload` on.
+- The workspace's `ferritron-core` dependency turns the core's defaults off; crates that use the
+  core alone (the C++ and C# examples, `ferritron-mcp`) list the parts they need.
+
+### Verified and not verified (Windows)
+
+- `cargo test` of ferritron-core (with and without default features), -manifest, -cli, -macros,
+  -dsp, -mcp, -wasm, -web, -gpu, -gpu-view, -graph, -vulkan, -native-graphics, -shim-tests,
+  presets-voices, midi-out, multiband-test: 0 failures.
+- gain: VST3 `validator` 537 passed / 0 failed for the release and the dev bundle;
+  `clap-validator` 0.4.1 0 failed for both (preset discovery excluded as before). Its
+  `process-audio-denormals` timing warning appears on 2.0's code too (1.8x to 11x between runs).
+- The AAX shim compiled with the AAX SDK and the VST2 shim with the VST2 SDK; neither run in a host.
+  AU and the core type-checked for aarch64-apple-darwin, the core for x86_64-unknown-linux-gnu.
+- Runtime per vendor: `ferritron-testhost --shared-runtime` with two libraries of one vendor (one
+  pool of 14 workers) and of two vendors (two pools, 28).
+- Not run: a DAW, a browser AudioWorklet, Pro Tools, a Mac.
+
+## 2.0.0 Alpha 1–4 (changes after 2.0.0)
 
 - `[view] keep_aspect = true`: a resizable editor keeps the width : height of its default size (`ferritron.view-aspect.v1`; older cores return NULL). CLAP only for now: the shim gives the host the `preserve_aspect_ratio` hint and `adjust_size` follows the ratio; the VST3 and other shims do not yet.
 - `ferritron::log`: the plugin's own log, kept in memory (panics caught in plugin code, GPU fallbacks). `ferritron-diag` adds it to reports (`Report::add_log`) and writes a report as plain text (`to_text`).

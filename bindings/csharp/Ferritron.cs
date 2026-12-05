@@ -135,25 +135,25 @@ public static unsafe class Host
     }
 
     // ABI 3 (ferritron_process_data): one call per block.
-    [StructLayout(LayoutKind.Explicit, Size = 96)]
+    [StructLayout(LayoutKind.Explicit, Size = AbiLayout.ProcessData.SizeOf)]
     unsafe struct ProcessData
     {
-        [FieldOffset(0)] public uint Size;
-        [FieldOffset(4)] public uint Frames;
-        [FieldOffset(8)] public uint NumChannels;
-        [FieldOffset(12)] public uint NumEvents;
-        [FieldOffset(16)] public float** Channels;
-        [FieldOffset(24)] public Event* Events;
-        [FieldOffset(32)] public void* Executor;
-        [FieldOffset(40)] public Event* OutEvents;
-        [FieldOffset(48)] public uint OutCapacity;
-        [FieldOffset(52)] public uint NumQueues;
-        [FieldOffset(56)] public ParamQueue* Queues;
-        [FieldOffset(64)] public float** Sidechain;
-        [FieldOffset(72)] public void* Transport;
-        [FieldOffset(80)] public ulong SilentInputs;
-        [FieldOffset(88)] public uint NumSidechain;
-        [FieldOffset(92)] public uint Flags;
+        [FieldOffset(AbiLayout.ProcessData.Size)] public uint Size;
+        [FieldOffset(AbiLayout.ProcessData.Frames)] public uint Frames;
+        [FieldOffset(AbiLayout.ProcessData.NumChannels)] public uint NumChannels;
+        [FieldOffset(AbiLayout.ProcessData.NumEvents)] public uint NumEvents;
+        [FieldOffset(AbiLayout.ProcessData.Channels)] public float** Channels;
+        [FieldOffset(AbiLayout.ProcessData.Events)] public Event* Events;
+        [FieldOffset(AbiLayout.ProcessData.Executor)] public void* Executor;
+        [FieldOffset(AbiLayout.ProcessData.OutEvents)] public Event* OutEvents;
+        [FieldOffset(AbiLayout.ProcessData.OutCapacity)] public uint OutCapacity;
+        [FieldOffset(AbiLayout.ProcessData.NumQueues)] public uint NumQueues;
+        [FieldOffset(AbiLayout.ProcessData.Queues)] public ParamQueue* Queues;
+        [FieldOffset(AbiLayout.ProcessData.Sidechain)] public float** Sidechain;
+        [FieldOffset(AbiLayout.ProcessData.Transport)] public void* Transport;
+        [FieldOffset(AbiLayout.ProcessData.SilentInputs)] public ulong SilentInputs;
+        [FieldOffset(AbiLayout.ProcessData.NumSidechain)] public uint NumSidechain;
+        [FieldOffset(AbiLayout.ProcessData.Flags)] public uint Flags;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -179,15 +179,15 @@ public static unsafe class Host
     const uint ResultOk = 1;
     const int MaxParamQueues = 256;
 
-    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    [StructLayout(LayoutKind.Explicit, Size = AbiLayout.Event.SizeOf)]
     struct Event
     {
-        [FieldOffset(0)] public uint Offset;
-        [FieldOffset(4)] public uint Type;
-        [FieldOffset(8)] public uint ParamId;
-        [FieldOffset(16)] public double Normalized;
-        [FieldOffset(14)] public short Key;
-        [FieldOffset(16)] public float Velocity;
+        [FieldOffset(AbiLayout.Event.Offset)] public uint Offset;
+        [FieldOffset(AbiLayout.Event.Type)] public uint Type;
+        [FieldOffset(AbiLayout.Event.DataParamId)] public uint ParamId;
+        [FieldOffset(AbiLayout.Event.DataParamNormalized)] public double Normalized;
+        [FieldOffset(AbiLayout.Event.DataNoteKey)] public short Key;
+        [FieldOffset(AbiLayout.Event.DataNoteVelocity)] public float Velocity;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -228,9 +228,30 @@ public static unsafe class Host
     static LatencyApi* latencyApi;
     static readonly Dictionary<string, Str> strings = new();
 
+    /// The structs above against the C ABI's layout (FerritronAbi.g.cs, generated from the Rust structs).
+    static void CheckLayout()
+    {
+        static void Same(int ours, int abi, string name)
+        {
+            if (ours != abi) throw new InvalidOperationException($"Ferritron C# binding: {name} is {ours} bytes, the C ABI's is {abi}");
+        }
+        if (sizeof(void*) != 8) throw new PlatformNotSupportedException("Ferritron C# plugins need a 64-bit process");
+        Same(sizeof(Str), AbiLayout.Str.SizeOf, "ferritron_str");
+        Same(sizeof(Info), AbiLayout.PluginInfo.SizeOf, "ferritron_plugin_info");
+        Same(sizeof(ParamInfo), AbiLayout.ParamInfo.SizeOf, "ferritron_param_info");
+        Same(sizeof(ProcessData), AbiLayout.ProcessData.SizeOf, "ferritron_process_data");
+        Same(sizeof(ParamPoint), AbiLayout.ParamPoint.SizeOf, "ferritron_param_point");
+        Same(sizeof(ParamQueue), AbiLayout.ParamQueue.SizeOf, "ferritron_param_queue");
+        Same(sizeof(ProcessResult), AbiLayout.ProcessResult.SizeOf, "ferritron_process_result");
+        Same(sizeof(Event), AbiLayout.Event.SizeOf, "ferritron_event");
+        Same(sizeof(Api), AbiLayout.PluginApi.SizeOf, "ferritron_plugin_api");
+        Same(sizeof(LatencyApi), AbiLayout.LatencyApi.SizeOf, "ferritron_latency_api");
+    }
+
     /// Registers the plugin class (call from a [ModuleInitializer]).
     public static void Register<T>(PluginInfo info, Param[] parameters) where T : Plugin, new()
     {
+        CheckLayout();
         factory = () => new T();
         pluginInfo = info;
         table = [.. parameters, new Param("ferritron.bypass", "Bypass", "", 0, 1, 0, 1)];

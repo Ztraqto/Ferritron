@@ -13,17 +13,33 @@ build = "build.rs"
 # Counting allocator for tests and benchmarks (`AllocGuard`).
 alloc-check = []
 # Shipping builds (security hardening F-2): the development switches (`FERRITRON_ISOLATION*`, `FERRITRON_HOST_HELPER`,
-# `FERRITRON_TRACE`, `FERRITRON_GPU_DIALOG_ANSWER`, `FERRITRON_DIRECTLINK_CHILD`) are not read. User-facing ones
+# `FERRITRON_TRACE`, `FERRITRON_GPU_DIALOG_ANSWER`, `FERRITRON_DIRECTLINK_CHILD`, `FERRITRON_MEGALINK_CHILD`) are not read. User-facing ones
 # (`FERRITRON_LANGUAGE`, `FERRITRON_GPU_VIEW`) still are.
 shipping = []
+# (2.1) Parts a plugin can leave out. All are on by default; `cargo ferritron sync` turns on
+# what the project file and the sources use when a plugin turns the defaults off.
+default = ["mcp", "directlink", "megalink", "share", "isolation", "hot-reload"]
+# The AI Access switch's agent and the hub handshake (`[mcp]`, the `ferritron-mcp` hub).
+mcp = ["dep:hmac", "dep:sha2", "dep:getrandom"]
+# `directlink`: plugins talking to each other through shared memory.
+directlink = []
+# `megalink`: streams of data (audio, blocks, frames) between plugins and processes through shared memory.
+megalink = []
+# `share`: resources shared between instances, libraries and processes.
+share = []
+# Process isolation (`[isolation] mode = "process"`, `FERRITRON_ISOLATION`) and editors in their
+# own process (`[view] process = true`).
+isolation = []
+# The hot-reload proxy of `cargo ferritron bundle --dev` (debug builds only).
+hot-reload = []
 
 [dependencies]
 fluent-syntax = "0.12"
 serde_json = "1"
-hmac = "0.12.1"
-sha2 = "0.10.9"
+hmac = { version = "0.12.1", optional = true }
+sha2 = { version = "0.10.9", optional = true }
 # MCP tokens and nonces come from the operating system's random source (`mcp::random_hex`).
-getrandom = "0.4"
+getrandom = { version = "0.4", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

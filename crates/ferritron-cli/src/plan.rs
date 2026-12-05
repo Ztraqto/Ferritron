@@ -169,17 +169,66 @@ pub fn sync(package_dir: &Path) -> Result<String, String> {
     let text = std::fs::read_to_string(&project).map_err(|e| format!("cannot read {}: {e}", project.display()))?;
     let build = ferritron_manifest::build_settings(&text).map_err(|e| format!("{}: {e}", project.display()))?;
     let formats = build.formats_or_default();
+    let mut needed = needed_by_project(&text);
+    for f in needed_by_sources(&package_dir.join("src")) {
+        if !needed.contains(&f) {
+            needed.push(f);
+        }
+    }
     let cargo_toml = package_dir.join("Cargo.toml");
     let cargo = std::fs::read_to_string(&cargo_toml).map_err(|e| format!("cannot read {}: {e}", cargo_toml.display()))?;
-    let updated = sync_text(&cargo, &formats)?;
+    let updated = sync_text(&cargo, &formats, &needed)?;
     if updated != cargo {
         std::fs::write(&cargo_toml, &updated).map_err(|e| format!("cannot write {}: {e}", cargo_toml.display()))?;
     }
     Ok(formats.join(", "))
 }
 
-/// The Cargo.toml text with the `ferritron = { ... }` line of `[dependencies]` set to `formats`.
-pub fn sync_text(cargo: &str, formats: &[String]) -> Result<String, String> {
+/// The default features of the `ferritron` crate (2.1). `sync` writes `default-features = false`,
+/// so a dependency that had the defaults on keeps them as listed features.
+pub const DEFAULT_FEATURES: &[&str] = &["dsp", "mcp", "directlink", "megalink", "share", "isolation", "hot-reload"];
+
+/// Features of the `ferritron` crate the project file needs: `[mcp]`, process isolation
+/// (`[isolation] mode = "process"`), editors in their own process (`[view] process = true`), `[ara]`.
+pub fn needed_by_project(project: &str) -> Vec<String> {
+    let Ok(table) = project.parse::<toml::Table>() else { return Vec::new() };
+    let section = |name: &str| table.get(name).and_then(|v| v.as_table());
+    let mut needed = Vec::new();
+    if table.contains_key("mcp") {
+        needed.push("mcp".to_string());
+    }
+    let isolated = section("isolation").and_then(|t| t.get("mode")).and_then(|v| v.as_str()) == Some("process");
+    let view_process = section("view").and_then(|t| t.get("process")).and_then(|v| v.as_bool()) == Some(true);
+    if isolated || view_process {
+        needed.push("isolation".to_string());
+    }
+    if table.contains_key("ara") {
+        needed.push("ara".to_string());
+    }
+    needed
+}
+
+/// Features the plugin's sources use by name: `ferritron::directlink`, `ferritron::megalink` and `ferritron::share`.
+pub fn needed_by_sources(src: &Path) -> Vec<String> {
+    let mut text = String::new();
+    let mut stack = vec![src.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                text.push_str(&std::fs::read_to_string(&path).unwrap_or_default());
+            }
+        }
+    }
+    let uses = |module: &str| text.contains(&format!("{module}::")) || text.contains(&format!("ferritron::{{{module}")) || text.contains(&format!(" {module},"));
+    ["directlink", "megalink", "share"].into_iter().filter(|m| uses(m)).map(str::to_string).collect()
+}
+
+/// The Cargo.toml text with the `ferritron = { ... }` line of `[dependencies]` set to `formats`,
+/// with the features in `needed` turned on.
+pub fn sync_text(cargo: &str, formats: &[String], needed: &[String]) -> Result<String, String> {
     let mut out = String::with_capacity(cargo.len() + 64);
     let mut section = String::new();
     let mut done = false;
@@ -223,8 +272,19 @@ pub fn sync_text(cargo: &str, formats: &[String]) -> Result<String, String> {
         }
         // Keep the non-format features (dsp, fng, web, shipping, ...), then the formats.
         features.retain(|f| !ferritron_manifest::BUILD_FORMATS.contains(&f.as_str()));
-        if defaults_on && !features.iter().any(|f| f == "dsp") {
-            features.insert(0, "dsp".into());
+        // The defaults were on unless the line turned them off: they stay, as listed features.
+        if defaults_on {
+            for (i, f) in DEFAULT_FEATURES.iter().enumerate() {
+                if !features.iter().any(|g| g == f) {
+                    features.insert(i.min(features.len()), f.to_string());
+                }
+            }
+        }
+        // What the project file and the sources need (2.1: parts of the core are features).
+        for f in needed {
+            if !features.contains(f) {
+                features.push(f.clone());
+            }
         }
         for f in formats {
             if !features.contains(f) {
@@ -248,15 +308,46 @@ mod tests {
     #[test]
     fn sync_writes_the_formats_and_keeps_other_features() {
         let cargo = "[package]\nname = \"x\"\n\n[dependencies]\nferritron = { path = \"../f\", version = \"2.0.0\", features = [\"web\", \"vst3\", \"standalone\"] }\nother = \"1\"\n";
-        let out = super::sync_text(cargo, &["vst3".into(), "clap".into()]).unwrap();
-        // The default features were on: `dsp` (the only default since 2.0.0) stays.
-        assert!(out.contains("ferritron = { path = \"../f\", version = \"2.0.0\", default-features = false, features = [\"dsp\", \"web\", \"vst3\", \"clap\"] }\n"), "{out}");
+        let out = super::sync_text(cargo, &["vst3".into(), "clap".into()], &[]).unwrap();
+        // The default features were on: all of them stay (2.1: dsp and the core's parts).
+        let defaults = "\"dsp\", \"mcp\", \"directlink\", \"megalink\", \"share\", \"isolation\", \"hot-reload\"";
+        assert!(
+            out.contains(&format!("ferritron = {{ path = \"../f\", version = \"2.0.0\", default-features = false, features = [{defaults}, \"web\", \"vst3\", \"clap\"] }}\n")),
+            "{out}"
+        );
         assert!(out.contains("other = \"1\""));
-        let off = super::sync_text("[dependencies]\nferritron = { path = \"../f\", default-features = false, features = [\"vst3\"] }\n", &["clap".into()]).unwrap();
+        let off = super::sync_text("[dependencies]\nferritron = { path = \"../f\", default-features = false, features = [\"vst3\"] }\n", &["clap".into()], &[]).unwrap();
         assert_eq!(off, "[dependencies]\nferritron = { path = \"../f\", default-features = false, features = [\"clap\"] }\n", "off stays off");
-        let ws = super::sync_text("[dependencies]\nferritron.workspace = true\n", &["lv2".into()]).unwrap();
-        assert_eq!(ws, "[dependencies]\nferritron = { workspace = true, default-features = false, features = [\"dsp\", \"lv2\"] }\n");
-        assert!(super::sync_text("[dependencies]\nserde = \"1\"\n", &[]).is_err());
+        let ws = super::sync_text("[dependencies]\nferritron.workspace = true\n", &["lv2".into()], &[]).unwrap();
+        assert_eq!(ws, format!("[dependencies]\nferritron = {{ workspace = true, default-features = false, features = [{defaults}, \"lv2\"] }}\n"));
+        assert!(super::sync_text("[dependencies]\nserde = \"1\"\n", &[], &[]).is_err());
+    }
+
+    /// 2.1: a plugin synced with 2.0 (defaults off) gets back the parts its project file needs.
+    #[test]
+    fn sync_turns_on_what_the_project_needs() {
+        let synced = "[dependencies]\nferritron = { path = \"../f\", default-features = false, features = [\"dsp\", \"vst3\"] }\n";
+        let project = "[plugin]\nid = \"x\"\n[mcp]\n[isolation]\nmode = \"process\"\n";
+        let needed = super::needed_by_project(project);
+        assert_eq!(needed, ["mcp", "isolation"]);
+        let out = super::sync_text(synced, &["vst3".into()], &needed).unwrap();
+        assert_eq!(out, "[dependencies]\nferritron = { path = \"../f\", default-features = false, features = [\"dsp\", \"mcp\", \"isolation\", \"vst3\"] }\n");
+        assert_eq!(super::needed_by_project("[view]\nprocess = true\n[ara]\n"), ["isolation", "ara"]);
+        assert!(super::needed_by_project("[isolation]\nmode = \"guarded\"\n[view]\nbackend = \"web\"\n").is_empty());
+    }
+
+    #[test]
+    fn sync_finds_modules_used_by_the_sources() {
+        let dir = std::env::temp_dir().join(format!("ferritron-sync-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("nested")).unwrap();
+        std::fs::write(dir.join("lib.rs"), "use ferritron::directlink::{DirectLink, Port};\n").unwrap();
+        std::fs::write(dir.join("nested/ir.rs"), "let ir = ferritron::share::cached(\"k\", || 1);\n").unwrap();
+        assert_eq!(super::needed_by_sources(&dir), ["directlink", "share"]);
+        std::fs::write(dir.join("nested/ir.rs"), "// nothing shared here\n").unwrap();
+        assert_eq!(super::needed_by_sources(&dir), ["directlink"]);
+        std::fs::write(dir.join("nested/rec.rs"), "use ferritron::megalink::{MegaLink, as_bytes};\n").unwrap();
+        assert_eq!(super::needed_by_sources(&dir), ["directlink", "megalink"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

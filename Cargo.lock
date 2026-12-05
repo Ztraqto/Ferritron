@@ -56,7 +56,7 @@ dependencies = [
 
 [[package]]
 name = "analyzer"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
 ]
@@ -78,14 +78,14 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "ara-reverse"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
 ]
 
 [[package]]
 name = "ara-stretch"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
 ]
@@ -503,7 +503,7 @@ dependencies = [
 
 [[package]]
 name = "cpp-gain"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "cc",
  "ferritron-clap",
@@ -687,7 +687,7 @@ checksum = "e30dff68753c0933cb30eb445d75d6b3cdcc0f7f0121b9c5aaabbe4a8315617d"
 
 [[package]]
 name = "crash-fixture"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
 ]
@@ -749,7 +749,7 @@ dependencies = [
 
 [[package]]
 name = "csharp-gain"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron-clap",
  "ferritron-core",
@@ -954,7 +954,7 @@ dependencies = [
 
 [[package]]
 name = "eq-bands"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
 ]
@@ -977,7 +977,7 @@ dependencies = [
 
 [[package]]
 name = "extend-points"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
 ]
@@ -999,7 +999,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron-aax",
  "ferritron-ara",
@@ -1021,7 +1021,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-aax"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "cc",
  "ferritron-build",
@@ -1030,7 +1030,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-ara"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "cc",
  "ferritron-build",
@@ -1039,7 +1039,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-au"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "block2",
  "cc",
@@ -1050,7 +1050,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-auv3"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "cc",
  "ferritron-au",
@@ -1058,7 +1058,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-bench"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
  "ferritron-gpu",
@@ -1066,7 +1066,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-bench-fx"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
  "serde_json",
@@ -1074,21 +1074,21 @@ dependencies = [
 
 [[package]]
 name = "ferritron-bench-params"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
 ]
 
 [[package]]
 name = "ferritron-build"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "toml 1.1.8+spec-1.1.0",
 ]
 
 [[package]]
 name = "ferritron-clap"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "cc",
  "ferritron-build",
@@ -1097,7 +1097,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-cli"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "cc",
  "ferritron-build",
@@ -1110,7 +1110,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-core"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron-manifest",
  "fluent-syntax",
@@ -1123,7 +1123,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-diag"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron-core",
  "ferritron-gpu-view",
@@ -1131,14 +1131,14 @@ dependencies = [
 
 [[package]]
 name = "ferritron-dsp"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "realfft",
 ]
 
 [[package]]
 name = "ferritron-gpu"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron-graph",
  "ferritron-vulkan",
@@ -1148,7 +1148,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-gpu-view"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron-core",
  "ferritron-native-graphics",
@@ -1161,11 +1161,11 @@ dependencies = [
 
 [[package]]
 name = "ferritron-graph"
-version = "2.0.0"
+version = "2.1.0"
 
 [[package]]
 name = "ferritron-lv2"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron-core",
  "ferritron-manifest",
@@ -1173,7 +1173,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-macros"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron-manifest",
  "fluent-syntax",
@@ -1182,7 +1182,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-manifest"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "serde",
  "toml 1.1.8+spec-1.1.0",
@@ -1190,7 +1190,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-mcp"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron-core",
  "serde_json",
@@ -1198,7 +1198,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-native-graphics"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "bytemuck",
  "ferritron-native-graphics",
@@ -1213,7 +1213,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-sdk"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron-build",
  "lzma-rs",
@@ -1222,15 +1222,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferritron-shim-tests"
+version = "2.1.0"
+dependencies = [
+ "cc",
+ "ferritron-build",
+ "ferritron-core",
+]
+
+[[package]]
 name = "ferritron-slang"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "ferritron-standalone"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "cpal",
  "ferritron-core",
@@ -1242,7 +1251,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-testhost"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "cc",
  "ferritron-build",
@@ -1250,7 +1259,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-vst2"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "cc",
  "ferritron-build",
@@ -1259,7 +1268,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-vst3"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "cc",
  "ferritron-build",
@@ -1268,7 +1277,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-vulkan"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ash",
  "half",
@@ -1276,11 +1285,11 @@ dependencies = [
 
 [[package]]
 name = "ferritron-wam"
-version = "2.0.0"
+version = "2.1.0"
 
 [[package]]
 name = "ferritron-wasm"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron-core",
  "wasmtime",
@@ -1289,7 +1298,7 @@ dependencies = [
 
 [[package]]
 name = "ferritron-web"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron-core",
  "raw-window-handle",
@@ -1338,7 +1347,7 @@ dependencies = [
 
 [[package]]
 name = "fng-view"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
  "pollster",
@@ -1454,7 +1463,7 @@ dependencies = [
 
 [[package]]
 name = "gain"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
  "ferritron-mcp",
@@ -1463,7 +1472,7 @@ dependencies = [
 
 [[package]]
 name = "gain-match"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
 ]
@@ -1704,7 +1713,7 @@ dependencies = [
 
 [[package]]
 name = "gpu-chain"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
  "ferritron-gpu",
@@ -1712,7 +1721,7 @@ dependencies = [
 
 [[package]]
 name = "gpu-modal"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
  "ferritron-gpu",
@@ -1720,7 +1729,7 @@ dependencies = [
 
 [[package]]
 name = "gpu-reverb"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
  "ferritron-gpu",
@@ -1728,7 +1737,7 @@ dependencies = [
 
 [[package]]
 name = "gpu-view"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
 ]
@@ -1982,7 +1991,7 @@ dependencies = [
 
 [[package]]
 name = "instances"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
  "serde_json",
@@ -2119,7 +2128,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "latency-check"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
 ]
@@ -2262,7 +2271,7 @@ dependencies = [
 
 [[package]]
 name = "midi-out"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
 ]
@@ -2323,7 +2332,7 @@ dependencies = [
 
 [[package]]
 name = "multiband-test"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
  "ferritron-manifest",
@@ -2882,7 +2891,7 @@ checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 
 [[package]]
 name = "presets-voices"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
 ]
@@ -3360,7 +3369,7 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
 name = "sine-synth"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
 ]
@@ -3379,7 +3388,7 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "slang-drive"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
  "ferritron-gpu",
@@ -3923,7 +3932,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vst3-ids"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
  "ferritron-manifest",
@@ -4002,7 +4011,7 @@ dependencies = [
 
 [[package]]
 name = "wasm-crusher"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
 ]
@@ -4031,7 +4040,7 @@ dependencies = [
 
 [[package]]
 name = "wasm-sandbox"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron-clap",
  "ferritron-vst3",
@@ -4322,7 +4331,7 @@ dependencies = [
 
 [[package]]
 name = "web-extras"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ferritron",
 ]

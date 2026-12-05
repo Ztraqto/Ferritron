@@ -5,21 +5,30 @@
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+import { ABI_VERSION, LAYOUT, MAX_PARAM_QUEUES } from "./abi.js";
+
 const ENOSYS = 52;
 const EBADF = 8;
 
-// wasm32 layout of ferritron_plugin_api: function pointers are table indices.
+// ferritron_plugin_api in wasm32: function pointers are table indices.
+const A = LAYOUT.plugin_api;
 const API = {
-  info: 8, create: 12, destroy: 16, paramCount: 20, paramInfo: 24, getParam: 28, setParam: 32,
-  toPlain: 36, toNormalized: 40, formatParam: 44, parseParam: 48, activate: 52, process: 56,
-  saveState: 60, loadState: 64, getExtension: 68,
+  create: A.create, destroy: A.destroy, paramCount: A.param_count, paramInfo: A.param_info, getParam: A.get_param,
+  setParam: A.set_param, toPlain: A.to_plain, toNormalized: A.to_normalized, formatParam: A.format_param,
+  parseParam: A.parse_param, activate: A.activate, process: A.process, saveState: A.save_state, loadState: A.load_state,
+  getExtension: A.get_extension,
 };
-export const EVENT_SIZE = 24;
+export const EVENT_SIZE = LAYOUT.event.sizeof;
 export const EVENT_PARAM = 0;
 export const EVENT_NOTE_ON = 1;
 export const EVENT_NOTE_OFF = 2;
 export const MAX_EVENTS = 512;
 export const MAX_FRAMES = 128 * 8;
+/** Parameter points one block hands to the plugin, over all queues. */
+const MAX_POINTS = 1024;
+/** Room for the plugin's own events (MIDI out, edits); the browser side reads none of them yet. */
+const MAX_OUT = 64;
+const RESULT_OK = 1;
 
 // AudioWorkletGlobalScope has no TextEncoder / TextDecoder: UTF-8 by hand there.
 const encoder = typeof TextEncoder !== "undefined" ? new TextEncoder() : {
@@ -118,8 +127,8 @@ function wasi(getMemory, environment) {
 /** A string at `ptr` (a ferritron_str: pointer and length). */
 function strAt(memory, at) {
   const v = new DataView(memory.buffer);
-  const ptr = v.getUint32(at, true);
-  const len = v.getUint32(at + 4, true);
+  const ptr = v.getUint32(at + LAYOUT.str.ptr, true);
+  const len = v.getUint32(at + LAYOUT.str.len, true);
   return decoder.decode(new Uint8Array(memory.buffer, ptr, len).slice());
 }
 
@@ -150,9 +159,9 @@ export class Guest {
     this.memory = ex.memory;
     this.table = ex.__indirect_function_table;
     this.api = ex.ferritron_plugin_entry();
-    if (this.u32(this.api + 4) !== 1) throw new Error("ferritron: the module was built for another Ferritron ABI version");
+    if (this.u32(this.api + A.abi_version) !== ABI_VERSION) throw new Error("ferritron: the module was built for another Ferritron ABI version");
     const fn = (offset) => this.table.get(this.u32(this.api + offset));
-    for (const [name, offset] of Object.entries(API)) if (name !== "info") this[`_${name}`] = fn(offset);
+    for (const [name, offset] of Object.entries(API)) this[`_${name}`] = fn(offset);
     // Memory for strings, blocks and events, allocated once.
     this.scratch = ex.ferritron_wasm_alloc(64 * 1024);
   }
@@ -191,11 +200,11 @@ export class Guest {
 
   /** id, name, unit, steps, defaultNormalized, flags of parameter `index`. */
   paramInfo(index) {
-    const out = this.scratch;
+    const out = this.scratch, L = LAYOUT.param_info;
     if (!this._paramInfo(index, out)) return null;
     return {
-      id: this.u32(out), name: strAt(this.memory, out + 4), unit: strAt(this.memory, out + 12),
-      steps: this.u32(out + 20), defaultNormalized: this.f64(out + 24), flags: this.u32(out + 32),
+      id: this.u32(out + L.id), name: strAt(this.memory, out + L.name), unit: strAt(this.memory, out + L.unit),
+      steps: this.u32(out + L.step_count), defaultNormalized: this.f64(out + L.default_normalized), flags: this.u32(out + L.flags),
     };
   }
 
@@ -214,8 +223,8 @@ export class Guest {
     const header = this.scratch, result = this.scratch + 16, string = this.scratch + 64;
     this.put(string, bytes);
     const v = new DataView(this.memory.buffer);
-    v.setUint32(header, string, true);
-    v.setUint32(header + 4, bytes.length, true);
+    v.setUint32(header + LAYOUT.str.ptr, string, true);
+    v.setUint32(header + LAYOUT.str.len, bytes.length, true);
     // wasm32's C ABI passes the string either by pointer or as two values.
     const ok = this._parseParam.length === 3
       ? this._parseParam(id, header, result)
@@ -249,21 +258,31 @@ export class Guest {
 }
 
 /**
- * Processing memory of one instance: channel pointers, events, audio,
- * allocated once in the guest. `process` runs the block in place.
+ * Processing memory of one instance, allocated once in the guest: channel pointers and audio,
+ * notes, parameter queues (ABI 3: one time-ordered queue per parameter), the process data and
+ * its result. `process` runs the block in place.
  */
 export class Block {
   constructor(guest, channels) {
     this.guest = guest;
     this.channels = channels;
-    this.pointers = guest.ex.ferritron_wasm_alloc(channels * 4);
-    this.events = guest.ex.ferritron_wasm_alloc(MAX_EVENTS * EVENT_SIZE + 8);
-    this.events = (this.events + 7) & ~7;
-    this.audio = guest.ex.ferritron_wasm_alloc(channels * MAX_FRAMES * 4 + 16);
-    this.audio = (this.audio + 15) & ~15;
+    const alloc = (size, align) => {
+      const at = guest.ex.ferritron_wasm_alloc(size + align);
+      return (at + align - 1) & ~(align - 1);
+    };
+    this.pointers = alloc(channels * 4, 4);
+    this.events = alloc(MAX_EVENTS * EVENT_SIZE, 8);
+    this.outEvents = alloc(MAX_OUT * EVENT_SIZE, 8);
+    this.queues = alloc(MAX_PARAM_QUEUES * LAYOUT.param_queue.sizeof, 8);
+    this.points = alloc(MAX_POINTS * LAYOUT.param_point.sizeof, 8);
+    this.data = alloc(LAYOUT.process_data.sizeof, 8);
+    this.result = alloc(LAYOUT.process_result.sizeof, 8);
+    this.audio = alloc(channels * MAX_FRAMES * 4, 16);
     const v = new DataView(guest.memory.buffer);
     for (let c = 0; c < channels; c++) v.setUint32(this.pointers + c * 4, this.audio + c * MAX_FRAMES * 4, true);
     this.count = 0;
+    /** Parameter changes of the block, in the order they came: [offset, id, normalized]. */
+    this.changes = [];
   }
 
   /** The audio of channel `c` in guest memory (a fresh view: memory may grow). */
@@ -272,31 +291,72 @@ export class Block {
   }
 
   param(offset, id, normalized) {
-    if (this.count >= MAX_EVENTS) return;
-    const at = this.events + this.count++ * EVENT_SIZE;
-    const v = new DataView(this.guest.memory.buffer);
-    v.setUint32(at, offset, true);
-    v.setUint32(at + 4, EVENT_PARAM, true);
-    v.setUint32(at + 8, id, true);
-    v.setFloat64(at + 16, normalized, true);
+    if (this.changes.length < MAX_POINTS) this.changes.push([offset, id, normalized]);
   }
 
   note(offset, on, key, channel, velocity) {
     if (this.count >= MAX_EVENTS) return;
     const at = this.events + this.count++ * EVENT_SIZE;
+    const E = LAYOUT.event;
     const v = new DataView(this.guest.memory.buffer);
-    v.setUint32(at, offset, true);
-    v.setUint32(at + 4, on ? EVENT_NOTE_ON : EVENT_NOTE_OFF, true);
-    v.setInt32(at + 8, -1, true);
-    v.setInt16(at + 12, channel, true);
-    v.setInt16(at + 14, key, true);
-    v.setFloat32(at + 16, velocity, true);
+    v.setUint32(at + E.offset, offset, true);
+    v.setUint32(at + E.type, on ? EVENT_NOTE_ON : EVENT_NOTE_OFF, true);
+    v.setInt32(at + E["data.note.note_id"], -1, true);
+    v.setInt16(at + E["data.note.channel"], channel, true);
+    v.setInt16(at + E["data.note.key"], key, true);
+    v.setFloat32(at + E["data.note.velocity"], velocity, true);
+  }
+
+  /** Writes the block's parameter changes as one queue per parameter; returns the number of queues. */
+  writeQueues(v) {
+    // A stable sort by id keeps each parameter's points in time order.
+    const changes = this.changes.map((c, i) => [c, i]).sort((a, b) => a[0][1] - b[0][1] || a[1] - b[1]).map((c) => c[0]);
+    const Q = LAYOUT.param_queue, P = LAYOUT.param_point;
+    let queues = 0, points = 0;
+    for (let i = 0; i < changes.length && queues < MAX_PARAM_QUEUES;) {
+      const id = changes[i][1];
+      const first = points;
+      for (; i < changes.length && changes[i][1] === id; i++) {
+        const at = this.points + points++ * P.sizeof;
+        v.setUint32(at + P.offset, changes[i][0], true);
+        v.setUint32(at + P.reserved, 0, true);
+        v.setFloat64(at + P.normalized, changes[i][2], true);
+      }
+      const at = this.queues + queues++ * Q.sizeof;
+      v.setUint32(at + Q.id, id, true);
+      v.setUint32(at + Q.count, points - first, true);
+      v.setUint32(at + Q.points, this.points + first * P.sizeof, true);
+    }
+    return queues;
   }
 
   /** Runs the plugin on the block; false if it failed (the shim outputs silence). */
   process(instance, frames) {
-    const ok = this.guest._process(instance, this.pointers, this.channels, frames, this.events, this.count, 0);
+    const v = new DataView(this.guest.memory.buffer);
+    const D = LAYOUT.process_data;
+    const queues = this.writeQueues(v);
+    for (let at = 0; at < D.sizeof; at += 4) v.setUint32(this.data + at, 0, true);
+    v.setUint32(this.data + D.size, D.sizeof, true);
+    v.setUint32(this.data + D.frames, frames, true);
+    v.setUint32(this.data + D.num_channels, this.channels, true);
+    v.setUint32(this.data + D.num_events, this.count, true);
+    v.setUint32(this.data + D.channels, this.pointers, true);
+    v.setUint32(this.data + D.events, this.events, true);
+    v.setUint32(this.data + D.out_events, this.outEvents, true);
+    v.setUint32(this.data + D.out_capacity, MAX_OUT, true);
+    v.setUint32(this.data + D.num_queues, queues, true);
+    v.setUint32(this.data + D.queues, this.queues, true);
     this.count = 0;
-    return !!ok;
+    this.changes.length = 0;
+    // wasm32's C ABI returns the 8-byte ferritron_process_result through a pointer passed first;
+    // a toolchain may return it packed in an i64 instead.
+    let status;
+    if (this.guest._process.length === 3) {
+      this.guest._process(this.result, instance, this.data);
+      status = new DataView(this.guest.memory.buffer).getUint32(this.result + LAYOUT.process_result.status, true);
+    } else {
+      status = Number(BigInt.asUintN(32, BigInt(this.guest._process(instance, this.data))));
+    }
+    return (status & RESULT_OK) !== 0;
   }
 }

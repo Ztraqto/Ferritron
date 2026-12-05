@@ -85,12 +85,8 @@ impl Shared {
     /// A MIDI message from any thread; notes on and off are kept.
     pub fn midi(&self, bytes: &[u8]) {
         let [status, key, velocity, ..] = *bytes else { return };
-        let (kind, channel) = (status & 0xf0, (status & 0x0f) as i16);
-        let event = match kind {
-            0x90 if velocity > 0 => Event::note(0, true, key as i16, channel, velocity as f32 / 127.0, -1),
-            0x80 | 0x90 => Event::note(0, false, key as i16, channel, velocity as f32 / 127.0, -1),
-            _ => return,
-        };
+        // The conversion every shim uses; only notes are kept here.
+        let Some(event) = Event::from_midi(0, [status, key, velocity]).filter(|e| e.kind != ferritron_core::abi::EVENT_MIDI) else { return };
         let mut notes = self.notes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if notes.len() < MAX_NOTES {
             notes.push(event);

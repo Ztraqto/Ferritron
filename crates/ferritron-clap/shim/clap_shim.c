@@ -613,24 +613,9 @@ static clap_process_status plugin_process(const clap_plugin_t* plugin, const cla
             ev.data.note.velocity = header->type == CLAP_EVENT_NOTE_CHOKE ? 0.0f : (float)note->velocity;
         } else if (notes && header->type == CLAP_EVENT_MIDI) {
             const clap_event_midi_t* midi = (const clap_event_midi_t*)header;
-            uint8_t status = midi->data[0] & 0xF0;
-            if (status == 0x90 || status == 0x80) {
-                /* Note on with velocity 0 is a note off. */
-                ev.type = status == 0x90 && midi->data[2] > 0 ? FERRITRON_EVENT_NOTE_ON : FERRITRON_EVENT_NOTE_OFF;
-                ev.data.note.note_id = -1;
-                ev.data.note.channel = midi->data[0] & 0x0F;
-                ev.data.note.key = midi->data[1] & 0x7F;
-                ev.data.note.velocity = (float)(midi->data[2] & 0x7F) / 127.0f;
-            } else if (status >= 0xA0 && status <= 0xE0) {
-                /* Controllers, program changes, pressure and pitch bend. */
-                ev.type = FERRITRON_EVENT_MIDI;
-                ev.data.midi.status = status;
-                ev.data.midi.channel = midi->data[0] & 0x0F;
-                ev.data.midi.data1 = midi->data[1] & 0x7F;
-                ev.data.midi.data2 = midi->data[2] & 0x7F;
-            } else {
+            /* Notes (velocity 0: note off), controllers, programs, pressure and pitch bend. */
+            if (!ferritron_event_from_midi(header->time, midi->data[0], midi->data[1], midi->data[2], &ev))
                 continue;
-            }
         } else if (notes && header->type == CLAP_EVENT_NOTE_EXPRESSION) {
             const clap_event_note_expression_t* expr = (const clap_event_note_expression_t*)header;
             /* Pressure on a key also goes out as polyphonic pressure, for plugins that read MIDI. */
@@ -1261,6 +1246,30 @@ static instance_t* gui_instance(const clap_plugin_t* plugin) {
     return (instance_t*)plugin->plugin_data;
 }
 
+static void gui_apply_size(instance_t* instance);
+static double gui_scale(const instance_t* instance);
+
+/* The editor asks for a size (physical pixels): the host is told the limits may have changed
+   (the editor sets its own before asking), then asked; a size it accepts is applied here (CLAP
+   hosts need not call set_size). */
+static bool view_request_resize(void* ctx, uint32_t width, uint32_t height) {
+    instance_t* instance = (instance_t*)ctx;
+    const clap_host_gui_t* gui = (const clap_host_gui_t*)instance->host->get_extension(instance->host, CLAP_EXT_GUI);
+    if (!gui || !gui->request_resize || !instance->view)
+        return false;
+    if (gui->resize_hints_changed)
+        gui->resize_hints_changed(instance->host);
+    if (!gui->request_resize(instance->host, width, height))
+        return false;
+    double s = gui_scale(instance);
+    instance->editor_width = (uint32_t)lround(width / s);
+    instance->editor_height = (uint32_t)lround(height / s);
+    if (instance->editor_size)
+        instance->editor_size->set(instance->core, instance->editor_width, instance->editor_height);
+    gui_apply_size(instance);
+    return true;
+}
+
 /* macOS ("cocoa") sizes are points; the view renders at the backing scale itself. */
 static double gui_scale(const instance_t* instance) {
 #ifdef __APPLE__
@@ -1353,22 +1362,33 @@ static bool gui_can_resize(const clap_plugin_t* plugin) {
     return gui_resizable(gui_instance(plugin));
 }
 
-/* The editor's width : height to keep when resized ([view] keep_aspect), or NULL. */
-static const ferritron_view_api* gui_aspect(void) {
+/* The limits that apply now: the open editor's own (FERRITRON_EXT_VIEW_LIMITS), else the
+   [view] limits with the [view] keep_aspect ratio. Logical pixels; aspect 0 x 0: none. */
+static ferritron_view_limits gui_limits(const instance_t* instance) {
+    const ferritron_view_api* api = instance->view_api;
+    ferritron_view_limits l = {api->min_width, api->min_height, api->max_width, api->max_height, 0, 0};
+    const ferritron_view_limits_api* own = (const ferritron_view_limits_api*)g_api->get_extension(FERRITRON_EXT_VIEW_LIMITS);
+    ferritron_view_limits given;
+    if (instance->view && own && own->get(instance->view, &given) && given.min_width <= given.max_width && given.min_height <= given.max_height)
+        return given;
     const ferritron_view_api* a = (const ferritron_view_api*)g_api->get_extension(FERRITRON_EXT_VIEW_ASPECT);
-    return a && a->width > 0 && a->height > 0 ? a : NULL;
+    if (a && a->width > 0 && a->height > 0) {
+        l.aspect_width = a->width;
+        l.aspect_height = a->height;
+    }
+    return l;
 }
 
 static bool gui_get_resize_hints(const clap_plugin_t* plugin, clap_gui_resize_hints_t* hints) {
     const instance_t* instance = gui_instance(plugin);
     if (!gui_resizable(instance))
         return false;
-    hints->can_resize_horizontally = instance->view_api->min_width != instance->view_api->max_width;
-    hints->can_resize_vertically = instance->view_api->min_height != instance->view_api->max_height;
-    const ferritron_view_api* aspect = gui_aspect();
-    hints->preserve_aspect_ratio = aspect != NULL;
-    hints->aspect_ratio_width = aspect ? aspect->width : 0;
-    hints->aspect_ratio_height = aspect ? aspect->height : 0;
+    ferritron_view_limits l = gui_limits(instance);
+    hints->can_resize_horizontally = l.min_width != l.max_width;
+    hints->can_resize_vertically = l.min_height != l.max_height;
+    hints->preserve_aspect_ratio = l.aspect_width > 0 && l.aspect_height > 0;
+    hints->aspect_ratio_width = l.aspect_width;
+    hints->aspect_ratio_height = l.aspect_height;
     return true;
 }
 
@@ -1378,32 +1398,34 @@ static bool gui_adjust_size(const clap_plugin_t* plugin, uint32_t* width, uint32
     if (!api)
         return false;
     double s = gui_scale(instance);
-    const ferritron_view_api* aspect = gui_aspect();
-    if (aspect) {
+    ferritron_view_limits l = gui_limits(instance);
+    if (l.aspect_width > 0 && l.aspect_height > 0) {
         /* Follow the side the user moved more (relative to the size now), keep the ratio, then
            stay within the limits (the ratio at the limit, too). */
+        double aw = l.aspect_width, ah = l.aspect_height;
         double cw = to_physical(instance->editor_width, s), ch = to_physical(instance->editor_height, s);
         double dw = cw > 0 ? fabs((double)*width / cw - 1.0) : 1.0, dh = ch > 0 ? fabs((double)*height / ch - 1.0) : 0.0;
-        double k = dw >= dh ? (double)*width / ((double)aspect->width * s) : (double)*height / ((double)aspect->height * s);
-        double kmin = fmax((double)api->min_width / aspect->width, (double)api->min_height / aspect->height);
-        double kmax = fmin((double)api->max_width / aspect->width, (double)api->max_height / aspect->height);
+        double k = dw >= dh ? (double)*width / (aw * s) : (double)*height / (ah * s);
+        double kmin = fmax(l.min_width / aw, l.min_height / ah);
+        double kmax = fmin(l.max_width / aw, l.max_height / ah);
         if (k < kmin)
             k = kmin;
         if (k > kmax)
             k = kmax;
-        *width = (uint32_t)lround(aspect->width * k * s);
-        *height = (uint32_t)lround(aspect->height * k * s);
+        *width = (uint32_t)lround(aw * k * s);
+        *height = (uint32_t)lround(ah * k * s);
         return true;
     }
-    *width = clamp_u32(*width, to_physical(api->min_width, s), to_physical(api->max_width, s));
-    *height = clamp_u32(*height, to_physical(api->min_height, s), to_physical(api->max_height, s));
+    *width = clamp_u32(*width, to_physical(l.min_width, s), to_physical(l.max_width, s));
+    *height = clamp_u32(*height, to_physical(l.min_height, s), to_physical(l.max_height, s));
     return true;
 }
 
 static bool gui_set_size(const clap_plugin_t* plugin, uint32_t width, uint32_t height) {
     instance_t* instance = gui_instance(plugin);
     uint32_t w = width, h = height;
-    if (!gui_adjust_size(plugin, &w, &h) || w != width || h != height)
+    /* Within a pixel of what adjust_size gives: the ratio's rounding. */
+    if (!gui_adjust_size(plugin, &w, &h) || w + 1 < width || width + 1 < w || h + 1 < height || height + 1 < h)
         return false;
     double s = gui_scale(instance);
     instance->editor_width = (uint32_t)lround(width / s);
@@ -1734,7 +1756,7 @@ static const clap_plugin_t* factory_create(const clap_plugin_factory_t* factory,
     instance->view_host.begin_edit = view_begin;
     instance->view_host.perform_edit = view_perform;
     instance->view_host.end_edit = view_end;
-    instance->view_host.request_resize = NULL;
+    instance->view_host.request_resize = view_request_resize;
     if (instance->view_api) {
         instance->editor_width = instance->view_api->width;
         instance->editor_height = instance->view_api->height;

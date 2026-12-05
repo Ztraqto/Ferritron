@@ -1,11 +1,13 @@
 //! The app's window on Windows: the plugin's editor fills it; the window
-//! follows the editor's size limits and the monitor's DPI.
+//! follows the editor's size limits (its own while it gives them: `ferritron.view-limits.v1`,
+//! with the ratio it keeps), its resize requests and the monitor's DPI.
 
 #![allow(non_snake_case, clippy::upper_case_acronyms)]
 
 use crate::engine::{Shared, view_host};
-use ferritron_core::abi::{EXT_VIEW, ViewApi, ViewHost};
+use ferritron_core::abi::{EXT_VIEW, EXT_VIEW_ASPECT, EXT_VIEW_LIMITS, ViewApi, ViewHost, ViewLimits, ViewLimitsApi};
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 type HWND = *mut c_void;
 
@@ -93,6 +95,14 @@ const CW_USEDEFAULT: i32 = i32::MIN;
 const WM_DESTROY: u32 = 0x0002;
 const WM_SIZE: u32 = 0x0005;
 const WM_GETMINMAXINFO: u32 = 0x0024;
+const WM_SIZING: u32 = 0x0214;
+const WMSZ_LEFT: usize = 1;
+const WMSZ_TOP: usize = 3;
+const WMSZ_TOPLEFT: usize = 4;
+const WMSZ_TOPRIGHT: usize = 5;
+const WMSZ_BOTTOM: usize = 6;
+const WMSZ_BOTTOMLEFT: usize = 7;
+const SWP_NOMOVE: u32 = 0x0002;
 const WM_DPICHANGED: u32 = 0x02E0;
 const GWLP_USERDATA: i32 = -21;
 const SWP_NOZORDER: u32 = 0x0004;
@@ -107,8 +117,85 @@ fn wide(s: &str) -> Vec<u16> {
 
 struct Window {
     view_api: Option<&'static ViewApi>,
+    /// The editor's own limits (`ferritron.view-limits.v1`) and the `[view] keep_aspect` ratio.
+    limits_api: Option<&'static ViewLimitsApi>,
+    aspect: Option<(u32, u32)>,
     view: *mut c_void,
     style: u32,
+}
+
+impl Window {
+    /// The limits that apply now (logical pixels): the editor's own, else the `[view]` ones.
+    fn limits(&self) -> Option<ViewLimits> {
+        let api = self.view_api?;
+        if let Some(own) = self.limits_api.filter(|_| !self.view.is_null()) {
+            let mut given = ViewLimits::default();
+            if unsafe { (own.get)(self.view, &mut given) } && given.min_width <= given.max_width && given.min_height <= given.max_height {
+                return Some(given);
+            }
+        }
+        let (aw, ah) = self.aspect.unwrap_or((0, 0));
+        Some(ViewLimits {
+            min_width: api.min_width,
+            min_height: api.min_height,
+            max_width: api.max_width,
+            max_height: api.max_height,
+            aspect_width: aw,
+            aspect_height: ah,
+        })
+    }
+}
+
+/// The app's one window, for the editor's resize requests.
+static WINDOW: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+
+/// `ViewHost::request_resize`: the client area becomes `width` x `height` physical pixels (the
+/// window keeps its place; `WM_SIZE` tells the editor).
+unsafe extern "C" fn request_resize(_ctx: *mut c_void, width: u32, height: u32) -> bool {
+    let hwnd = WINDOW.load(Ordering::Acquire);
+    let window = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Window).as_ref() };
+    let (false, Some(win)) = (hwnd.is_null(), window) else { return false };
+    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+    let mut r = RECT { left: 0, top: 0, right: width as i32, bottom: height as i32 };
+    unsafe { AdjustWindowRectExForDpi(&mut r, win.style, 0, 0, dpi) };
+    unsafe { SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE) != 0 }
+}
+
+/// While the user drags an edge of the window: keeps the ratio and the limits, moving the edge
+/// (or corner) being dragged.
+fn sizing(hwnd: HWND, win: &Window, edge: usize, rect: &mut RECT) {
+    let Some(l) = win.limits() else { return };
+    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+    let s = dpi as f64 / 96.0;
+    let mut frame = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    unsafe { AdjustWindowRectExForDpi(&mut frame, win.style, 0, 0, dpi) };
+    let (fw, fh) = (frame.right - frame.left, frame.bottom - frame.top);
+    let (cw, ch) = (f64::from(rect.right - rect.left - fw), f64::from(rect.bottom - rect.top - fh));
+    let (w, h) = if l.aspect_width > 0 && l.aspect_height > 0 {
+        let (aw, ah) = (f64::from(l.aspect_width), f64::from(l.aspect_height));
+        // The top and bottom edges move the height; the others the width.
+        let k = if edge == WMSZ_TOP || edge == WMSZ_BOTTOM { ch / (ah * s) } else { cw / (aw * s) };
+        let kmin = (f64::from(l.min_width) / aw).max(f64::from(l.min_height) / ah);
+        let kmax = (f64::from(l.max_width) / aw).min(f64::from(l.max_height) / ah).max(kmin);
+        let k = k.clamp(kmin, kmax);
+        ((aw * k * s).round(), (ah * k * s).round())
+    } else {
+        (
+            cw.clamp(f64::from(l.min_width) * s, f64::from(l.max_width) * s).round(),
+            ch.clamp(f64::from(l.min_height) * s, f64::from(l.max_height) * s).round(),
+        )
+    };
+    let (ow, oh) = (w as i32 + fw, h as i32 + fh);
+    if matches!(edge, WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT) {
+        rect.left = rect.right - ow;
+    } else {
+        rect.right = rect.left + ow;
+    }
+    if matches!(edge, WMSZ_TOP | WMSZ_TOPLEFT | WMSZ_TOPRIGHT) {
+        rect.top = rect.bottom - oh;
+    } else {
+        rect.bottom = rect.top + oh;
+    }
 }
 
 fn scale_of(hwnd: HWND) -> f64 {
@@ -138,15 +225,30 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, w: usize, l: isize) -> isi
             0
         }
         (WM_GETMINMAXINFO, Some(win)) => {
-            if let Some(api) = win.view_api {
+            if let Some(lim) = win.limits() {
                 let info = unsafe { &mut *(l as *mut MINMAXINFO) };
                 let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
-                info.min_track = outer(api.min_width, api.min_height, win.style, dpi).into();
-                if api.max_width > 0 && api.max_height > 0 {
-                    info.max_track = outer(api.max_width, api.max_height, win.style, dpi).into();
+                let (min, max) = if lim.aspect_width > 0 && lim.aspect_height > 0 {
+                    // The least and the most size of the ratio within the limits.
+                    let (aw, ah) = (f64::from(lim.aspect_width), f64::from(lim.aspect_height));
+                    let kmin = (f64::from(lim.min_width) / aw).max(f64::from(lim.min_height) / ah);
+                    let kmax = (f64::from(lim.max_width) / aw).min(f64::from(lim.max_height) / ah).max(kmin);
+                    let at = |k: f64| ((aw * k).round() as u32, (ah * k).round() as u32);
+                    (at(kmin), at(kmax))
+                } else {
+                    ((lim.min_width, lim.min_height), (lim.max_width, lim.max_height))
+                };
+                info.min_track = outer(min.0, min.1, win.style, dpi).into();
+                if max.0 > 0 && max.1 > 0 {
+                    info.max_track = outer(max.0, max.1, win.style, dpi).into();
                 }
             }
             0
+        }
+        (WM_SIZING, Some(win)) => {
+            let rect = unsafe { &mut *(l as *mut RECT) };
+            sizing(hwnd, win, w, rect);
+            1
         }
         (WM_DPICHANGED, _) => {
             let r = unsafe { &*(l as *const RECT) };
@@ -197,10 +299,15 @@ pub fn run(shared: &'static Shared, title: &str) {
     if hwnd.is_null() {
         return;
     }
-    let mut window = Box::new(Window { view_api, view: std::ptr::null_mut(), style });
+    let limits_api = unsafe { ((shared.api.get_extension)(EXT_VIEW_LIMITS.as_ptr()) as *const ViewLimitsApi).as_ref() };
+    let aspect = unsafe { ((shared.api.get_extension)(EXT_VIEW_ASPECT.as_ptr()) as *const ViewApi).as_ref() }
+        .filter(|a| a.width > 0 && a.height > 0)
+        .map(|a| (a.width, a.height));
+    let mut window = Box::new(Window { view_api, limits_api, aspect, view: std::ptr::null_mut(), style });
     unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, &raw mut *window as isize) };
+    WINDOW.store(hwnd, Ordering::Release);
     // The view host stays valid until the editor closes (below).
-    let host: Box<ViewHost> = Box::new(view_host::for_shared(shared));
+    let host: Box<ViewHost> = Box::new(ViewHost { request_resize: Some(request_resize), ..view_host::for_shared(shared) });
     let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     unsafe { GetClientRect(hwnd, &mut r) };
     if let Some(api) = view_api {
@@ -221,6 +328,7 @@ pub fn run(shared: &'static Shared, title: &str) {
             DispatchMessageW(&msg);
         }
     }
+    WINDOW.store(std::ptr::null_mut(), Ordering::Release);
     if let (Some(api), false) = (view_api, window.view.is_null()) {
         unsafe { (api.close)(window.view) };
     }

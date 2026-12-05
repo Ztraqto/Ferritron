@@ -352,24 +352,10 @@ protected:
             AAX_CMidiStream* stream = node->GetNodeBuffer();
             for (uint32_t i = 0; stream && i < stream->mBufferSize; i++) {
                 const AAX_CMidiPacket& p = stream->mBuffer[i];
-                const uint8_t status = p.mData[0] & 0xf0;
-                ferritron_event e{};
-                e.offset = std::min<uint32_t>(p.mTimestamp, (uint32_t)std::max(frames - 1, 0));
-                if (status == 0x80 || status == 0x90) {
-                    e.type = (status == 0x90 && p.mData[2] > 0) ? FERRITRON_EVENT_NOTE_ON : FERRITRON_EVENT_NOTE_OFF;
-                    e.data.note.note_id = -1;
-                    e.data.note.channel = p.mData[0] & 0x0f;
-                    e.data.note.key = p.mData[1];
-                    e.data.note.velocity = p.mData[2] / 127.0f;
-                } else if (status >= 0xa0 && status <= 0xe0) {
-                    e.type = FERRITRON_EVENT_MIDI;
-                    e.data.midi.status = status;
-                    e.data.midi.channel = p.mData[0] & 0x0f;
-                    e.data.midi.data1 = p.mData[1] & 0x7f;
-                    e.data.midi.data2 = p.mData[2] & 0x7f;
-                } else {
+                ferritron_event e;
+                const uint32_t offset = std::min<uint32_t>(p.mTimestamp, (uint32_t)std::max(frames - 1, 0));
+                if (!ferritron_event_from_midi(offset, p.mData[0], p.mData[1], p.mData[2], &e))
                     continue;
-                }
                 if (events_.size() < maxEvents_) events_.push_back(e); // a block with more MIDI than kMaxMidi drops the rest
             }
             ferritron_sort_events(events_.data(), sortScratch_.data(), (uint32_t)events_.size());
@@ -525,16 +511,17 @@ private:
     // Render thread: one MIDI message (status 0x80..0xE0, channel, two data bytes) as an AAX packet.
     // The offset is inside the piece; the packet's time is inside the audio buffer.
     static void PostMidi(const ferritron_event& e, uint32_t start, int32_t frames, AAX_IMIDINode* node) {
-        const uint8_t status = e.data.midi.status & 0xf0;
-        if (status < 0x80 || status > 0xe0) return;
+        uint8_t bytes[3];
+        uint32_t len;
+        if (e.type != FERRITRON_EVENT_MIDI || !ferritron_event_to_midi(&e, bytes, &len)) return;
         AAX_CMidiPacket packet{};
         const uint32_t at = start + e.offset;
         packet.mTimestamp = std::min<uint32_t>(at, (uint32_t)std::max(frames - 1, 0));
-        packet.mData[0] = (uint8_t)(status | (e.data.midi.channel & 0x0f));
-        packet.mData[1] = e.data.midi.data1 & 0x7f;
-        packet.mData[2] = e.data.midi.data2 & 0x7f;
+        packet.mData[0] = bytes[0];
+        packet.mData[1] = bytes[1];
+        packet.mData[2] = len == 3 ? bytes[2] : 0;
         // Program change and channel pressure have one data byte.
-        packet.mLength = (status == 0xc0 || status == 0xd0) ? 2 : 3;
+        packet.mLength = len;
         node->PostMIDIPacket(&packet);
     }
 

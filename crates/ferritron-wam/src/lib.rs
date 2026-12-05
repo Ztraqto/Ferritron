@@ -6,7 +6,7 @@
 //! | File | |
 //! |---|---|
 //! | `index.js` | the WAM: `export default` class hosts load with `import()` |
-//! | `processor.js`, `guest.js` | the AudioWorklet that runs the plugin |
+//! | `processor.js`, `guest.js`, `abi.js` | the AudioWorklet that runs the plugin (`abi.js` is generated: the wasm32 layout of the C ABI) |
 //! | `plugin.wasm` | the plugin (`wasm32-wasip1`, functions in its exported table) |
 //! | `descriptor.json` | the WAM descriptor, from the project file |
 //! | `gui/` | the plugin's web editor (`[view] backend = "web"`), if it has one |

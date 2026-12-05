@@ -424,6 +424,9 @@ class Plugin final : public ComponentBase,
                      public ChannelContext::IInfoListener,
                      public IConnectionPoint {
 public:
+	// The plugin's function table (the editor asks it for extensions).
+	const ferritron_plugin_api* pluginApi() const { return api; }
+
 	Plugin(const ferritron_plugin_api* api, void* core)
 	: api(api), core(core), instrument(api->info->kind == FERRITRON_PLUGIN_INSTRUMENT) {
 		link = static_cast<const ferritron_host_api*>(api->get_extension(FERRITRON_EXT_HOST));
@@ -1911,15 +1914,45 @@ public:
 
 	tresult PLUGIN_API canResize() override { return resizable() ? kResultTrue : kResultFalse; }
 
+	// The limits that apply now: the open editor's own (FERRITRON_EXT_VIEW_LIMITS), else the
+	// [view] limits with the [view] keep_aspect ratio. Logical pixels; aspect 0 x 0: none.
+	ferritron_view_limits limits() const {
+		ferritron_view_limits l{viewApi->min_width, viewApi->min_height, viewApi->max_width, viewApi->max_height, 0, 0};
+		auto* own = static_cast<const ferritron_view_limits_api*>(plugin->pluginApi()->get_extension(FERRITRON_EXT_VIEW_LIMITS));
+		ferritron_view_limits given{};
+		if (view && own && own->get(view, &given) && given.min_width <= given.max_width && given.min_height <= given.max_height)
+			return given;
+		auto* a = static_cast<const ferritron_view_api*>(plugin->pluginApi()->get_extension(FERRITRON_EXT_VIEW_ASPECT));
+		if (a && a->width > 0 && a->height > 0) {
+			l.aspect_width = a->width;
+			l.aspect_height = a->height;
+		}
+		return l;
+	}
+
 	tresult PLUGIN_API checkSizeConstraint(ViewRect* rect) override {
 		if (!rect)
 			return kInvalidArgument;
 		double s = scale();
+		ferritron_view_limits l = limits();
+		if (l.aspect_width > 0 && l.aspect_height > 0) {
+			// Follow the side the user moved more (relative to the size now), keep the ratio, then
+			// stay within the limits (the ratio at the limit, too).
+			double aw = l.aspect_width, ah = l.aspect_height;
+			double cw = plugin->editorWidth * s, ch = plugin->editorHeight * s;
+			double dw = cw > 0 ? std::fabs(rect->getWidth() / cw - 1.0) : 1.0;
+			double dh = ch > 0 ? std::fabs(rect->getHeight() / ch - 1.0) : 0.0;
+			double k = dw >= dh ? rect->getWidth() / (aw * s) : rect->getHeight() / (ah * s);
+			k = std::clamp(k, std::max(l.min_width / aw, l.min_height / ah), std::max(std::max(l.min_width / aw, l.min_height / ah), std::min(l.max_width / aw, l.max_height / ah)));
+			rect->right = rect->left + static_cast<int32>(std::lround(aw * k * s));
+			rect->bottom = rect->top + static_cast<int32>(std::lround(ah * k * s));
+			return kResultTrue;
+		}
 		auto clamp = [s](int32 v, uint32_t lo, uint32_t hi) {
 			return std::clamp(v, static_cast<int32>(std::lround(lo * s)), static_cast<int32>(std::lround(hi * s)));
 		};
-		rect->right = rect->left + clamp(rect->getWidth(), viewApi->min_width, viewApi->max_width);
-		rect->bottom = rect->top + clamp(rect->getHeight(), viewApi->min_height, viewApi->max_height);
+		rect->right = rect->left + clamp(rect->getWidth(), l.min_width, l.max_width);
+		rect->bottom = rect->top + clamp(rect->getHeight(), l.min_height, l.max_height);
 		return kResultTrue;
 	}
 

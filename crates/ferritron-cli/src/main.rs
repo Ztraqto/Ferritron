@@ -321,7 +321,15 @@ fn bundle_once(o: &BundleOptions, target: &target::Target) -> Result<Bundled, St
     let dir = package_dir(&cargo, &package).ok_or_else(|| format!("package `{package}` not found"))?;
     let build_cfg = build_settings(&dir)?;
     let mut skipped = Vec::new();
-    let features = plan::features(o.features.as_deref(), build_cfg.formats.as_deref(), &target.os, o.shipping, &mut skipped);
+    let mut features = plan::features(o.features.as_deref(), build_cfg.formats.as_deref(), &target.os, o.shipping, &mut skipped);
+    // (2.1) Hot reload is a feature of the core: a dev bundle turns it on even when the plugin
+    // turned the default features off.
+    if dev {
+        features = Some(match features {
+            Some(list) => format!("{list},ferritron/hot-reload"),
+            None => "ferritron/hot-reload".into(),
+        });
+    }
     if !skipped.is_empty() {
         println!("{} {}", lang::tr("[build] formats: このターゲットでは作れない形式を飛ばしました:", "[build] formats: skipped, not buildable for this target:"), skipped.join(", "));
     }
@@ -684,7 +692,7 @@ fn warn_on_version_mismatch(metadata: &serde_json::Value) {
     }
 }
 
-/// Ferritron 1.4.x and older are deprecated (2.0.0 is current).
+/// Ferritron 1.4.x and older are deprecated (2.x is current).
 fn is_deprecated(version: &str) -> bool {
     let mut parts = version.split(['.', '-', '+']).map(|p| p.parse::<u32>().unwrap_or(0));
     let (major, minor) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));

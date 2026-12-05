@@ -18,6 +18,7 @@
 #define FERRITRON_ABI_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -141,6 +142,11 @@ typedef struct ferritron_event {
    get_extension returns the ferritron_view_api whose width and height give the ratio; NULL when
    the editor resizes freely (and from cores before this extension). */
 #define FERRITRON_EXT_VIEW_ASPECT "ferritron.view-aspect.v1"
+/* (2.1) The open editor's own resize limits and ratio, which it may change while it runs:
+   get_extension returns a ferritron_view_limits_api (below ferritron_view_api); NULL where
+   editors cannot give their own. While get returns true its limits take the place of the
+   ferritron_view_api limits and of FERRITRON_EXT_VIEW_ASPECT. */
+#define FERRITRON_EXT_VIEW_LIMITS "ferritron.view-limits.v1"
 #define FERRITRON_EXT_LATENCY "ferritron.latency.v1"
 #define FERRITRON_EXT_RENDER "ferritron.render.v1"
 #define FERRITRON_EXT_HOST "ferritron.host.v1"
@@ -403,6 +409,24 @@ typedef struct ferritron_view_api {
     void (*set_size)(void* view, uint32_t width, uint32_t height, double scale); /* [main] */
 } ferritron_view_api;
 
+/* An open editor's resize limits in logical pixels, and the width : height it keeps
+   (aspect_width and aspect_height 0: none). */
+typedef struct ferritron_view_limits {
+    uint32_t min_width;
+    uint32_t min_height;
+    uint32_t max_width;
+    uint32_t max_height;
+    uint32_t aspect_width;
+    uint32_t aspect_height;
+} ferritron_view_limits;
+
+/* FERRITRON_EXT_VIEW_LIMITS */
+typedef struct ferritron_view_limits_api {
+    /* Writes the limits of `view` (what ferritron_view_api::open returned) to `out`; false while
+       the editor gives none (the ferritron_view_api limits apply then). */
+    bool (*get)(void* view, ferritron_view_limits* out); /* [main] */
+} ferritron_view_limits_api;
+
 /* A host thread pool a shim offers for one process() call. run() executes
    task(data, i) for i in 0..count (possibly in parallel) and returns true once
    all finished, or returns false without running anything. */
@@ -484,28 +508,12 @@ typedef struct ferritron_plugin_api {
     void (*reset)(void* instance); /* [audio] */
 } ferritron_plugin_api;
 
-/* Layout guard: the same sizes are asserted in abi.rs (abi_sizes_match_the_c_header).
-   Change both together; never change the layout of an existing struct. */
-#if defined(__cplusplus)
-#define FERRITRON_ABI_ASSERT(cond, msg) static_assert(cond, msg)
-#else
-#define FERRITRON_ABI_ASSERT(cond, msg) _Static_assert(cond, msg)
-#endif
-#if UINTPTR_MAX == 0xffffffffffffffffu
-FERRITRON_ABI_ASSERT(sizeof(ferritron_event) == 24, "ferritron_event");
-FERRITRON_ABI_ASSERT(sizeof(ferritron_process_data) == 96, "ferritron_process_data");
-FERRITRON_ABI_ASSERT(sizeof(ferritron_process_result) == 8, "ferritron_process_result");
-FERRITRON_ABI_ASSERT(sizeof(ferritron_param_point) == 16, "ferritron_param_point");
-FERRITRON_ABI_ASSERT(sizeof(ferritron_param_queue) == 16, "ferritron_param_queue");
-FERRITRON_ABI_ASSERT(sizeof(ferritron_param_info) == 64, "ferritron_param_info");
-FERRITRON_ABI_ASSERT(sizeof(ferritron_plugin_info) == 176, "ferritron_plugin_info");
-FERRITRON_ABI_ASSERT(sizeof(ferritron_plugin_api) == 144, "ferritron_plugin_api");
-FERRITRON_ABI_ASSERT(sizeof(ferritron_transport) == 56, "ferritron_transport");
-#endif
-#undef FERRITRON_ABI_ASSERT
-
 #ifdef __cplusplus
 }
 #endif
+
+/* Layout guard, generated from the Rust structs (crates/ferritron-core/src/abi_layout.rs): the size
+   of every struct and the offset of every field. Never change the layout of an existing struct. */
+#include "ferritron_abi_layout.h"
 
 #endif /* FERRITRON_ABI_H */

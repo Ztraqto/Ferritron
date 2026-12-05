@@ -21,35 +21,38 @@
 //!   child, and processing resumes with the same parameters.
 //!
 //! Enabled with `[isolation] mode = "process"` in the project file, or by
-//! `FERRITRON_ISOLATION=process` (`=guarded` forces it off).
+//! `FERRITRON_ISOLATION=process` (`=guarded` forces it off). Needs the `isolation`
+//! feature (on by default); without it plugins always run in the host's process.
 
 use crate::abi::PluginApi;
 
-#[cfg(any(windows, unix))]
+#[cfg(all(feature = "isolation", any(windows, unix)))]
 mod client;
-#[cfg(any(windows, unix))]
+#[cfg(all(test, feature = "isolation", any(windows, unix)))]
+pub(crate) use client::ISOLATION_EXTENSIONS;
+#[cfg(all(feature = "isolation", any(windows, unix)))]
 mod os;
-#[cfg(any(windows, unix))]
+#[cfg(all(feature = "isolation", any(windows, unix)))]
 mod server;
-#[cfg(any(windows, unix))]
+#[cfg(all(feature = "isolation", any(windows, unix)))]
 mod shm;
-#[cfg(windows)]
+#[cfg(all(feature = "isolation", windows))]
 mod view;
-#[cfg(windows)]
+#[cfg(all(feature = "isolation", windows))]
 mod win32;
 
 /// Remembers the plugin's table, for editors in a separate process.
 pub(crate) fn remember(api: &'static PluginApi) {
-    #[cfg(windows)]
+    #[cfg(all(feature = "isolation", windows))]
     view::set_api(api);
-    #[cfg(not(windows))]
+    #[cfg(not(all(feature = "isolation", windows)))]
     let _ = api;
 }
 
 /// The editor table to give the host for the plugin's editor `inner`: with
 /// `separate`, one that opens it in a separate process (Windows).
 pub(crate) fn editor(inner: &'static crate::abi::ViewApi, separate: bool) -> *const std::ffi::c_void {
-    #[cfg(windows)]
+    #[cfg(all(feature = "isolation", windows))]
     if separate {
         return view::proxy(inner) as *const _ as *const std::ffi::c_void;
     }
@@ -101,9 +104,9 @@ pub(crate) fn install(api: &'static PluginApi) -> Option<&'static PluginApi> {
     if !wanted(unsafe { (*api.info).isolation }) {
         return None;
     }
-    #[cfg(any(windows, unix))]
+    #[cfg(all(feature = "isolation", any(windows, unix)))]
     return client::install(api);
-    #[cfg(not(any(windows, unix)))]
+    #[cfg(not(all(feature = "isolation", any(windows, unix))))]
     None
 }
 
@@ -114,17 +117,17 @@ pub(crate) fn install(api: &'static PluginApi) -> Option<&'static PluginApi> {
 /// # Safety
 /// `command_line` must be null or a null-terminated string.
 pub unsafe fn host_main(api: &'static PluginApi, command_line: *const std::ffi::c_char) {
-    #[cfg(windows)]
+    #[cfg(all(feature = "isolation", windows))]
     unsafe {
         match view::editor_command(command_line) {
             Some(args) => view::run_child(api, &args),
             None => server::run(api, command_line),
         }
     };
-    #[cfg(unix)]
+    #[cfg(all(feature = "isolation", unix))]
     unsafe {
         server::run(api, command_line)
     };
-    #[cfg(not(any(windows, unix)))]
+    #[cfg(not(all(feature = "isolation", any(windows, unix))))]
     let _ = (api, command_line);
 }

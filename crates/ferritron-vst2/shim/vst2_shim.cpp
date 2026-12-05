@@ -146,27 +146,10 @@ void onEvents(Instance* in, const VstEvents* list) {
 		if (!e || e->type != kVstMidiType)
 			continue;
 		const auto* m = reinterpret_cast<const VstMidiEvent*>(e);
-		const uint8_t d0 = static_cast<uint8_t>(m->midiData[0]), d1 = static_cast<uint8_t>(m->midiData[1]) & 0x7F,
-		              d2 = static_cast<uint8_t>(m->midiData[2]) & 0x7F;
-		const uint8_t status = d0 & 0xF0, channel = d0 & 0x0F;
-		ferritron_event ev{};
-		ev.offset = static_cast<uint32_t>(std::max<VstInt32>(m->deltaFrames, 0));
-		if (status == 0x90 || status == 0x80) {
-			ev.type = status == 0x90 && d2 > 0 ? FERRITRON_EVENT_NOTE_ON : FERRITRON_EVENT_NOTE_OFF;
-			ev.data.note.note_id = -1;
-			ev.data.note.channel = channel;
-			ev.data.note.key = d1;
-			ev.data.note.velocity = static_cast<float>(d2) / 127.0f;
-		} else if (status >= 0xA0 && status <= 0xE0) {
-			ev.type = FERRITRON_EVENT_MIDI;
-			ev.data.midi.status = status;
-			ev.data.midi.channel = channel;
-			ev.data.midi.data1 = d1;
-			ev.data.midi.data2 = d2;
-		} else {
-			continue;
-		}
-		addEvent(in, ev);
+		ferritron_event ev;
+		if (ferritron_event_from_midi(static_cast<uint32_t>(std::max<VstInt32>(m->deltaFrames, 0)), static_cast<uint8_t>(m->midiData[0]),
+		                              static_cast<uint8_t>(m->midiData[1]), static_cast<uint8_t>(m->midiData[2]), &ev))
+			addEvent(in, ev);
 	}
 }
 
@@ -240,14 +223,17 @@ void sendOutEvents(Instance* in, const ferritron_event* out, uint32_t count) {
 			if (const int index = editorIndexOf(in, e.data.param.id); index >= 0)
 				in->master(&in->effect, audioMasterAutomate, index, 0, nullptr, static_cast<float>(e.data.param.normalized));
 		} else if (e.type == FERRITRON_EVENT_MIDI && in->hostReceivesMidi && list.numEvents < kMaxOutEvents) {
+			uint8_t bytes[3];
+			uint32_t len;
+			if (!ferritron_event_to_midi(&e, bytes, &len))
+				continue;
 			VstMidiEvent& m = midi[list.numEvents];
 			std::memset(&m, 0, sizeof(m));
 			m.type = kVstMidiType;
 			m.byteSize = static_cast<VstInt32>(sizeof(VstMidiEvent));
 			m.deltaFrames = static_cast<VstInt32>(e.offset);
-			m.midiData[0] = static_cast<char>((e.data.midi.status & 0xF0) | (e.data.midi.channel & 0x0F));
-			m.midiData[1] = static_cast<char>(e.data.midi.data1 & 0x7F);
-			m.midiData[2] = static_cast<char>(e.data.midi.data2 & 0x7F);
+			for (int k = 0; k < 3; ++k)
+				m.midiData[k] = static_cast<char>(k < static_cast<int>(len) ? bytes[k] : 0);
 			list.events[list.numEvents++] = reinterpret_cast<VstEvent*>(&m);
 		}
 	}

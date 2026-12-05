@@ -920,8 +920,53 @@ unsafe extern "C" fn get_extension(id: *const c_char) -> *const c_void {
     if name == crate::abi::EXT_RENDER {
         return &REMOTE_RENDER as *const crate::abi::RenderApi as *const c_void;
     }
+    // Facts about the plugin type, the same in every process: the host-side copy answers.
+    if name == crate::abi::EXT_DESCRIBE {
+        return inner;
+    }
+    if name == crate::abi::EXT_VIEW_ASPECT {
+        return super::editor(unsafe { &*(inner as *const crate::abi::ViewApi) }, true);
+    }
+    if name == crate::abi::EXT_VOICES {
+        return &SHADOW_VOICES as *const crate::abi::VoicesApi as *const c_void;
+    }
     std::ptr::null()
 }
+
+/// How process isolation answers each extension (a test checks it against `abi::EXTENSIONS`).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const ISOLATION_EXTENSIONS: &[(&std::ffi::CStr, crate::abi::Coverage)] = {
+    use crate::abi::Coverage::{Forward, Unsupported};
+    use crate::abi::*;
+    &[
+        (EXT_VIEW, Forward),
+        (EXT_VIEW_ASPECT, Forward),
+        (EXT_VIEW_LIMITS, Unsupported("the editor's own limits are not sent from the child process: the [view] limits apply")),
+        (EXT_LATENCY, Forward),
+        (EXT_RENDER, Forward),
+        (EXT_HOST, Unsupported("the plugin runs in the child process: its own parameter edits are not sent back to the host")),
+        (EXT_EDITOR_SIZE, Forward),
+        (EXT_ARA, Unsupported("ARA hands the plugin pointers into the host's process")),
+        (EXT_SLEEP, Unsupported("the child sleeps by itself; the shim gets no tail and treats the plugin as deciding it")),
+        (EXT_HOST2, Unsupported("the plugin runs in the child process: InstanceHandle edits are not sent back to the host")),
+        (EXT_TRACK, Unsupported("track info is not sent to the child process")),
+        (EXT_MAIN, Forward),
+        (EXT_LAYOUT, Forward),
+        (EXT_VOICES, Forward),
+        (EXT_ROLE, Unsupported("the controller copy of a [vst3] controller_id plugin is not isolated")),
+        (EXT_DESCRIBE, Forward),
+    ]
+};
+
+unsafe extern "C" fn shadow_voices(ptr: *mut c_void) -> u32 {
+    let ext = unsafe { (original().get_extension)(crate::abi::EXT_VOICES.as_ptr()) } as *const crate::abi::VoicesApi;
+    match unsafe { ext.as_ref() } {
+        Some(e) => unsafe { (e.capacity)(client(ptr).shadow) },
+        None => 0,
+    }
+}
+
+static SHADOW_VOICES: crate::abi::VoicesApi = crate::abi::VoicesApi { capacity: shadow_voices };
 
 /// The host renders offline: the client keeps the flag (for the longer block timeout), tells the
 /// child through shared memory (the child passes it on before its next block, see `server.rs`)

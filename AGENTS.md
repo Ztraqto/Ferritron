@@ -11,16 +11,17 @@ file** (`<name>.ferritroject`, TOML) that declares everything static, and a **Ru
 the typed parameters, stable parameter IDs and the VST3/CLAP entry points from
 the project file.
 
-**Version: 2.0.0** (all crates share it; history in [CHANGELOG.md](CHANGELOG.md)).
-**Ferritron 1.4.x and older are deprecated**: new plugins and fixes target 2.0.0; do not start
+**Version: 2.1.0** (2.1.0 Alpha 6; all crates share it; history in [CHANGELOG.md](CHANGELOG.md)).
+2.1 has no breaking changes from 2.0 (see `docs/migration-2.1.md`).
+**Ferritron 1.4.x and older are deprecated**: new plugins and fixes target 2.1.0; do not start
 work against an older version, and move existing plugins up (see `docs/migration-2.0.md` and
 "Moving up from 1.4.x" in the CHANGELOG: `Context` fields became methods, automation is
 applied per control period, the C ABI is v2, the built-in bypass crossfades).
 When you develop against Ferritron, state the version you target and pin it:
-`ferritron = { path = "...", version = "2.0.0" }`. `ferritron::VERSION` and
+`ferritron = { path = "...", version = "2.1.0" }`. `ferritron::VERSION` and
 `cargo ferritron --version` report the version in use.
 
-**Current state (read first):** [release/plans/ferritron-2.0-status.md](release/plans/ferritron-2.0-status.md) says which branch holds the latest 2.0.0, what is verified and what is not.
+**Current state (read first):** [release/plans/ferritron-2.1-status.md](release/plans/ferritron-2.1-status.md) says which branch holds the latest 2.1.0, what is verified and what is not ([the 2.0 one](release/plans/ferritron-2.0-status.md) has the history of the 2.0 audit).
 
 ## 1. Prerequisites
 
@@ -61,6 +62,9 @@ Formats are features of the `ferritron` dependency, and none is on by default (o
 `[build] formats = ["vst3", "clap"]` (and `targets = ["windows-x64", "macos-universal"]`), and run
 `cargo ferritron sync <package>` to write them into Cargo.toml; `cargo ferritron bundle` builds what
 `[build]` says. `--fast` builds a quick release to listen to, `--shipping` a hardened one to ship.
+(2.1) Parts of the core are features too, on by default: `mcp`, `directlink`, `megalink`, `share`,
+`isolation`, `hot-reload`. `sync` keeps them when the defaults were on and adds what the project file and the
+sources need; the build names a missing one. `bundle --dev` turns `hot-reload` on.
 
 Note that `cargo build --workspace` builds the ARA crate and therefore needs all
 three variables. A single package (`cargo build -p gain`) needs only what its
@@ -359,6 +363,14 @@ sandboxing exist too; see the README sections of the same names.
 - Design principle: a **simple core with open extension points**; do not trade
   flexibility away for convenience.
 - Real-time code (`process`) must not allocate, lock or block.
+- (2.1) The C ABI's layout comes from the Rust structs (`ferritron_core::abi_layout`). After changing
+  an ABI struct, run `FERRITRON_UPDATE_ABI=1 cargo test -p ferritron-core --lib abi_layout` to rewrite
+  `ferritron_abi_layout.h`, `bindings/csharp/FerritronAbi.g.cs` and `crates/ferritron-wam/web/abi.js`;
+  never edit those by hand. Keep structs append-only.
+- (2.1) A new extension goes into `abi::EXTENSIONS`, and the hot-reload proxy, process isolation and
+  WebAssembly isolation each declare how they answer it (`abi::Coverage`); the tests fail otherwise.
+- (2.1) Logic two shims share goes into `ferritron_events.h` (C) with its Rust twin in the core, and
+  a comparison test in `tools/shim-tests`.
 - Windows is the verified platform. **macOS: VST3, CLAP and AU were seen working on an
   Intel Mac by the user with 2.0.0 Alpha 4; Apple silicon, AUv3 and the other macOS
   paths are type-checked only**; say so rather than claim more. Linux has no
