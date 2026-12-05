@@ -11,6 +11,41 @@ every crate of the workspace shares one version (`[workspace.package]` in
 No breaking changes, except that `gpu_view::FileDialog` has a new field (`folder`): code that
 builds a `FileDialog` with every field named and no `..Default::default()` adds `folder: false`.
 
+**Rust 1.99 or newer is required** (workspace `rust-version`; it was 1.89). Update with
+`rustup update stable`.
+
+### Security fixes
+
+- WebAssembly isolation (`ferritron-wasm`, isolation Level 2): wasmtime 50.0.3 → **50.0.4**, which
+  fixes RUSTSEC-2026-0633 to 0648 (among them memory corruption, Cranelift offset overflows, missing
+  Spectre guards on bulk memory and a stale stack limit, through which a guest could crash or
+  corrupt the host).
+- Unix shared memory (DirectLink, MegaLink, resource sharing, process isolation): a region or a
+  signal pipe that already exists is used only if it belongs to the same user and is large enough.
+  `/dev/shm` and `/tmp` are shared by every user, so another user could make one first and read or
+  change the data, or make the plugin fault on a region that was too small. `ferritron_megalink.h`
+  refuses another user's region the same way (`FERRITRON_MEGALINK_ERROR`).
+- Log files in the temporary folder (`ferritron-isolation.log`, `ferritron-companion.log`,
+  `ferritron-wasm.log`): on Unix they are opened without following a symbolic link and only when
+  they belong to the user (new `util::open_temp_file`, `util::append_temp_log`), so a link planted
+  in `/tmp` cannot make the plugin append to another file.
+- Hot reload (debug builds): on Unix the copies of the library it loads, and its logs, are kept in
+  `<temp>/ferritron-hot-reload-<uid>`, a folder only the user can open (`util::private_temp_dir`);
+  a shared `/tmp/ferritron-hot-reload` made by another user could have let them swap a copy before
+  it was loaded.
+- MCP: `capture_audio` writes its WAV files to `<Ferritron data folder>/mcp-captures` instead of
+  `<temp>/ferritron-mcp` (the same reason). The hub, the plugins and the bridge read handshake lines
+  of at most 64 KiB (`mcp::read_handshake_line`) until the other side has proven it holds the
+  token, so a local program can no longer make them keep an unbounded line in memory.
+- `pin-project-lite` 0.2.17 (yanked) → 0.2.19.
+- Android: `ferritron-core` did not build for Android since 2.0 (`extend.rs` used `libc::Elf64_Ehdr`,
+  which libc does not have there); the ELF header is now read at its offsets, as the Windows and
+  macOS paths already did. Type-checked for x86_64 and aarch64 Android, not run on a device.
+- With Rust 1.99, `AtomicU32::fetch_update` (deprecated) became `try_update`.
+- Checked on Windows: the `ferritron-core`, `ferritron-mcp`, `ferritron-wasm` and `wasm-sandbox`
+  tests, `cargo audit` (no vulnerabilities left). The Unix checks are type-checked for Linux and
+  macOS, not run.
+
 ### A folder dialog
 
 - `gpu_view::FileDialog::folder(title)` (field `folder`): the system's folder picker, so a plugin

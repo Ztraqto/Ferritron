@@ -664,7 +664,7 @@ impl InstanceHandle {
             if self.0.editors.fetch_add(1, AcqRel) == 0 {
                 crate::watch::editor_open_changed(self, true);
             }
-        } else if self.0.editors.fetch_update(AcqRel, Ordering::Acquire, |n| n.checked_sub(1)) == Ok(1) {
+        } else if self.0.editors.try_update(AcqRel, Ordering::Acquire, |n| n.checked_sub(1)) == Ok(1) {
             crate::watch::editor_open_changed(self, false);
         }
     }

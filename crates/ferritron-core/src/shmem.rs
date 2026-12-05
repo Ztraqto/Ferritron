@@ -186,6 +186,14 @@ mod sys {
         if fd < 0 {
             return Err(io::Error::last_os_error());
         }
+        // A region someone else made must be this user's and large enough: /dev/shm is shared by
+        // every user, and mapping past the end of a smaller region faults (SIGBUS) on access.
+        if !created
+            && let Err(e) = check_existing(fd, total)
+        {
+            unsafe { close_fd(fd) };
+            return Err(e);
+        }
         if created && unsafe { ftruncate(fd, total as i64) } != 0 {
             let e = io::Error::last_os_error();
             unsafe { close_fd(fd) };
@@ -197,6 +205,29 @@ mod sys {
             return Err(io::Error::last_os_error());
         }
         Ok(Mapping { ptr: ptr as *mut u8, len: total, name: cname })
+    }
+
+    /// Checks a region another process made: it must belong to this user, and be at least
+    /// `total` bytes. Its creator sizes it right after making it, so a size of zero is waited for
+    /// briefly.
+    pub(super) fn check_existing(fd: c_int, total: usize) -> io::Result<()> {
+        for attempt in 0..50 {
+            let mut st: libc::stat = unsafe { std::mem::zeroed() };
+            if unsafe { libc::fstat(fd, &mut st) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if st.st_uid != unsafe { libc::geteuid() } {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "shared memory region belongs to another user"));
+            }
+            if st.st_size as u64 >= total as u64 {
+                return Ok(());
+            }
+            if st.st_size != 0 || attempt == 49 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        Err(io::Error::new(io::ErrorKind::InvalidData, "shared memory region is smaller than expected"))
     }
 
     pub fn close(m: &mut Mapping, last: bool) {

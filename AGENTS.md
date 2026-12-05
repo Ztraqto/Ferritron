@@ -25,7 +25,7 @@ When you develop against Ferritron, state the version you target and pin it:
 
 ## 1. Prerequisites
 
-- Rust 1.89+ (workspace `rust-version`), MSVC toolchain on Windows (Visual
+- Rust 1.99+ (workspace `rust-version`), MSVC toolchain on Windows (Visual
   Studio Build Tools provide the C++17 compiler).
 - **Plugin-format SDKs are never bundled and must not be committed.** The user
   gets them and accepts their licenses, by hand or with

@@ -238,17 +238,23 @@ pub mod module {
                 return Vec::new();
             }
             let base = info.dli_fbase as usize;
-            // SAFETY: an ELF64 shared object is mapped from its header at `dli_fbase`.
+            // SAFETY: an ELF64 shared object is mapped from its header at `dli_fbase`. The fields
+            // are read at their ELF64 offsets (libc has no `Elf64_Ehdr` for Android).
             unsafe {
-                let header = &*(base as *const libc::Elf64_Ehdr);
-                if &header.e_ident[..4] != b"\x7fELF" {
+                let read16 = |at: usize| std::ptr::read_unaligned(at as *const u16);
+                let read32 = |at: usize| std::ptr::read_unaligned(at as *const u32);
+                let read64 = |at: usize| std::ptr::read_unaligned(at as *const u64);
+                // "\x7fELF", class ELFCLASS64.
+                if std::slice::from_raw_parts(base as *const u8, 4) != b"\x7fELF" || *((base + 4) as *const u8) != 2 {
                     return Vec::new();
                 }
-                let phdrs = std::slice::from_raw_parts((base + header.e_phoff as usize) as *const libc::Elf64_Phdr, header.e_phnum as usize);
-                phdrs
-                    .iter()
-                    .filter(|p| p.p_type == libc::PT_LOAD && p.p_flags & libc::PF_X != 0)
-                    .map(|p| (base + p.p_vaddr as usize, p.p_memsz as usize))
+                let (phoff, phentsize, phnum) = (read64(base + 32) as usize, read16(base + 54) as usize, read16(base + 56) as usize);
+                const PT_LOAD: u32 = 1;
+                const PF_X: u32 = 1;
+                (0..phnum)
+                    .map(|i| base + phoff + i * phentsize)
+                    .filter(|&p| read32(p) == PT_LOAD && read32(p + 4) & PF_X != 0)
+                    .map(|p| (base + read64(p + 16) as usize, read64(p + 40) as usize))
                     .collect()
             }
         }

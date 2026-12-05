@@ -1180,7 +1180,7 @@ CLAP_SDK_DIR = "C:/SDKs/clap"
 
 ### 2. 必要なもの
 
-- Rust 1.89 以降
+- Rust 1.99 以降
 - C++17 コンパイラ: Windows では Rust の MSVC ツールチェーンが使う Visual Studio Build Tools、Linux では GCC か Clang
 
 **macOS**（Apple Silicon と Intel、macOS 13 以降。`MACOSX_DEPLOYMENT_TARGET` で変更可）では Xcode のコマンドラインツール
@@ -1349,7 +1349,7 @@ cargo build -p gain
 
 を実行するたびに、2つのオーディオブロックの間で新しいコードが動作中のプラグインに
 差し替えられます。パラメータの値と状態は引き継がれます。リロードのログは
-`%TEMP%\ferritron-hot-reload\<package>.log`（macOS では `$TMPDIR/ferritron-hot-reload/`）
+`%TEMP%\ferritron-hot-reload\<package>.log`（macOS と Linux では、本人だけが開ける `$TMPDIR/ferritron-hot-reload-<uid>/`）
 に記録されます。
 
 - ホットリロードはデバッグビルドにだけ組み込まれます。リリースのバンドルはプラグインを

@@ -263,7 +263,11 @@ static inline int ferritron_megalink__map(const char* name, char* saved, unsigne
         return FERRITRON_MEGALINK_NOT_FOUND;
     }
     struct stat st;
-    if (fstat(fd, &st) != 0 || st.st_size < (off_t)FERRITRON_MEGALINK_REGION_HEADER) {
+    if (fstat(fd, &st) != 0 || st.st_uid != geteuid()) {
+        close(fd);
+        return FERRITRON_MEGALINK_ERROR; /* another user's region: /dev/shm is shared by every user */
+    }
+    if (st.st_size < (off_t)FERRITRON_MEGALINK_REGION_HEADER) {
         close(fd);
         return FERRITRON_MEGALINK_NOT_FOUND; /* being created */
     }

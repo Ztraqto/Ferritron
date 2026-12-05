@@ -9,5 +9,5 @@ authors.workspace = true
 
 [dependencies]
 ferritron-core.workspace = true
-wasmtime = { version = "50", default-features = false, features = ["cranelift", "runtime", "std"] }
-wasmtime-wasi = { version = "50", default-features = false, features = ["p1"] }
+wasmtime = { version = "50.0.4", default-features = false, features = ["cranelift", "runtime", "std"] }
+wasmtime-wasi = { version = "50.0.4", default-features = false, features = ["p1"] }

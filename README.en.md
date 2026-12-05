@@ -1259,7 +1259,7 @@ CLAP_SDK_DIR = "C:/SDKs/clap"
 
 ### 2. Requirements
 
-- Rust 1.89 or newer
+- Rust 1.99 or newer
 - A C++17 compiler: on Windows, the Visual Studio Build Tools that Rust's MSVC toolchain already uses; on Linux, GCC or Clang
 
 **macOS** (Apple Silicon and Intel, macOS 13 or newer; `MACOSX_DEPLOYMENT_TARGET` changes it) needs the Xcode
@@ -1432,8 +1432,8 @@ cargo build -p gain
 
 swaps the new code into the running plugin between two audio blocks.
 Parameter values and state carry over. Reload events are logged to
-`%TEMP%\ferritron-hot-reload\<package>.log` (`$TMPDIR/ferritron-hot-reload/`
-on macOS).
+`%TEMP%\ferritron-hot-reload\<package>.log` (`$TMPDIR/ferritron-hot-reload-<uid>/`
+on macOS and Linux, a folder only the user can open).
 
 - Hot reload is compiled only into debug builds; release bundles call the
   plugin directly.

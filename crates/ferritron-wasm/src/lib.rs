@@ -354,10 +354,7 @@ pub fn plugin(wasm: &[u8]) -> Option<&'static PluginApi> {
 }
 
 fn log(message: &str) {
-    use std::io::Write as _;
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("ferritron-wasm.log")) {
-        let _ = writeln!(file, "{message}");
-    }
+    ferritron_core::util::append_temp_log("ferritron-wasm.log", message);
 }
 
 /// Where the compiled form of `wasm` is kept: compiling takes about 200 ms

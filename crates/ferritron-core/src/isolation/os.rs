@@ -267,6 +267,13 @@ mod imp {
                 if fd < 0 {
                     return None;
                 }
+                // The host made it: it must be this user's and large enough (mapping past the end
+                // of a smaller region faults on access; /dev/shm is shared by every user).
+                let mut st: libc::stat = std::mem::zeroed();
+                if libc::fstat(fd, &mut st) != 0 || st.st_uid != libc::geteuid() || (st.st_size as u64) < len as u64 {
+                    libc::close(fd);
+                    return None;
+                }
                 Self::map(fd, len, None)
             }
         }
@@ -348,8 +355,18 @@ mod imp {
         fn open_path(path: &CString) -> Option<Self> {
             // Read and write on one descriptor: opening never blocks and the
             // pipe never reports end-of-file while this side is open.
-            let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDWR | libc::O_NONBLOCK | libc::O_CLOEXEC) };
-            (fd >= 0).then_some(Self { read: fd, write: fd, owned: None })
+            // The folder may be shared by every user: only this user's pipe, never a link to
+            // something else.
+            let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDWR | libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW) };
+            if fd < 0 {
+                return None;
+            }
+            let mut st: libc::stat = unsafe { std::mem::zeroed() };
+            if unsafe { libc::fstat(fd, &mut st) } != 0 || (st.st_mode & libc::S_IFMT) != libc::S_IFIFO || st.st_uid != unsafe { libc::geteuid() } {
+                unsafe { libc::close(fd) };
+                return None;
+            }
+            Some(Self { read: fd, write: fd, owned: None })
         }
 
         pub fn set(&self) {

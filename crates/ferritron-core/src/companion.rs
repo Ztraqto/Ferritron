@@ -20,7 +20,6 @@
 
 use crate::abi::{ABI_VERSION, Event, Executor, PluginApi};
 use std::ffi::c_void;
-use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -72,10 +71,7 @@ fn try_load(file_name: &str) -> Result<&'static PluginApi, String> {
 }
 
 fn log(message: &str) {
-    let path = std::env::temp_dir().join("ferritron-companion.log");
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{message}");
-    }
+    crate::util::append_temp_log("ferritron-companion.log", message);
 }
 
 /// Defines `ferritron_plugin_entry` as the plugin in companion `file_name`

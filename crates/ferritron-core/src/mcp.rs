@@ -61,6 +61,28 @@ pub fn proof(token: &str, role: &str, a: &str, b: &str) -> String {
     mac.finalize().into_bytes().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// The longest line either side reads before the other has proven it holds the token.
+#[cfg(feature = "mcp")]
+pub const HANDSHAKE_LINE_LIMIT: usize = 64 * 1024;
+
+/// Reads one handshake line of at most [`HANDSHAKE_LINE_LIMIT`] bytes: None for a longer line, an
+/// error, or the end of the stream, so a party that has not proven anything yet cannot make the
+/// other side keep an unbounded line in memory.
+#[cfg(feature = "mcp")]
+pub fn read_handshake_line<R: std::io::BufRead>(reader: &mut R) -> Option<String> {
+    use std::io::Read as _;
+    let mut line = Vec::new();
+    reader.by_ref().take(HANDSHAKE_LINE_LIMIT as u64).read_until(b'\n', &mut line).ok()?;
+    if line.last() != Some(&b'\n') {
+        return None;
+    }
+    line.pop();
+    if line.last() == Some(&b'\r') {
+        line.pop();
+    }
+    String::from_utf8(line).ok()
+}
+
 /// Checks a proof from the other side. The comparison looks at every byte, so its timing
 /// does not show how many leading bytes were right.
 #[cfg(feature = "mcp")]
@@ -412,8 +434,7 @@ fn connect() -> Option<(TcpStream, BufReader<TcpStream>)> {
     let client_nonce = nonce();
     let hello = json!({ "type": "hello", "role": "plugins", "nonce": client_nonce, "process": process_info() });
     writeln!(stream, "{hello}").ok()?;
-    let mut line = String::new();
-    reader.read_line(&mut line).ok()?;
+    let line = read_handshake_line(&mut reader)?;
     let challenge: Value = serde_json::from_str(&line).ok()?;
     let hub_nonce = challenge["nonce"].as_str()?;
     if challenge["type"].as_str() != Some("challenge") || !verify(token, "hub", &client_nonce, hub_nonce, challenge["proof"].as_str()?) {
@@ -464,7 +485,9 @@ fn capture(e: &dyn Endpoint, seconds: f64) -> Result<Value, String> {
     let tap = e.shared().tap().ok_or("nothing captured yet")?;
     let frames = (seconds.clamp(0.05, CAPTURE_SECONDS) * tap.sample_rate) as usize;
     let (pre, post) = tap.read(frames);
-    let dir = std::env::temp_dir().join("ferritron-mcp");
+    // In the user's own Ferritron folder, not the temporary folder: on Unix that one is shared by
+    // every user, and fixed names there could be links that make this process write elsewhere.
+    let dir = crate::i18n::data_dir().ok_or("no Ferritron data folder")?.join("mcp-captures");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     remove_old_captures(&dir);
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
@@ -608,6 +631,16 @@ mod tests {
             let expected: Vec<f32> = (total - frames..total).map(|i| reference[i % tap.len]).collect();
             assert_eq!(pre[0], expected, "after a block of {n} (total {total})");
         }
+    }
+
+    #[test]
+    fn handshake_lines_are_bounded() {
+        let mut ok = std::io::Cursor::new(b"{\"a\":1}\r\nrest".to_vec());
+        assert_eq!(read_handshake_line(&mut ok).as_deref(), Some("{\"a\":1}"));
+        let mut long = vec![b'x'; HANDSHAKE_LINE_LIMIT + 10];
+        long.push(b'\n');
+        assert_eq!(read_handshake_line(&mut std::io::Cursor::new(long)), None, "a longer line is refused");
+        assert_eq!(read_handshake_line(&mut std::io::Cursor::new(b"no newline".to_vec())), None);
     }
 
     #[test]

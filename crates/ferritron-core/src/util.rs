@@ -155,9 +155,97 @@ pub fn dev_env(name: &str) -> Option<std::ffi::OsString> {
     if cfg!(feature = "shipping") { None } else { std::env::var_os(name) }
 }
 
+/// Opens (creating it) the file `name` in the system's temporary folder for writing, appending or
+/// not, never truncating. On Unix the folder may be shared by every user (`/tmp`): the file is made
+/// readable by its owner only, a symbolic link is refused, and so is a file another user made, so
+/// a fixed name there cannot be used to make this process write elsewhere.
+pub fn open_temp_file(name: &str, append: bool) -> std::io::Result<std::fs::File> {
+    let path = std::env::temp_dir().join(name);
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).write(true).append(append);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+        let file = options.open(&path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } {
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{} belongs to another user", path.display())));
+        }
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    options.open(&path)
+}
+
+/// A folder of this user's own in the system's temporary folder, created if needed. On Unix it is
+/// `<temp>/<name>-<uid>`, made readable by its owner only; one that is a link, belongs to another
+/// user or is open to others is refused, so files put there (and code loaded from there) cannot be
+/// swapped by another user.
+pub fn private_temp_dir(name: &str) -> std::io::Result<std::path::PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+        let uid = unsafe { libc::geteuid() };
+        let dir = std::env::temp_dir().join(format!("{name}-{uid}"));
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+        let meta = std::fs::symlink_metadata(&dir)?;
+        if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{} is not a private folder of this user", dir.display())));
+        }
+        Ok(dir)
+    }
+    #[cfg(not(unix))]
+    {
+        let dir = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+}
+
+/// Appends `line` to the log file `name` in the temporary folder (see [`open_temp_file`]); errors
+/// are ignored.
+pub fn append_temp_log(name: &str, line: &str) {
+    use std::io::Write as _;
+    if let Ok(mut file) = open_temp_file(name, true) {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
 /// [`dev_env`] as UTF-8.
 pub fn dev_env_str(name: &str) -> Option<String> {
     dev_env(name).and_then(|value| value.into_string().ok())
+}
+
+#[cfg(test)]
+mod temp_file_tests {
+    #[test]
+    fn temp_logs_append() {
+        let name = format!("ferritron-temp-log-test-{}.log", std::process::id());
+        super::append_temp_log(&name, "one");
+        super::append_temp_log(&name, "two");
+        let path = std::env::temp_dir().join(&name);
+        assert_eq!(std::fs::read_to_string(&path).unwrap().lines().collect::<Vec<_>>(), ["one", "two"]);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_temporary_folder_is_refused() {
+        let dir = std::env::temp_dir();
+        let target = dir.join(format!("ferritron-temp-target-{}", std::process::id()));
+        let name = format!("ferritron-temp-link-{}", std::process::id());
+        std::fs::write(&target, "keep").unwrap();
+        std::os::unix::fs::symlink(&target, dir.join(&name)).unwrap();
+        assert!(super::open_temp_file(&name, true).is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+        let _ = std::fs::remove_file(dir.join(&name));
+        let _ = std::fs::remove_file(target);
+    }
 }
 
 #[cfg(test)]

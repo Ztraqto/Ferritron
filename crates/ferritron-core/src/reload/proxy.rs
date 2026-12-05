@@ -157,8 +157,8 @@ fn discover(original: &'static PluginApi) -> Option<Global> {
     let mut marker = module.into_os_string();
     marker.push(MARKER_SUFFIX);
     let library = PathBuf::from(std::fs::read_to_string(marker).ok()?.trim());
-    let temp_dir = std::env::temp_dir().join("ferritron-hot-reload");
-    std::fs::create_dir_all(&temp_dir).ok()?;
+    // Copies of the library are loaded from here: a folder only this user can write to.
+    let temp_dir = crate::util::private_temp_dir("ferritron-hot-reload").ok()?;
     let stem = library.file_stem()?.to_string_lossy().into_owned();
     let global = Global { original, log: temp_dir.join(format!("{stem}.log")), library, temp_dir, state: Mutex::default() };
     global.log(&format!("hot reload enabled, watching {}", global.library.display()));

@@ -12,7 +12,6 @@ use std::cell::UnsafeCell;
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_void};
 use std::path::Path;
-use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
@@ -83,11 +82,8 @@ pub fn install(api: &'static PluginApi) -> Option<&'static PluginApi> {
 }
 
 pub(super) fn log(message: &str) {
-    let path = std::env::temp_dir().join("ferritron-isolation.log");
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let _ = writeln!(file, "[{secs}] {message}");
-    }
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    crate::util::append_temp_log("ferritron-isolation.log", &format!("[{secs}] {message}"));
 }
 
 pub(super) fn current_module_path() -> Option<PathBuf> {

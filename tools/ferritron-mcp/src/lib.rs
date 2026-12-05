@@ -11,7 +11,7 @@
 //! the token the hub keeps in the user's Ferritron folder, so only the
 //! user's own processes can take part.
 
-use ferritron_core::mcp::{nonce, proof, verify};
+use ferritron_core::mcp::{nonce, proof, read_handshake_line, verify};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -115,8 +115,9 @@ impl Hub {
             return;
         }
         let Ok(read) = stream.try_clone() else { return };
-        let mut lines = BufReader::new(read).lines();
-        let Some(Ok(first)) = lines.next() else { return };
+        // Until the client has proven it holds the token, lines are read with a length limit.
+        let mut reader = BufReader::new(read);
+        let Some(first) = read_handshake_line(&mut reader) else { return };
         let Ok(hello) = serde_json::from_str::<Value>(&first) else { return };
         let Some(client_nonce) = hello["nonce"].as_str() else { return };
         let hub_nonce = nonce();
@@ -124,7 +125,7 @@ impl Hub {
         if writeln!(stream, "{challenge}").is_err() {
             return;
         }
-        let Some(Ok(answer)) = lines.next() else { return };
+        let Some(answer) = read_handshake_line(&mut reader) else { return };
         let Ok(auth) = serde_json::from_str::<Value>(&answer) else { return };
         let proven = auth["type"].as_str() == Some("auth")
             && auth["proof"].as_str().is_some_and(|p| verify(self.token.as_str(), "client", &hub_nonce, client_nonce, p));
@@ -132,6 +133,7 @@ impl Hub {
             return; // not one of the user's processes
         }
         let _ = stream.set_read_timeout(None);
+        let lines = reader.lines();
         match hello["role"].as_str() {
             Some("plugins") => self.serve_plugins(stream, hello["process"].clone(), lines),
             Some("bridge") => self.serve_bridge(stream, lines),
@@ -262,8 +264,7 @@ impl Bridge {
         let mut reader = BufReader::new(stream.try_clone()?);
         let client_nonce = nonce();
         writeln!(stream, "{}", json!({ "type": "hello", "role": "bridge", "nonce": client_nonce }))?;
-        let mut line = String::new();
-        reader.read_line(&mut line)?;
+        let line = read_handshake_line(&mut reader).ok_or_else(|| std::io::Error::other("no valid challenge from the server on the port"))?;
         let challenge: Value = serde_json::from_str(&line).map_err(std::io::Error::other)?;
         let hub_nonce = challenge["nonce"].as_str().unwrap_or_default();
         let proven = challenge["type"].as_str() == Some("challenge")
