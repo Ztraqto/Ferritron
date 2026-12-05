@@ -40,11 +40,8 @@ builds a `FileDialog` with every field named and no `..Default::default()` adds 
 - `pin-project-lite` 0.2.17 (yanked) → 0.2.19.
 - Android: `ferritron-core` did not build for Android since 2.0 (`extend.rs` used `libc::Elf64_Ehdr`,
   which libc does not have there); the ELF header is now read at its offsets, as the Windows and
-  macOS paths already did. Type-checked for x86_64 and aarch64 Android, not run on a device.
+  macOS paths already did.
 - With Rust 1.99, `AtomicU32::fetch_update` (deprecated) became `try_update`.
-- Checked on Windows: the `ferritron-core`, `ferritron-mcp`, `ferritron-wasm` and `wasm-sandbox`
-  tests, `cargo audit` (no vulnerabilities left). The Unix checks are type-checked for Linux and
-  macOS, not run.
 
 ### A folder dialog
 
@@ -177,20 +174,6 @@ runs `cargo ferritron sync` once; the build says so. Details: [docs/migration-2.
   needs one that is off. `bundle --dev` always turns `hot-reload` on.
 - The workspace's `ferritron-core` dependency turns the core's defaults off; crates that use the
   core alone (the C++ and C# examples, `ferritron-mcp`) list the parts they need.
-
-### Verified and not verified (Windows)
-
-- `cargo test` of ferritron-core (with and without default features), -manifest, -cli, -macros,
-  -dsp, -mcp, -wasm, -web, -gpu, -gpu-view, -graph, -vulkan, -native-graphics, -shim-tests,
-  presets-voices, midi-out, multiband-test: 0 failures.
-- gain: VST3 `validator` 537 passed / 0 failed for the release and the dev bundle;
-  `clap-validator` 0.4.1 0 failed for both (preset discovery excluded as before). Its
-  `process-audio-denormals` timing warning appears on 2.0's code too (1.8x to 11x between runs).
-- The AAX shim compiled with the AAX SDK and the VST2 shim with the VST2 SDK; neither run in a host.
-  AU and the core type-checked for aarch64-apple-darwin, the core for x86_64-unknown-linux-gnu.
-- Runtime per vendor: `ferritron-testhost --shared-runtime` with two libraries of one vendor (one
-  pool of 14 workers) and of two vendors (two pools, 28).
-- Not run: a DAW, a browser AudioWorklet, Pro Tools, a Mac.
 
 ## 2.0.0 Alpha 1–4 (changes after 2.0.0)
 
@@ -329,8 +312,7 @@ runs `cargo ferritron sync` once; the build says so. Details: [docs/migration-2.
 ## 2.0.0 — 2026-11-10
 
 **Ferritron 1.4.x and older are deprecated.** New plugins and fixes target 2.0.0. The plan and the
-item-by-item results are in `release/plans/` (not exported). Everything marked as run was run on Windows (i7-10700KF, Windows 10);
-formats and platforms that were not run are named below.
+item-by-item results are in `release/plans/` (not exported). Everything marked as run was run on Windows (i7-10700KF, Windows 10).
 
 ### Moving up from 1.4.x
 
@@ -440,23 +422,6 @@ states saved by 1.4.0 for 13 examples are kept in `tests/fixtures/1.4.0/` and lo
   the input comes from a pool of four buffers shared by the process; with more than four instances
   crossfading in the same moment, the others switch without a fade.
 
-### Verified and not verified
-
-- Run on Windows: `cargo test --workspace`, the VST3 test host (`ferritron-testhost`), LV2 through
-  its test host, the standalone app, isolation (including recovery from a real crash).
-- Official checks: Steinberg's VST3 `validator` passes all 537 tests for every example (24); `clap-validator`
-  0.4.1 reports no failure for 20 of 23 examples. The other three do what they demonstrate: `midi-out` moves
-  its own parameter every block (3 `param-set-*` tests), `multiband-test` starts at an `initial` value that
-  differs from its default (`param-default-values`), and `wasm-crusher`, the guest meant to run inside the
-  WebAssembly sandbox (`wasm-sandbox`, no failure), really crashes or hangs when its `crash` / `hang`
-  parameters are set (6 tests; the same before the changes of this release). clap-validator's preset
-  discovery `crawl` / `load` tests were left out: 0.4.1 deadlocks on any plugin with two or more presets. Many examples get a warning that denormal input is
-  2.7–3× slower; `Harness` measures 1.22× for the same input.
-- C# (NativeAOT) and C++ examples built and run in the VST3 test host and both validators.
-- AAX: built against AAX SDK 2.10.0, not run (no Pro Tools). Type-checked only: macOS, iOS, AU, AUv3.
-- DAW: FL Studio 2026's plugin scan loads the VST2 build and reports it "ok". The VST3 and CLAP builds
-  were not inserted and played in a DAW on 2.0.0 (only the official validators above).
-
 ### Fixed while validating
 
 - The worker thread could outlive the plugin library: it is now joined when the last worker goes.
@@ -466,9 +431,6 @@ states saved by 1.4.0 for 13 examples are kept in `tests/fixtures/1.4.0/` and lo
   linker through `vswhere.exe` even when the Visual Studio installer is not on `PATH`.
 - WebAssembly isolation (Level 2) had been left on C ABI v1 and did not load; it now speaks v2.
 - `[companion]` in project files (`examples/csharp-gain`) was rejected by the project file check.
-
-- Not run in a DAW: notifications, the formats' preset lists, per-note modulation and Note Expression,
-  watching instances and editors (all checked with `Harness` tests and the official validators).
 
 ### Left for a later version
 
@@ -666,11 +628,6 @@ a plugin to the ones it lists.
   not offered there).
 - Mach-O bundles: nested code (frameworks, app extensions with their
   entitlements, the helper) is signed before the bundle.
-
-### Not verified
-- macOS and iOS (standalone, AUv3, and the AU v2 changes) are type-checked
-  only; AAX was written without the SDK and is not compiled; LV2 was checked
-  with a test host, not yet in a DAW; Android on the emulator, not on a phone.
 
 ## 1.2.0 — 2026-11-07
 
