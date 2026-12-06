@@ -73,7 +73,8 @@ Apple シリコンとそれ以外の部分は、Mac の実機での確認がま�
 
 ## 開発への参加
 
-Ferritron の開発に参加するには、**Discord サーバー（<https://discord.gg/HbvnNMpFdV>）への参加が必須です。**
+Ferritron の開発に参加するには、**Discord サーバー（<https://discord.gg/PvuHyEyyMx>）への参加が必須です。**
+サーバーに参加したら `verify_developers` チャンネルで認証してください。認証が完了すると「Ferritron Project」のカテゴリーが表示され、開発に参加できるようになります。
 不具合の報告、機能の提案、プルリクエストの前に、Discord で参加の旨をお知らせください。
 macOS 版の開発への協力もこちらで受け付けています。
 

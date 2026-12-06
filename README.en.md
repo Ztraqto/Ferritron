@@ -75,10 +75,14 @@ See [Contributing](#contributing) for how to join.
 
 ## Contributing
 
-**Joining the Discord server (<https://discord.gg/HbvnNMpFdV>) is required to take part in
+**Joining the Discord server (<https://discord.gg/PvuHyEyyMx>) is required to take part in
 Ferritron's development.** Please introduce yourself there before reporting
 bugs, proposing features or opening pull requests. Help with the macOS port is
 coordinated there too.
+
+After joining the server, verify yourself in the `verify_developers` channel. Once
+verification is complete, the "Ferritron Project" category appears and you can
+take part in development.
 
 ## A complete plugin
 
