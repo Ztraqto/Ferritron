@@ -1,9 +1,11 @@
-# External windows (`gpu_view`, 2.2)
+# 外部ウィンドウ（`gpu_view`、2.2）
 
-A GPU editor can open top-level windows of its own beside the host's editor window, at any time
-on the UI thread. Each window has its own content: an editor type of its own (any `GpuEditor`,
-`FngAdapter<_>` included) with its own `Ui`, on the same plugin parameters, instance, data streams
-and GPU device as the editor.
+[English](external-windows.en.md) | **日本語**
+
+GPU エディタは、UI スレッド上からいつでも、ホストのエディタウィンドウとは別のトップレベル
+ウィンドウを開けます。各ウィンドウは独自の内容を持ち、専用のエディタ型（任意の `GpuEditor`、
+`FngAdapter<_>` も含む）と独自の `Ui` を使って、エディタと同じプラグインのパラメータ、
+インスタンス、データストリーム、GPU デバイス上で動作します。
 
 ```rust
 use ferritron::gpu_view::{Decorations, HitTest, Placement, WindowId, WindowOptions};
@@ -26,117 +28,122 @@ fn hit_test(&self, _x: f64, y: f64, _ui: &Ui) -> HitTest {
 }
 ```
 
-Working example: [examples/gpu-windows](../examples/gpu-windows) (a framed window with a slider,
-a frameless panel with a drag bar and a close button).
+動作するサンプルは [examples/gpu-windows](../examples/gpu-windows) にあります（スライダー付きの
+フレームありウィンドウと、ドラッグバーおよび閉じるボタン付きのフレームなしパネル）。
 
 ## API
 
-| Item | What it does |
+| 項目 | 機能 |
 |---|---|
-| `Ui::open_window::<E>(id, options)` | Opens window `id`, drawn by `E`. Errors: `Unsupported`, `InvalidOptions`, `IdInUse`, `NoEditorWindow`, `Failed` |
-| `Ui::close_window(id)` | Hides it at once, destroys it after the current message (a window may close itself) |
-| `Ui::is_window_open`, `window_ids` | Which windows are open (in the order they opened) |
-| `Ui::window_id()` | The window a `Ui` draws in (`None` for the editor's own) |
-| `Ui::window_rect(id)`, `move_window(id, x, y)` | Visible bounds and moves, physical screen pixels; `WindowId::EDITOR` is the editor window |
-| `Ui::window_group(id)` | The windows docked to `id`, directly or through others |
-| `Ui::take_window_events()` | `WindowEvent::Closed(id)` (the user or the system closed it), `ScaleChanged { id, scale }`; the editor is redrawn when one arrives |
-| `GpuEditor::hit_test` / `FngEditor::hit_test` | Frameless windows: `HitTest::Client`, `Caption` (moves the window), `Resize(Edge)` |
-| `Input::ScaleChanged(scale)` | Sent to a window's editor when its scale changes |
+| `Ui::open_window::<E>(id, options)` | `E` で描画されるウィンドウ `id` を開きます。エラー: `Unsupported`、`InvalidOptions`、`IdInUse`、`NoEditorWindow`、`Failed` |
+| `Ui::close_window(id)` | ただちに非表示にし、現在のメッセージの処理後に破棄します（ウィンドウ自身を閉じることもできます） |
+| `Ui::is_window_open`、`window_ids` | どのウィンドウが開いているかを返します（開いた順） |
+| `Ui::window_id()` | その `Ui` が描画しているウィンドウを返します（エディタ自身のウィンドウでは `None`） |
+| `Ui::window_rect(id)`、`move_window(id, x, y)` | 画面上の物理ピクセル単位での可視領域と移動です。`WindowId::EDITOR` はエディタウィンドウを指します |
+| `Ui::window_group(id)` | 直接、または他のウィンドウ経由で `id` にドッキングしているウィンドウ一覧を返します |
+| `Ui::take_window_events()` | `WindowEvent::Closed(id)`（ユーザーまたはシステムが閉じた）と `ScaleChanged { id, scale }` を返します。いずれかが届くとエディタが再描画されます |
+| `GpuEditor::hit_test` / `FngEditor::hit_test` | フレームなしウィンドウ向け: `HitTest::Client`、`Caption`（ウィンドウを移動）、`Resize(Edge)` |
+| `Input::ScaleChanged(scale)` | スケールが変わったときにウィンドウのエディタへ送られます |
 
-`WindowOptions`: `title`, `size` (logical), `placement` (`CenterOnEditor`, `Editor { x, y }`
-logical from the editor's top left, `Screen { x, y }` physical), `min_size`, `max_size`,
-`resizable`, `decorations` (`Framed` or `Frameless { rounded, shadow, resize_border }`),
-`always_on_top`, `owned` (owned by the host's top-level window: above it, minimized and hidden
-with it), `taskbar`, `docking` (`DockOptions { enabled, threshold, targets: DockTargets { windows,
-editor, screen } }`). `WindowOptions::validate` checks them (finite sizes 1–16384,
-min ≤ size ≤ max, a threshold and border of 0 or more).
+`WindowOptions`: `title`、`size`（論理サイズ）、`placement`（`CenterOnEditor`、エディタの左上を
+基準とした論理座標の `Editor { x, y }`、物理座標の `Screen { x, y }`）、`min_size`、`max_size`、
+`resizable`、`decorations`（`Framed` または `Frameless { rounded, shadow, resize_border }`）、
+`always_on_top`、`owned`（ホストのトップレベルウィンドウが所有し、その手前に表示されて、ホストと
+一緒に最小化・非表示になります）、`taskbar`、`docking`（`DockOptions { enabled, threshold, targets: DockTargets { windows, editor, screen } }`）。
+`WindowOptions::validate` がこれらを検証します（有限のサイズ 1〜16384、min ≤ size ≤ max、
+しきい値と境界幅は 0 以上）。
 
-## Lifecycle
+## ライフサイクル
 
-- Everything runs on the UI thread, as the editor does.
-- Closing the editor closes every external window (and the view's `Ui` holding them goes).
-- The user closing a framed window (its close button, Alt+F4) closes it and tells the editor
-  (`WindowEvent::Closed`). A window the system destroys (its owner, the host's window, went)
-  counts as closed too.
-- Keys a window's editor does not want (`wants_key`) go to the host's window, as from the editor
-  view; windows are shown without taking the activation from the host.
-- Plugin unload: no window outlives the editor; the window class is the view's own (named after
-  this library's window procedure).
+- すべてエディタと同じく UI スレッド上で動作します。
+- エディタを閉じると、すべての外部ウィンドウも閉じます（それらを保持するビューの `Ui` も
+  破棄されます）。
+- ユーザーがフレームありウィンドウを閉じる（閉じるボタン、Alt+F4）とウィンドウは閉じ、エディタに
+  通知されます（`WindowEvent::Closed`）。システムによって破棄されたウィンドウ（所有者であるホストの
+  ウィンドウが閉じた場合）も閉じたものとして扱われます。
+- ウィンドウのエディタが使わないキー（`wants_key`）は、エディタビューからと同様にホストのウィンドウへ
+  渡ります。ウィンドウはホストからアクティブ状態を奪わずに表示されます。
+- プラグインのアンロード: エディタより長く生き残るウィンドウはありません。ウィンドウクラスはビュー
+  固有のものです（このライブラリのウィンドウプロシージャにちなんで命名されます）。
 
-## Docking
+## ドッキング
 
-Pure geometry in `crates/ferritron-gpu-view/src/dock.rs` (unit-tested):
+`crates/ferritron-gpu-view/src/dock.rs` の純粋な幾何計算で実装されています（単体テスト済み）:
 
-- A window being moved snaps to the edges of the other windows and of the editor window (outside
-  to outside, and edges in line) and to the inner edges of the screen's work area, when one comes
-  within the threshold. The threshold is logical pixels times the scale of the window's monitor.
-- Windows whose edges touch (within a pixel, along a common stretch) form a group.
-- The group's leader is the editor window if it is in the group, else the window opened first.
-  Dragging the leader moves the whole group; dragging another member moves it alone: it stays
-  where it is docked while the pull is within the threshold and leaves the group beyond it.
-- When the host's window moves (the editor window with it), the windows of the editor's group
-  follow (the editor's timer looks every 16 ms). A change of the editor's size moves nothing.
-- Only moves snap; resizing does not.
+- 移動中のウィンドウは、他のウィンドウやエディタウィンドウの端（外側同士の接触および端の整列）や
+  画面の作業領域の内側の端に、しきい値以内まで近づくと吸着します。しきい値は論理ピクセルにその
+  ウィンドウがあるモニターのスケールを掛けた値です。
+- 端同士が接しているウィンドウ（1 ピクセル以内、共通の辺に沿って重なりがあるもの）は 1 つの
+  グループを形成します。
+- グループのリーダーは、グループ内にエディタウィンドウがあればエディタウィンドウ、なければ最初に
+  開いたウィンドウです。リーダーをドラッグするとグループ全体が動き、他のメンバーをドラッグすると
+  そのメンバーだけが動きます。引っ張る距離がしきい値以内ならドッキング位置にとどまり、しきい値を
+  超えるとグループから外れます。
+- ホストのウィンドウが動く（エディタウィンドウも一緒に動く）と、エディタのグループに属する
+  ウィンドウも追従します（エディタのタイマーが 16 ms ごとに確認します）。エディタのサイズ変更では
+  何も移動しません。
+- 吸着するのは移動時のみで、サイズ変更時には吸着しません。
 
-## Platforms
+## 対応プラットフォーム
 
-| Platform | Status |
+| プラットフォーム | 状況 |
 |---|---|
-| Windows (Win32, Direct3D 12 or the CPU drawing) | Everything above. Tested: `crates/ferritron-gpu-view/tests/external_window.rs` (two windows read back from the screen, hit test, docking and undocking through the messages of a user's drag, following the host's window, closing by the user, by the editor and with the editor). Per-monitor DPI v2 windows (Windows 10 1607 or later). Rounded corners from Windows 11 |
-| macOS | `NSWindow` (a subclass, its own delegate) holding the editor's `NSView`. Framed and frameless, title, size, placement, min / max, resizable, always on top (floating level), owned (a child window of the host's window: it also moves with it), the close notice, caption regions (`performWindowDragWithEvent:`), resizing a frameless window by its edges (see below), scale changes. **No docking, no taskbar option.** **Type-checked only, never run on a Mac.** |
-| macOS AUv3 (app extension) | `WindowError::Unsupported` |
-| Linux, iOS, the web (WAM) | `WindowError::Unsupported` (Linux has no editor yet; web editors are HTML) |
+| Windows（Win32、Direct3D 12 または CPU 描画） | 上記すべてに対応。テスト済み: `crates/ferritron-gpu-view/tests/external_window.rs`（画面から読み戻した 2 つのウィンドウ、ヒットテスト、ユーザーのドラッグメッセージを通じたドッキングと解除、ホストウィンドウへの追従、ユーザー・エディタ・エディタ終了によるクローズ）。モニターごとの DPI v2 ウィンドウ（Windows 10 1607 以降）。角丸は Windows 11 以降 |
+| macOS | エディタの `NSView` を保持する `NSWindow`（サブクラス、独自のデリゲート）。フレームあり・フレームなし、タイトル、サイズ、配置、最小 / 最大サイズ、リサイズ可否、常に手前（フローティングレベル）、所有関係（ホストウィンドウの子ウィンドウになり、一緒にも移動します）、クローズ通知、キャプション領域（`performWindowDragWithEvent:`）、フレームなしウィンドウの端からのリサイズ（後述）、スケール変更に対応。**ドッキングと taskbar オプションはありません。** **型検査のみで、Mac の実機では未実行です。** |
+| macOS AUv3（アプリ拡張） | `WindowError::Unsupported` |
+| Linux、iOS、Web（WAM） | `WindowError::Unsupported`（Linux にはまだエディタがなく、Web エディタは HTML のため） |
 
-Not checked: an editor in a process of its own (`[view] process = true`), and any real DAW.
+未確認: 別プロセスのエディタ（`[view] process = true`）、および実際の DAW 上での動作。
 
-## Resizing a frameless window
+## フレームなしウィンドウのサイズ変更
 
-Both platforms decide the same way (`frameless_hit` in `crates/ferritron-gpu-view/src/external.rs`,
-unit-tested): on a resizable frameless window, the outer `resize_border` logical pixels resize it
-(corners within the border on two sides resize both ways); elsewhere the editor's `hit_test`
-answers, and its `HitTest::Resize(edge)` resizes from that edge too (a grip of its own). On a
-window that is not resizable, `Resize` counts as `Client`.
+どちらのプラットフォームも同じ方法で判定します（`crates/ferritron-gpu-view/src/external.rs` の
+`frameless_hit`、単体テスト済み）。リサイズ可能なフレームなしウィンドウでは、外側の
+`resize_border` 論理ピクセルの範囲がリサイズ領域になります（2 辺の境界内にある角は両方向に
+リサイズします）。それ以外の場所ではエディタの `hit_test` が応答し、`HitTest::Resize(edge)` も
+その端からのリサイズを行います（独自のグリップ用）。リサイズ不可のウィンドウでは、`Resize` は
+`Client` として扱われます。
 
-- **Windows**: `WM_NCHITTEST` gives the system the part; the system resizes, `WM_GETMINMAXINFO`
-  keeps `min_size` / `max_size`.
-- **macOS**: the window is borderless without `NSWindowStyleMaskResizable` (AppKit's own edges of
-  a borderless window lie a few points outside it, have a fixed width and do not know the editor's
-  `hit_test`). The view resizes it: a left press on a resize part starts a resize, each drag sets
-  the frame from the pointer on the screen (`NSEvent.mouseLocation`, points across every screen,
-  so the backing scale and the screen do not matter) through `resized` (the dragged edges follow,
-  the others stay, `min_size` / `max_size` and 1–16384 hold), and the release ends it (the editor
-  gets neither the press nor the release). `windowDidResize:` gives the view and the editor the new
-  size, as for a framed window; the scale does not change (a move to another screen still sends
-  `Input::ScaleChanged`). Over a resize part the editor gets `Input::Leave` and no moves, and the
-  pointer shows the resize shape: the system's frame resize pointers
-  (`+[NSCursor frameResizeCursorFromPosition:inDirections:]`) from macOS 15; before it, left-right
-  and up-down for the sides and the crosshair for the corners (no public diagonal pointer; the
-  private ones are not used). Resizing does not snap to other windows (no docking on macOS).
+- **Windows**: `WM_NCHITTEST` がシステムに領域を返し、システムがリサイズを行い、`WM_GETMINMAXINFO` が
+  `min_size` / `max_size` を維持します。
+- **macOS**: ウィンドウは `NSWindowStyleMaskResizable` を持たないボーダーレスウィンドウです
+  （AppKit 自身のボーダーレスウィンドウの端はウィンドウの数ポイント外側にあり、幅が固定で、エディタの
+  `hit_test` を認識しません）。ビュー側でリサイズを処理します。リサイズ領域での左ボタン押下でリサイズを
+  開始し、ドラッグごとに画面上のポインタ位置（`NSEvent.mouseLocation`、すべての画面で共通のポイント
+  座標のためバッキングスケールや画面に依存しません）から `resized` を通じてフレームを設定し
+  （ドラッグしている端が追従し、他の端は固定され、`min_size` / `max_size` と 1〜16384 の制限を
+  保ちます）、ボタンを離すと終了します（エディタには押下も解放も届きません）。フレームありウィンドウと
+  同じく `windowDidResize:` がビューとエディタに新しいサイズを伝えます。スケールは変わりません
+  （別画面への移動では引き続き `Input::ScaleChanged` が送られます）。リサイズ領域上ではエディタに
+  `Input::Leave` が届いて移動イベントは届かず、ポインタはリサイズ形状を表示します。macOS 15 以降では
+  システムのフレームリサイズカーソル（`+[NSCursor frameResizeCursorFromPosition:inDirections:]`）、
+  それ以前では辺に左右・上下カーソル、角に十字カーソルを使います（公開の斜めカーソルがなく、非公開
+  API は使わないため）。リサイズ時に他のウィンドウへ吸着はしません（macOS にはドッキングがないため）。
 
-### Checklist on a Mac (not run yet)
+### Mac でのチェックリスト（未実施）
 
-Build and open the example: `cargo ferritron bundle gpu-windows` on the Mac (or
-`--target aarch64-apple-darwin` / `x86_64-apple-darwin`), then open
-`target/bundled/Ferritron GPU Windows.app` (the standalone app; any host with the VST3 / CLAP / AU
-works too). Press 「フレームなしを開く」 in the editor: the frameless panel 「パネル」 opens
-(resizable, `resize_border` 6, 200×140 to 600×400).
+Mac 上でサンプルをビルドして開きます（`cargo ferritron bundle gpu-windows`、または
+`--target aarch64-apple-darwin` / `x86_64-apple-darwin`）。その後
+`target/bundled/Ferritron GPU Windows.app` を開きます（スタンドアロンアプリ。VST3 / CLAP / AU を
+読み込むホストでも同様です）。エディタの「フレームなしを開く」を押すと、フレームなしパネル「パネル」が
+開きます（リサイズ可能、`resize_border` 6、200×140〜600×400）。
 
-1. Hover each edge and corner of the panel (the outer 6 points): the pointer becomes the resize
-   pointer of that edge (macOS 15 and later: the system's diagonal ones at the corners; earlier:
-   left-right / up-down, crosshair at the corners). Moving back inside gives the arrow again.
-2. Drag the right edge, the bottom edge and the bottom right corner: the panel grows and shrinks
-   with the pointer, its left and top edges stay, and its content (the bar, the ×, the text) is
-   drawn at the new size without stretching.
-3. Drag the left edge, the top edge and the top left corner: the opposite edges stay put while the
-   window moves with the dragged edge.
-4. Drag past the limits: the panel stops at 200×140 and at 600×400, and the dragged edge stops
-   there (the opposite edge does not move).
-5. Drag the top bar (not the ×, not the top 6 points): the panel moves. The × still closes it.
-6. With two screens of different scales (a Retina and a non-Retina one), resize the panel on each
-   and drag it across: the size follows the pointer on both, and the content stays sharp.
-7. On a Retina screen, check the content is sharp after a resize (the surface is reconfigured at
-   the backing scale).
-8. The framed window (「フレームありを開く」, titled 「ゲイン」) still resizes by the system's
-   edges, within 240×100 to 900×300.
+1. パネルの各辺と角（外側 6 ポイント）にカーソルを合わせる: ポインタがその辺のリサイズカーソルに
+   変わること（macOS 15 以降は角でシステムの斜めカーソル、それ以前は辺で左右 / 上下、角で十字）。
+   内側に動かすと矢印に戻ること。
+2. 右辺、下辺、右下の角をドラッグする: パネルがポインタに合わせて拡大・縮小し、左辺と上辺は固定された
+   ままで、中身（バー、×、テキスト）が引き伸ばされず新しいサイズで描画されること。
+3. 左辺、上辺、左上の角をドラッグする: 反対側の辺は固定されたまま、ドラッグした辺に合わせてウィンドウが
+   動くこと。
+4. 制限を超えてドラッグする: パネルが 200×140 と 600×400 で止まり、ドラッグした辺もそこで止まること
+   （反対側の辺は動かないこと）。
+5. 上部のバー（× や上端 6 ポイント以外）をドラッグする: パネルが移動すること。× は引き続きパネルを
+   閉じること。
+6. スケールの異なる 2 つの画面（Retina と非 Retina）で、それぞれの画面上でパネルをリサイズし、画面を
+   またいでドラッグする: どちらの画面でもサイズがポインタに追従し、描画がくっきり保たれること。
+7. Retina 画面上で、リサイズ後も描画がくっきりしていること（バッキングスケールに合わせてサーフェスが
+   再構成されること）。
+8. フレームありウィンドウ（「フレームありを開く」、タイトル「ゲイン」）が、引き続きシステムの端で
+   240×100〜900×300 の範囲内でリサイズできること。
 
-Report anything that differs, and the macOS version.
+異なる点があれば、macOS のバージョンとともに報告してください。

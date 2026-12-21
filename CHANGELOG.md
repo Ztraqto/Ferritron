@@ -1,1036 +1,967 @@
-# Changelog
+# 変更履歴
 
-All notable changes to Ferritron. Versions follow [Semantic Versioning](https://semver.org/):
-every crate of the workspace shares one version (`[workspace.package]` in
-`Cargo.toml`). A plugin can pin it with
-`ferritron = { path = "...", version = "2.0.0" }`, and read it at run time as
-`ferritron::VERSION`.
+[English](CHANGELOG.en.md) | **日本語**
+
+Ferritron における主な変更点です。バージョンは [Semantic Versioning](https://semver.org/) に従い、
+ワークスペース内のすべてのクレートが 1 つのバージョンを共有します（`Cargo.toml` の
+`[workspace.package]`）。プラグインからは `ferritron = { path = "...", version = "2.0.0" }` のように
+バージョンを指定でき、実行時には `ferritron::VERSION` で読み取れます。
 
 ## 2.5.0 Alpha 8 — 2026-12-21
 
-For plugins whose editor is made with ZKR. No breaking changes (`docs/migration-2.5.md`). Every
-crate is 2.5.0; a pin of `version = "2.2.0"`, `"2.1.0"` or `"2.0.0"` accepts it.
+ZKR でエディタを作るプラグイン向けのリリースです。破壊的変更はありません（`docs/migration-2.5.md`）。
+すべてのクレートが 2.5.0 であり、`version = "2.2.0"`、`"2.1.0"`、`"2.0.0"` の指定で受け入れられます。
 
-### Wipper precheck
+### Wipper 事前チェック
 
-- J11 Plugins that open their own capture devices set `Process::OWNS_INPUT`; the standalone host (Windows, Linux, macOS, iOS) then opens no default input (`AUDIO_OWNS_INPUT` in `audio_flags`, clear for older plugins).
+- J11 独自のキャプチャデバイスを開くプラグインは `Process::OWNS_INPUT` を設定します。これにより、スタンドアロンホスト（Windows、Linux、macOS、iOS）は既定の入力を開かなくなります（`audio_flags` の `AUDIO_OWNS_INPUT`。古いプラグインでは未設定）。
 
-- A01 AU pulls the optional sidechain separately from the main output.
-- A02 AU reports the core tail duration and keeps an unknown tail open.
-- A03 AU preserves scheduled offsets and carries sample ramps across renders.
-- A04 AU accepts both transport callbacks and retains play state on missing data.
-- A05 AU propagates activation and render failures to the host.
-- A06 AU releases the editor on failed view creation.
-- A07 AU and LV2 forward editor resize requests to their containers.
-- V01 Wipper identifies editors without access to the recording instance.
-- V02 LV2 captures control baselines at restore time.
-- V03 Empty LV2 runs leave control changes pending.
-- V04 LV2 retries state copies when the serialized state grows.
-- V05 LV2 splits at transport events and tracks negative playback speeds.
-- V06 LV2 advances bar starts and retains partial time signatures.
-- V07 LV2 marks sidechain ports optional and groups stereo pairs.
-- V08 Cocoa LV2 returns the new child view and rejects missing children.
-- F01 Wipper applies smoothed recording gains per sample.
-- F02 State loading validates entries and store data before applying values.
-- F03 CLAP processes transport changes at their event offsets.
-- F04 CLAP retains rejected edits and coalesces pending gain gestures.
-- F05 VST3 and CLAP preserve final values beyond automation capacity.
-- F06 AU and CLAP audio consumers skip busy edit queues without spinning.
-- F07 VST3 and CLAP retain the actual window size on a refused restore.
-- F08 Transparent recorders can opt into processing during bypass.
-- F09 Successful state loads cancel earlier pending bulk values.
-- F10 macOS VST3 polls pending host notifications on the main queue.
-- F11 CLAP sends editor changes before sorted timed output events.
-- F12 AU MIDI packets retain their sample offsets.
-- I01 Wipper uses independent live keys across format modules.
-- I02 DirectLink serializes claims at the first unpublished slot.
-- I03 DirectLink recovers abandoned writers when a port is reopened.
-- I04 Peers can finish shared header initialization and retry transient opens.
-- I05 Darwin mapping leases recover stale names on reuse and clean up sizing failures.
-- I06 Darwin serializes name changes against concurrent opens and closes.
-- I07 MegaLink reports overruns before the next successful read.
-- I08 Unbounded MegaLink presence checks verify the writer process.
-- I09 Wipper reports rejected audio and keeps sending through reader stalls.
-- G01 Cocoa resize requests use points independently of backing scale.
-- G02 Wipper restores compact full windows within the actual resize limits.
-- G03 Explicit minimum dimensions may be below 100 px for compact editors.
-- G04 Open editors can track state restores independently of local changes.
+- A01 AU が任意のサイドチェーンをメイン出力とは別に取得するようにしました。
+- A02 AU がコアのテール長を報告し、不明なテール長の場合は開いたまま維持するようにしました。
+- A03 AU がスケジュールされたオフセットを保持し、レンダリング間でサンプルランプを引き継ぐようにしました。
+- A04 AU が両方のトランスポートコールバックを受け入れ、データ欠落時に再生状態を維持するようにしました。
+- A05 AU が有効化とレンダリングの失敗をホストへ伝播するようにしました。
+- A06 AU がビュー作成に失敗した際にエディタを解放するようにしました。
+- A07 AU と LV2 がエディタのリサイズ要求をコンテナへ転送するようにしました。
+- V01 Wipper が録音インスタンスへアクセスせずにエディタを識別するようにしました。
+- V02 LV2 が復元時にコントロールの基準値を取り込むようにしました。
+- V03 空の LV2 実行でコントロール変更を保留のまま残すようにしました。
+- V04 LV2 がシリアライズ後の状態サイズが増えたときに状態のコピーを再試行するようにしました。
+- V05 LV2 がトランスポートイベントでブロックを分割し、負の再生速度を追跡するようにしました。
+- V06 LV2 が小節開始位置を進め、部分的な拍子情報を保持するようにしました。
+- V07 LV2 がサイドチェーンポートを任意としてマークし、ステレオペアをグループ化するようにしました。
+- V08 Cocoa LV2 が新しい子ビューを返し、子ビューがない場合は拒否するようにしました。
+- F01 Wipper がスムージングされた録音ゲインをサンプルごとに適用するようにしました。
+- F02 状態の読み込みで、値を適用する前にエントリとストアデータを検証するようにしました。
+- F03 CLAP がトランスポート変更を各イベントのオフセット位置で処理するようにしました。
+- F04 CLAP が拒否された編集を保持し、保留中のゲインジェスチャーを統合するようにしました。
+- F05 VST3 と CLAP がオートメーション容量を超える最終値を保持するようにしました。
+- F06 AU と CLAP のオーディオコンシューマーが、使用中の編集キューをスピンせずにスキップするようにしました。
+- F07 VST3 と CLAP が、復元が拒否された際に実際のウィンドウサイズを保持するようにしました。
+- F08 透過型レコーダーがバイパス中も処理を継続できるようオプトインできるようにしました。
+- F09 状態の読み込みが成功した際に、それ以前の保留中の一括値変更を取り消すようにしました。
+- F10 macOS VST3 が保留中のホスト通知をメインキューでポーリングするようにしました。
+- F11 CLAP がエディタ変更を、ソート済み時刻付き出力イベントより前に送信するようにしました。
+- F12 AU の MIDI パケットがサンプルオフセットを保持するようにしました。
+- I01 Wipper がフォーマットモジュール間で独立したライブキーを使うようにしました。
+- I02 DirectLink が最初の未公開スロットで所有権取得を直列化するようにしました。
+- I03 DirectLink がポート再開時に放棄されたライターを回復するようにしました。
+- I04 ピアが共有ヘッダの初期化を完了し、一時的なオープン失敗を再試行できるようにしました。
+- I05 Darwin のマッピングリースが再利用時に古い名前を回復し、サイズ設定失敗時に後片付けするようにしました。
+- I06 Darwin が名前の変更を並行するオープンおよびクローズに対して直列化するようにしました。
+- I07 MegaLink が次の読み取り成功より前にオーバーランを報告するようにしました。
+- I08 無制限の MegaLink の存在確認でライタープロセスを検証するようにしました。
+- I09 Wipper が拒否されたオーディオを報告し、リーダーの停滞中も送信を継続するようにしました。
+- G01 Cocoa のリサイズ要求がバッキングスケールに依存せずポイント単位を使うようにしました。
+- G02 Wipper がコンパクトなフルウィンドウを実際のリサイズ制限内で復元するようにしました。
+- G03 コンパクトなエディタ向けに、明示的な最小サイズに 100 px 未満を指定できるようにしました。
+- G04 開いているエディタが、ローカル変更とは独立して状態の復元を追跡できるようにしました。
 
-### ZKR editors
+### ZKR エディタ
 
-- ZKR (Ztraqto Kanvas Renderer, FNG's successor) draws a plugin's editor from a `.zkr` screen:
-  its `zkr-ferritron` crate makes it a `gpu_view::GpuEditor` (`ZkrAdapter<E>`, `backend = "gpu"`),
-  on the GPU (wgpu) or the CPU, with the parameters, automation gestures, DPI scale, External
-  Floating Canvas (the external windows below), external 3D and a Development Mode that reloads
-  the screen while the plugin runs. ZKR is its own repository and depends on Ferritron, never the
-  other way round; FNG stays and is unchanged. How to set a plugin up: `docs/zkr.md`.
+- ZKR（Ztraqto Kanvas Renderer、FNG の後継）は `.zkr` の画面定義からプラグインのエディタを描画します。
+  `zkr-ferritron` クレートにより `gpu_view::GpuEditor`（`ZkrAdapter<E>`、`backend = "gpu"`）として
+  GPU（wgpu）または CPU 上で動作し、パラメータ、オートメーションジェスチャー、DPI スケール、External
+  Floating Canvas（後述の外部ウィンドウ）、外部 3D、プラグインを動かしたまま画面を再読み込みする
+  Development Mode に対応しています。ZKR は独立したリポジトリで Ferritron に依存しており、逆向きの
+  依存はありません。FNG はそのまま残り、変更はありません。プラグインの設定方法は `docs/zkr.md` を
+  参照してください。
 
-### External windows (`gpu_view`)
+### 外部ウィンドウ（`gpu_view`）
 
-- `Ui::open_window::<E>(id, WindowOptions)` opens a top-level window beside the editor, drawn by
-  editor `E` of its own (any `GpuEditor`, `FngAdapter<_>` too) with its own `Ui`, on the same
-  parameters, instance and GPU device. Any number at once, each with a `WindowId`;
-  `close_window`, `is_window_open`, `window_ids`, `window_id`, `window_rect`, `move_window`,
-  `window_group`, `take_window_events` (`WindowEvent::Closed` when the user closes one,
-  `ScaleChanged`). Closing the editor closes its windows.
-- Options: title, size, placement (centered on the editor, relative to it, or on the screen),
-  min / max size, resizable, framed or frameless (`Decorations::Frameless`: rounded corners on
-  Windows 11, the system's shadow, a resize border), always on top, owned by the host's window,
-  a taskbar button. Frameless windows are moved and resized through `GpuEditor::hit_test`
-  (`FngEditor::hit_test`): `HitTest::Caption` / `Resize(Edge)` / `Client`.
-- Magnetic docking (`DockOptions`: on, threshold in logical pixels scaled per monitor, targets:
-  other windows, the editor, the screen's work area). Docked windows form a group; dragging the
-  group's leader (the editor when it is in the group, else the window opened first) moves the
-  group, another member is held within the threshold and leaves the group when pulled farther.
-  When the host's window moves, the windows docked to the editor follow.
-- Per-monitor DPI: the windows are made per-monitor aware (`Input::ScaleChanged` on a change).
-  Keys their editor does not want go to the host, as from the editor view.
-- Windows: complete and tested (`tests/external_window.rs`). macOS: `NSWindow`, type-checked
-  only, untested; no docking or taskbar option. A frameless macOS window resizes by its
-  `resize_border` and the editor's `HitTest::Resize` parts like on Windows (the view tracks the
-  drag; `min_size` / `max_size` hold; resize pointers, diagonal ones from macOS 15), with a
-  checklist for a Mac in `docs/external-windows.md`. The frameless panel of
-  `examples/gpu-windows` is resizable. Linux, iOS, an AUv3 app extension and the web:
-  `WindowError::Unsupported`. Details: `docs/external-windows.md`; example:
-  `examples/gpu-windows`.
+- `Ui::open_window::<E>(id, WindowOptions)` により、エディタとは別にトップレベルウィンドウを開けます。
+  各ウィンドウは専用のエディタ `E`（任意の `GpuEditor`、`FngAdapter<_>` も可）と独自の `Ui` で描画され、
+  パラメータ・インスタンス・GPU デバイスをエディタと共有します。それぞれに `WindowId` を付けていくつでも
+  同時に開け、`close_window`、`is_window_open`、`window_ids`、`window_id`、`window_rect`、`move_window`、
+  `window_group`、`take_window_events`（ユーザーが閉じたときの `WindowEvent::Closed`、`ScaleChanged`）を
+  提供します。エディタを閉じると外部ウィンドウも閉じます。
+- オプション: タイトル、サイズ、配置（エディタ中央、エディタ基準の相対位置、または画面座標）、
+  最小 / 最大サイズ、リサイズ可否、フレームあり / フレームなし（`Decorations::Frameless`: Windows 11 での
+  角丸、システムの影、リサイズ境界）、常に手前、ホストウィンドウによる所有、タスクバーボタン。
+  フレームなしウィンドウの移動とリサイズは `GpuEditor::hit_test`（`FngEditor::hit_test`）の
+  `HitTest::Caption` / `Resize(Edge)` / `Client` で制御します。
+- 磁気ドッキング（`DockOptions`: 有効化、モニターごとにスケールされる論理ピクセルのしきい値、吸着対象:
+  他のウィンドウ、エディタ、画面の作業領域）。ドッキングしたウィンドウはグループを形成し、リーダー
+  （グループ内にエディタがあればエディタ、なければ最初に開いたウィンドウ）をドラッグするとグループ全体が
+  移動します。他のメンバーはしきい値以内なら位置を保ち、それ以上引っ張るとグループから外れます。
+  ホストのウィンドウが動くと、エディタにドッキングしているウィンドウも追従します。
+- モニターごとの DPI: ウィンドウはモニターごとの DPI に対応します（変化時に `Input::ScaleChanged`）。
+  エディタが使わないキーは、エディタビューと同様にホストへ渡ります。
+- Windows: 完全実装・テスト済み（`tests/external_window.rs`）。macOS: `NSWindow` 実装、型検査のみで
+  未テスト。ドッキングとタスクバーオプションはありません。macOS のフレームなしウィンドウも Windows と
+  同様に `resize_border` とエディタの `HitTest::Resize` 領域でリサイズでき（ビューがドラッグを追跡、
+  `min_size` / `max_size` を維持、リサイズカーソル表示、macOS 15 以降は斜めカーソルに対応）、Mac 用の
+  チェックリストを `docs/external-windows.md` に用意しました。`examples/gpu-windows` のフレームなしパネルは
+  リサイズ可能です。Linux、iOS、AUv3 アプリ拡張、Web では `WindowError::Unsupported` を返します。
+  詳細は `docs/external-windows.md`、サンプルは `examples/gpu-windows` を参照してください。
 
-## 2.2.0 Alpha 7 — not published on its own; released with Alpha 8
+## 2.2.0 Alpha 7 — 単独では未公開（Alpha 8 で公開）
 
-No breaking changes (`docs/migration-2.2.md` lists what behaves differently). Every crate is
-2.2.0; a pin of `version = "2.1.0"` or `"2.0.0"` accepts it.
+破壊的変更はありません（挙動が変わる点は `docs/migration-2.2.md` にまとめています）。すべてのクレートが
+2.2.0 であり、`version = "2.1.0"` または `"2.0.0"` の指定で受け入れられます。
 
-### FNG: much less memory, and a still part drawn once ("bake")
+### FNG: 大幅なメモリ削減と、動かない部分の 1 回描画（「ベイク」）
 
-- Memory of an FNG editor at 1800×1050 pixels (1200×700 at 1.5×), measured in one process with
-  `examples/mem_bench.rs` (numbers in `docs/performance.md`): CPU rendering 105 MB → about 16 MB
-  private memory; GPU rendering 397 MB → about 146 MB, of which about 110 MB is the graphics
-  driver's own (the D3D12 instance, adapter and device before FNG makes anything).
-- `FngEditor::draw_still` and `FngEditor::still_version` (both with defaults, so existing editors
-  are unchanged): what does not move (panels, labels, scales, images) is drawn once and kept;
-  `draw` then only draws the moving part (knobs, meters, values, animations). On the GPU the still
-  part is one layer texture (`fng::LayerId(u32::MAX)` is reserved for it); on the CPU no extra
-  buffer is kept, and each frame draws the still part again only under where the moving part was
-  (about 59 → 23 ms per frame in the measured editor).
-- New `fng::CpuRenderer::render_baked`, `fng::Bake`, `fng::BakeStats` for the same thing without
-  `gpu-view`, and `CpuRenderer::trim` to drop the caches after a full frame.
-- CPU renderer: layers are 8-bit premultiplied (they were 32-bit floats), the window frame is
-  drawn straight into the view's buffer, large fills are drawn in bands, shadow masks are 16-bit
-  and keep the repeated middle rows once, and the glyph and shadow caches are limited to 4 MB each.
-  Pictures in `PixelFormat::Rgba8` may differ from before by up to 3 per byte (8-bit rounding, the
-  same as the GPU).
-- System fonts are memory-mapped on Windows instead of read into memory (most of the 48 MB the
-  fonts took before).
-- GPU renderer: the atlas keeps no copy in memory (it grows by copying the texture on the GPU),
-  masks larger than 256×256 are kept as 128×128 tiles, shelves unused for two frames are reused
-  before the atlas grows, and an image's pixels are dropped once uploaded. `gpu-view` asks wgpu for
-  8 MB memory blocks and only the bind group size FNG needs.
+- 1800×1050 ピクセル（1.5× で 1200×700）の FNG エディタのメモリ使用量を 1 プロセスで
+  `examples/mem_bench.rs` により計測しました（数値は `docs/performance.md`）: CPU 描画は 105 MB → 約 16 MB
+  （プライベートメモリ）、GPU 描画は 397 MB → 約 146 MB（うち約 110 MB は FNG が何かを作る前の D3D12
+  インスタンス・アダプター・デバイスなどグラフィックスドライバー自身の分）になりました。
+- `FngEditor::draw_still` と `FngEditor::still_version`（どちらも既定実装ありのため既存エディタは
+  変更不要）: 動かない部分（パネル、ラベル、目盛り、画像）を 1 回だけ描いて保持し、`draw` では動く部分
+  （ノブ、メーター、数値、アニメーション）だけを描きます。GPU では動かない部分を 1 枚のレイヤーテクスチャに
+  保持します（`fng::LayerId(u32::MAX)` を予約）。CPU では余分なバッファを持たず、毎フレーム動く部分が
+  あった領域の下だけ静止部分を再描画します（計測したエディタで 1 フレーム約 59 → 23 ms）。
+- `gpu-view` なしで同じことを行う `fng::CpuRenderer::render_baked`、`fng::Bake`、`fng::BakeStats` と、
+  フルフレーム描画後にキャッシュを解放する `CpuRenderer::trim` を追加しました。
+- CPU レンダラー: レイヤーを 8 ビット乗算済み形式にし（以前は 32 ビット浮動小数点）、ウィンドウフレームを
+  ビューのバッファへ直接描画するようにしました。大きな塗りつぶしは帯状に分割して描画し、シャドウマスクは
+  16 ビット化して繰り返される中央行を 1 回だけ保持し、グリフキャッシュとシャドウキャッシュは各 4 MB に
+  制限しました。`PixelFormat::Rgba8` の描画結果は以前とバイトあたり最大 3 異なる場合があります
+  （GPU と同じ 8 ビット丸めのため）。
+- Windows ではシステムフォントをメモリへ読み込む代わりにメモリマップするようにしました（以前のフォント使用量
+  48 MB の大半を削減）。
+- GPU レンダラー: アトラスのメモリ側コピーを廃止し（GPU 上のテクスチャコピーで拡張）、256×256 より大きい
+  マスクは 128×128 のタイルとして保持するようにしました。2 フレーム未使用のシェルフはアトラスを拡張する
+  前に再利用し、画像のピクセルデータはアップロード後に破棄します。`gpu-view` は wgpu に 8 MB の
+  メモリブロックと FNG に必要なバインドグループサイズだけを要求するようにしました。
 
-### Less memory outside the editor
+### エディタ以外のメモリ削減
 
-- Web editors (Windows): the browser started ahead of time (`[view] preload`, about 230 MB) now
-  ends after 5 minutes with instances but no editor open; the next editor then opens as the first
-  one did (300 ms or more instead of about 60 ms).
-- ARA: the whole audio file kept in memory (4 bytes per sample and channel, about 115 MB for five
-  minutes of 48 kHz stereo) is freed when the host turns sample access off, and read again when it
-  turns it back on. The notes found stay.
-- AI Access (MCP): the capture rings (7.7 MB per instance at 48 kHz, 31 MB at 192 kHz) are freed
-  when AI Access is turned off, and the rings replaced after a sample rate change are freed too
-  (they were kept until the instance was destroyed).
-- Data streams (`[streams]`, not taps): their buffers (16 bytes per value) exist only while an
-  editor is open; only the newest values stay for readers.
-- Process isolation: the instance in the host's process that saves and loads the state is made
-  the first time it is needed, not with every instance.
-- VST3: automation queue buffers (266 KB each) beyond the number of active instances are freed
-  when an instance is deactivated.
-- `dsp::Oversampler` works in chunks of at most 512 input samples (about 1 MB per channel less at
-  4096 × 8; slightly faster). `dsp::DelayLine` longer than 65536 samples is no longer rounded up to
-  a power of two when that would add more than an eighth (`capacity()` is then `max_delay + 2`).
-  `PartitionedConvolver` / `TwoStageConvolver` share the impulse response's spectra between every
-  convolver of the same response and block, and every FFT of one length shares its plan.
-- GPU: the IIR bank's and convolver's input queues hold 4 blocks (or twice the latency) instead of
-  16.
-- WebAssembly isolation: the sandbox for calls without an instance (`to_plain`, `format_param`,
-  ...) is made on demand and freed with the last instance (about 1.2 MB of guest memory).
-- Node graphs: the nodes share one set of input buffers, as wide as the widest node.
+- Web エディタ（Windows）: 先行起動されたブラウザ（`[view] preload`、約 230 MB）は、インスタンスが存在して
+  エディタが開かれていない状態が 5 分続くと終了するようになりました。次のエディタはその際、初回と同様に開きます
+  （約 60 ms ではなく 300 ms 以上）。
+- ARA: メモリに保持していた音声ファイル全体（サンプル・チャンネルあたり 4 バイト、48 kHz ステレオ 5 分で
+  約 115 MB）を、ホストがサンプルアクセスをオフにしたときに解放し、再びオンにしたときに読み込み直すように
+  しました。解析済みのノート情報は保持されます。
+- AI Access（MCP）: キャプチャ用リングバッファ（48 kHz でインスタンスあたり 7.7 MB、192 kHz で 31 MB）を
+  AI Access オフ時に解放し、サンプルレート変更で置き換えられたリングも解放するようにしました（以前は
+  インスタンス破棄まで保持されていました）。
+- データストリーム（`[streams]`、タップ以外）: バッファ（値あたり 16 バイト）はエディタが開いている間だけ
+  存在し、リーダー向けには最新の値だけを保持するようにしました。
+- プロセス分離: 状態の保存と読み込みを行うホストプロセス側のインスタンスを、全インスタンス作成時ではなく
+  最初に必要になったときに作るようにしました。
+- VST3: インスタンスを無効化した際、アクティブなインスタンス数を超える分のオートメーションキューバッファ
+  （各 266 KB）を解放するようにしました。
+- `dsp::Oversampler` が入力サンプルを最大 512 サンプルのチャンクで処理するようにしました（4096 × 8 で
+  チャンネルあたり約 1 MB 削減、わずかに高速化）。65536 サンプルを超える `dsp::DelayLine` は、2 のべき乗への
+  切り上げで 8 分の 1 を超える増加が生じる場合に切り上げないようになりました（その場合 `capacity()` は
+  `max_delay + 2`）。`PartitionedConvolver` / `TwoStageConvolver` は同じインパルス応答・ブロックサイズの
+  コンボルバー間でスペクトルを共有し、同じ長さの FFT はプランを共有するようにしました。
+- GPU: IIR バンクとコンボルバーの入力キューを 16 ブロックではなく 4 ブロック（またはレイテンシの 2 倍）に
+  しました。
+- WebAssembly 分離: インスタンスなしでの呼び出し用サンドボックス（`to_plain`、`format_param` など）を
+  必要時に作成し、最後のインスタンスとともに解放するようにしました（ゲストメモリ約 1.2 MB）。
+- ノードグラフ: 各ノードが最も幅の広いノードに合わせた 1 組の入力バッファを共有するようにしました。
 
-### Plugins that host other plugins, Ear Safety, files in and out
+### 他のプラグインを読み込むプラグイン向け、Ear Safety、ファイルの出し入れ
 
-- **Instruments can have a sidechain input** (`[audio] sidechain` in an instrument's project
-  file). It is the instrument's only audio input: VST3 audio input bus 0 (aux), CLAP input port
-  0, LV2 sidechain ports before the outputs; `ctx.sidechain()` reads it as for effects. Before,
-  the shims dropped it for instruments; instruments without one keep their buses and ports.
-- **An instance's own parameter names** (`ferritron.param-labels.v1`, C ABI header and both
-  shims): `InstanceHandle::set_param_label(index, name, hidden)`, `param_label`,
-  `set_param_text` (a function for the value texts) and `labels_changed`. For parameters that
-  stand for something only known at run time: declare slots (`[params.slot] repeat = N`) and name
-  them per instance. The host is told on its main thread through the new
-  `REQUEST_LABELS` bit (VST3 `restartComponent(kParamTitlesChanged)`, CLAP
-  `params->rescan(INFO | TEXT)`). The hot-reload proxy forwards it; process isolation and
-  WebAssembly isolation keep the project file's names (`abi::Coverage`). `testing::Harness`'s
-  `host_param` and `text_index` show the labels as a host does.
-- **Ear Safety** (`ferritron::ear_safety`, every plugin, **off by default**): after the plugin
-  and the bypass, each block's output is measured as BS.1770 short-term loudness (K-weighted,
-  3 s, in 10 ms steps). Above 0 LUFS, or on a NaN or infinite sample, the output fades to silence
-  within 5 ms and stays cut until the user resumes it: `InstanceHandle::ear_safety_tripped()`,
-  `resume_ear_safety()`. `InstanceHandle::ear_safety()` / `set_ear_safety(on)` read and set it per
-  plugin (kept in the plugin's settings as `ferritron.ear_safety`, for every instance of it at
-  once). Loudness at the ear (the system volume, headphones) cannot be known by a plugin; 0 LUFS
-  short-term is far above any mastered music. It is off until plugins show that the output was
-  cut and offer to resume it: a cut nobody can resume leaves the plugin silent until the host
-  loads it again. A plugin turns it on with `set_ear_safety(true)` (`ear_safety::DEFAULT_ON` is
-  `false`).
-- `gpu_view::Ui::window()`: the view's native window (`HWND` / `NSView`), for editors that place a
-  native window of their own inside the view.
-- `gpu_view` files in and out (Windows): files dropped on the editor arrive as
-  `Input::FilesDropped` (their paths: `Ui::take_dropped_files`); `Ui::drag_files(paths)` drags
-  files out of the editor as Explorer does (onto a host's track, the desktop), with the shell's own
-  data object (`SHCreateDataObject`, `SHDoDragDrop`). A drop of the editor's own drag on itself is
-  ignored. Nothing happens on macOS yet. Drops are taken through an OLE `IDropTarget` registered
-  on the view's window (`RegisterDragDrop`; `WM_DROPFILES` remains when OLE cannot run on the
-  thread): hosts register their own target on their windows, which took the drop before the
-  view's `WM_DROPFILES` could.
+- **インストゥルメントでもサイドチェーン入力を持てるようにしました**（インストゥルメントのプロジェクトファイルで
+  `[audio] sidechain`）。インストゥルメント唯一の音声入力となり、VST3 では音声入力バス 0（aux）、CLAP では
+  入力ポート 0、LV2 では出力の前のサイドチェーンポートになり、エフェクトと同様に `ctx.sidechain()` で
+  読み取れます。以前はシムがインストゥルメントのサイドチェーンを捨てていました。サイドチェーンを持たない
+  インストゥルメントのバスとポートは変わりません。
+- **インスタンスごとのパラメータ名**（`ferritron.param-labels.v1`、C ABI ヘッダおよび両シム）:
+  `InstanceHandle::set_param_label(index, name, hidden)`、`param_label`、`set_param_text`（値テキスト用の
+  関数）、`labels_changed` を追加しました。実行時まで内容がわからないパラメータ向けに、スロットを宣言し
+  （`[params.slot] repeat = N`）インスタンスごとに名前を付けられます。ホストには新しい `REQUEST_LABELS` ビットを
+  通じてメインスレッドで通知されます（VST3 は `restartComponent(kParamTitlesChanged)`、CLAP は
+  `params->rescan(INFO | TEXT)`）。ホットリロードプロキシはこれを転送し、プロセス分離と WebAssembly 分離は
+  プロジェクトファイルの名前を維持します（`abi::Coverage`）。`testing::Harness` の `host_param` と
+  `text_index` もホストと同様にラベルを返します。
+- **Ear Safety**（`ferritron::ear_safety`、全プラグイン対象、**既定はオフ**）: プラグインとバイパスの処理後、
+  各ブロックの出力を BS.1770 短期ラウドネス（K 重み付け、3 秒、10 ms ステップ）で計測します。0 LUFS を超えるか、
+  NaN または無限大のサンプルが出ると、5 ms 以内に出力を無音へフェードし、ユーザーが解除するまで遮断を保ちます
+  （`InstanceHandle::ear_safety_tripped()`、`resume_ear_safety()`）。`InstanceHandle::ear_safety()` /
+  `set_ear_safety(on)` でプラグイン単位に読み書きできます（プラグイン設定の `ferritron.ear_safety` に保存され、
+  そのプラグインの全インスタンスに一括適用されます）。耳元での音量（システム音量、ヘッドホン）はプラグインからは
+  わかりませんが、短期 0 LUFS はマスタリング済みの音楽を大きく上回ります。遮断されたことを表示して解除手段を
+  提供するまでは既定オフとしています（誰も解除できない遮断は、ホストが読み直すまでプラグインを無音にしてしまうため）。
+  プラグインは `set_ear_safety(true)` で有効にできます（`ear_safety::DEFAULT_ON` は `false`）。
+- `gpu_view::Ui::window()`: ビューのネイティブウィンドウ（`HWND` / `NSView`）を返します。ビューの中に独自の
+  ネイティブウィンドウを配置するエディタ向けです。
+- `gpu_view` のファイル入出力（Windows）: エディタにドロップされたファイルは `Input::FilesDropped` として届き
+  （パスは `Ui::take_dropped_files`）、`Ui::drag_files(paths)` でエクスプローラーと同様にシェルのデータオブジェクト
+  （`SHCreateDataObject`、`SHDoDragDrop`）を使ってエディタからファイルをドラッグアウトできます（ホストのトラックや
+  デスクトップなどへ）。エディタ自身のドラッグを自分自身にドロップした場合は無視します。macOS ではまだ動作しません。
+  ドロップはビューのウィンドウに登録した OLE `IDropTarget`（`RegisterDragDrop`、スレッドで OLE が使えない場合は
+  従来の `WM_DROPFILES`）で受け取ります。ホストが自身のウィンドウにターゲットを登録していると、ビューの
+  `WM_DROPFILES` より先にホストがドロップを受け取ってしまうためです。
 
-### Fixed
+### 修正
 
-- LV2: `ferritron-lv2` holds definitions written out from LV2 1.18, whose ISC license asks for
-  its notice in all copies: `crates/ferritron-lv2/LICENSE-LV2` is added and the crate's license is
-  `(MIT OR Apache-2.0) AND ISC`.
-- CLAP: the shim did not compile without the ARA SDK (`CLAP_PLUGIN_FEATURE_ARA_SUPPORTED` is
-  defined by the ARA SDK's `ARACLAP.h`).
-- gpu-view: a resize that reached the view while a frame was being drawn (an editor calling
-  `Ui::request_resize` from `draw`, and a host that resizes the window at once) configured the
-  surface while its texture was held: wgpu's validation error replaced the device, and the next
-  frames could crash the host. The resize now waits until the frame is presented (GPU and CPU).
-- macOS: named shared memory (DirectLink, MegaLink, `share`, the runtime counter) could not
-  be opened at all: its `shm_open` names were 32–37 bytes and macOS allows 31 (`ENAMETOOLONG`).
-  A name that is too long is now `/fr-` and a hash of the whole name (`shmem::short_path`, and the
-  same in `ferritron_megalink.h`). Linux and Windows names are unchanged.
-- macOS: `megalink::now_ns` (and every timestamp of DirectLink and MegaLink) was always 0:
-  the clock was asked with Linux's `CLOCK_MONOTONIC` number, which is no clock on macOS. It now
-  uses libc's constant.
+- LV2: `ferritron-lv2` には LV2 1.18 から書き出した定義が含まれており、その ISC ライセンスはすべての複製に
+  表示を求めているため、`crates/ferritron-lv2/LICENSE-LV2` を追加し、クレートのライセンスを
+  `(MIT OR Apache-2.0) AND ISC` としました。
+- CLAP: ARA SDK なしでシムがコンパイルできない問題を修正しました（`CLAP_PLUGIN_FEATURE_ARA_SUPPORTED` が
+  ARA SDK の `ARACLAP.h` で定義されているため）。
+- gpu-view: フレーム描画中にリサイズがビューへ届いた場合（エディタが `draw` 内から `Ui::request_resize` を呼び、
+  ホストが即座にウィンドウをリサイズした場合）、テクスチャを保持したままサーフェスを再構成してしまい、wgpu の
+  検証エラーでデバイスが置き換わり、次のフレームでホストがクラッシュすることがありました。リサイズはフレームの
+  表示完了後まで待つようにしました（GPU・CPU とも）。
+- macOS: 名前付き共有メモリ（DirectLink、MegaLink、`share`、ランタイムカウンタ）がまったく開けませんでした。
+  `shm_open` の名前が 32〜37 バイトあり、macOS の上限 31 バイトを超えていたためです（`ENAMETOOLONG`）。
+  長すぎる名前は `/fr-` と元の名前全体のハッシュを使うようにしました（`shmem::short_path` および
+  `ferritron_megalink.h`）。Linux と Windows の名前は変わりません。
+- macOS: `megalink::now_ns`（および DirectLink と MegaLink のすべてのタイムスタンプ）が常に 0 になっていました。
+  macOS では存在しない Linux の `CLOCK_MONOTONIC` 番号でクロックを問い合わせていたためです。libc の定数を
+  使うようにしました。
 
 ## 2.1.0 Alpha 6 — 2026-12-05
 
-No breaking changes, except that `gpu_view::FileDialog` has a new field (`folder`): code that
-builds a `FileDialog` with every field named and no `..Default::default()` adds `folder: false`.
+破壊的変更はありませんが、`gpu_view::FileDialog` に新しいフィールド（`folder`）が追加されました。
+`..Default::default()` を使わず全フィールドを明示して `FileDialog` を構築しているコードでは `folder: false` を
+追加してください。
 
-**Rust 1.99 or newer is required** (workspace `rust-version`; it was 1.89). Update with
-`rustup update stable`.
+**Rust 1.99 以降が必要です**（ワークスペースの `rust-version`。以前は 1.89）。`rustup update stable` で
+更新してください。
 
-### Security fixes
+### セキュリティ修正
 
-- WebAssembly isolation (`ferritron-wasm`, isolation Level 2): wasmtime 50.0.3 → **50.0.4**, which
-  fixes RUSTSEC-2026-0633 to 0648 (among them memory corruption, Cranelift offset overflows, missing
-  Spectre guards on bulk memory and a stale stack limit, through which a guest could crash or
-  corrupt the host).
-- Unix shared memory (DirectLink, MegaLink, resource sharing, process isolation): a region or a
-  signal pipe that already exists is used only if it belongs to the same user and is large enough.
-  `/dev/shm` and `/tmp` are shared by every user, so another user could make one first and read or
-  change the data, or make the plugin fault on a region that was too small. `ferritron_megalink.h`
-  refuses another user's region the same way (`FERRITRON_MEGALINK_ERROR`).
-- Log files in the temporary folder (`ferritron-isolation.log`, `ferritron-companion.log`,
-  `ferritron-wasm.log`): on Unix they are opened without following a symbolic link and only when
-  they belong to the user (new `util::open_temp_file`, `util::append_temp_log`), so a link planted
-  in `/tmp` cannot make the plugin append to another file.
-- Hot reload (debug builds): on Unix the copies of the library it loads, and its logs, are kept in
-  `<temp>/ferritron-hot-reload-<uid>`, a folder only the user can open (`util::private_temp_dir`);
-  a shared `/tmp/ferritron-hot-reload` made by another user could have let them swap a copy before
-  it was loaded.
-- MCP: `capture_audio` writes its WAV files to `<Ferritron data folder>/mcp-captures` instead of
-  `<temp>/ferritron-mcp` (the same reason). The hub, the plugins and the bridge read handshake lines
-  of at most 64 KiB (`mcp::read_handshake_line`) until the other side has proven it holds the
-  token, so a local program can no longer make them keep an unbounded line in memory.
-- `pin-project-lite` 0.2.17 (yanked) → 0.2.19.
-- Android: `ferritron-core` did not build for Android since 2.0 (`extend.rs` used `libc::Elf64_Ehdr`,
-  which libc does not have there); the ELF header is now read at its offsets, as the Windows and
-  macOS paths already did.
-- With Rust 1.99, `AtomicU32::fetch_update` (deprecated) became `try_update`.
+- WebAssembly 分離（`ferritron-wasm`、分離 Level 2）: wasmtime を 50.0.3 → **50.0.4** に更新しました。
+  RUSTSEC-2026-0633〜0648 を修正します（メモリ破壊、Cranelift のオフセットオーバーフロー、バルクメモリ上の
+  Spectre ガード欠落、古いスタック上限など、ゲストがホストをクラッシュまたは破壊し得る問題を含みます）。
+- Unix の共有メモリ（DirectLink、MegaLink、リソース共有、プロセス分離）: 既存の領域やシグナルパイプは、
+  同じユーザーの所有かつ十分なサイズがある場合のみ使うようにしました。`/dev/shm` や `/tmp` は全ユーザーで
+  共有されるため、別ユーザーが先に作成してデータを読み書きしたり、小さすぎる領域でプラグインをフォルトさせたり
+  できました。`ferritron_megalink.h` も同様に別ユーザーの領域を拒否します（`FERRITRON_MEGALINK_ERROR`）。
+- 一時フォルダ内のログファイル（`ferritron-isolation.log`、`ferritron-companion.log`、`ferritron-wasm.log`）:
+  Unix ではシンボリックリンクを辿らず、かつ自分の所有ファイルである場合のみ開くようにしました（新設の
+  `util::open_temp_file`、`util::append_temp_log`）。`/tmp` に仕掛けられたリンクで別ファイルへ追記させることを
+  防ぎます。
+- ホットリロード（デバッグビルド）: Unix では読み込むライブラリのコピーとログを、本人のみが開けるフォルダ
+  `<temp>/ferritron-hot-reload-<uid>` に置くようにしました（`util::private_temp_dir`）。別ユーザーが作成した共有の
+  `/tmp/ferritron-hot-reload` で読み込み前にコピーを差し替えられる問題を防ぎます。
+- MCP: 同じ理由で、`capture_audio` の WAV ファイル出力先を `<temp>/ferritron-mcp` から
+  `<Ferritron data folder>/mcp-captures` に変更しました。またハブ、プラグイン、ブリッジは、相手がトークンを
+  持っていることを証明するまでハンドシェイク行を最大 64 KiB に制限して読み込むようにし
+  （`mcp::read_handshake_line`）、ローカルプログラムが無制限に長い行をメモリに溜め込ませられないようにしました。
+- `pin-project-lite` を 0.2.17（yanked）→ 0.2.19 に更新しました。
+- Android: 2.0 以降 `ferritron-core` が Android 向けにビルドできませんでした（`extend.rs` が Android の libc にない
+  `libc::Elf64_Ehdr` を使っていたため）。Windows や macOS の経路と同様に、ELF ヘッダをオフセットから読むように
+  しました。
+- Rust 1.99 に伴い、非推奨になった `AtomicU32::fetch_update` を `try_update` に置き換えました。
 
-### A folder dialog
+### フォルダ選択ダイアログ
 
-- `gpu_view::FileDialog::folder(title)` (field `folder`): the system's folder picker, so a plugin
-  no longer borrows the save dialog to choose an output folder. Windows (`IFileOpenDialog` with
-  `FOS_PICKFOLDERS`) and macOS (`NSOpenPanel`). Used by Wipper on Windows; not tried on a Mac.
+- `gpu_view::FileDialog::folder(title)`（フィールド `folder`）: システムのフォルダ選択ダイアログを追加しました。
+  出力フォルダを選ぶために保存ダイアログを流用する必要がなくなります。Windows（`FOS_PICKFOLDERS` 付きの
+  `IFileOpenDialog`）と macOS（`NSOpenPanel`）に対応します。Windows では Wipper で使用中、Mac では未確認です。
 
-### An editor's own size limits
+### エディタ独自のサイズ制限
 
-- `Ui::set_size_limits(Some(SizeLimits { min, max, aspect }))`: a GPU editor sets its own resize
-  limits and the width : height it keeps, and may change them while it runs (e.g. a compact layout
-  that only scales, next to a full layout that resizes freely). `None` goes back to the `[view]`
-  limits. Set them before `request_resize` to a size outside the old ones.
-- New extension `ferritron.view-limits.v1` (`ferritron_view_limits_api`, `ferritron_view_limits`
-  in `ferritron_abi.h`; `abi::ViewLimitsApi`, `abi::ViewLimits`): `get(view, out)` returns the open
-  editor's limits; while it does they take the place of the `ferritron_view_api` limits and of
-  `ferritron.view-aspect.v1`. GPU views offer it (generated `PluginMeta::view_limits`), not from
-  `[view] process`. The hot-reload proxy forwards it; process and WebAssembly isolation do not.
-- VST3: `checkSizeConstraint` follows those limits and keeps the ratio (the `[view] keep_aspect`
-  ratio too, which VST3 did not keep before), following the side the user moved more.
-- CLAP: `get_resize_hints` and `adjust_size` follow them; `set_size` accepts a size within a pixel
-  of the adjusted one. The editor's `request_resize` now works in CLAP: the host is told the hints
-  changed, then asked; an accepted size is applied by the shim.
-- Standalone (Windows): the window follows the editor's limits and ratio while it is dragged
-  (`WM_SIZING`, `WM_GETMINMAXINFO`), and `request_resize` resizes the window (it did nothing
-  before). Audio Units and the macOS standalone keep the `[view]` limits.
-- Tested: `ferritron-gpu-view`'s `cpu_view` test (the limits as given, the ratio as whole numbers), the ABI
-  layout files regenerated. The shims were built with Wipper; resizing was not tried in a host.
+- `Ui::set_size_limits(Some(SizeLimits { min, max, aspect }))`: GPU エディタが独自のリサイズ制限と維持する
+  縦横比を設定でき、実行中にも変更できます（例: 等倍拡大のみのコンパクトレイアウトと、自由にリサイズできる
+  フルレイアウトの切り替え）。`None` で `[view]` の制限に戻ります。古い制限外のサイズへ変える場合は
+  `request_resize` の前に設定します。
+- 新しい拡張 `ferritron.view-limits.v1`（`ferritron_abi.h` の `ferritron_view_limits_api`、`ferritron_view_limits`、
+  および `abi::ViewLimitsApi`、`abi::ViewLimits`）: `get(view, out)` が開いているエディタの制限を返し、それが
+  返る間は `ferritron_view_api` の制限と `ferritron.view-aspect.v1` に優先します。GPU ビューが提供しますが
+  （生成された `PluginMeta::view_limits`）、`[view] process` からは提供されません。ホットリロードプロキシはこれを
+  転送し、プロセス分離と WebAssembly 分離は転送しません。
+- VST3: `checkSizeConstraint` がこの制限と比率（これまで VST3 が維持していなかった `[view] keep_aspect` の比率も
+  含む）に従い、ユーザーがより大きく動かした辺を基準にします。
+- CLAP: `get_resize_hints` と `adjust_size` がこれらに従い、`set_size` は調整後のサイズから 1 ピクセル以内の
+  サイズを受け入れます。CLAP でエディタの `request_resize` が動作するようになりました。ヒント変更をホストへ
+  伝えたうえで要求し、受け入れられたサイズをシムが適用します。
+- スタンドアロン（Windows）: ドラッグ中にウィンドウがエディタの制限と比率に従うようになり（`WM_SIZING`、
+  `WM_GETMINMAXINFO`）、`request_resize` でウィンドウサイズが変更されます（以前は動作していませんでした）。
+  Audio Units と macOS スタンドアロンは `[view]` の制限のままです。
+- テスト済み: `ferritron-gpu-view` の `cpu_view` テスト（指定どおりの制限、整数比）、ABI レイアウトファイルの
+  再生成。シムは Wipper でビルド済みですが、ホスト上でのリサイズは未試行です。
 
-### MegaLink from C and C++
+### C / C++ からの MegaLink 利用
 
-- New `crates/ferritron-core/include/ferritron_megalink.h`: the reader side of MegaLink for
-  programs not written with Ferritron (an OBS source, a streaming tool, a game engine). One
-  header of `static inline` functions, no library: `ferritron_megalink_join` (never creates a
-  channel; `FERRITRON_MEGALINK_NOT_FOUND` until someone made it), `_read` (1 a record, 0 caught
-  up, `_TOO_SMALL` with the size needed), `_wait`, `_has_writer`, `_pending`, `_max_record`,
-  `_now_ns` (the records' clock: `QueryPerformanceCounter` on Windows, as OBS's
-  `os_gettime_ns`), `_close`. It reads the format as **MegaLink 1** (`FML1`): the layout is fixed
-  for that format, and a channel of another one is refused (`FERRITRON_MEGALINK_INCOMPATIBLE`).
-  Windows and Unix, 64-bit targets. For Wipper's OBS source "Wipper Audio".
-- Checked on Windows: `tools/shim-tests` compiles it as C11 and as C++17 (MSVC) and reads the Rust
-  writer with both: order, tag, time and bytes; 5000 records around a 4 KiB ring; a reader left
-  behind skips and counts exactly as the Rust reader; a small buffer keeps the record next; no
-  torn record with a writer thread at full speed; presence both ways; records from another
-  process; a channel nobody made is not created by joining. Also compiled with Clang (C and C++)
-  and GCC (MinGW), whose atomics take the other path of the header; not run on Linux or macOS.
+- 新規追加 `crates/ferritron-core/include/ferritron_megalink.h`: Ferritron で書かれていないプログラム（OBS ソース、
+  配信ツール、ゲームエンジンなど）向けの MegaLink リーダー側 API です。ライブラリ不要で `static inline` 関数のみから
+  なる単一ヘッダで、`ferritron_megalink_join`（チャネルを新規作成せず、誰かが作るまでは
+  `FERRITRON_MEGALINK_NOT_FOUND`）、`_read`（レコード取得で 1、追いつきで 0、必要サイズ付きで `_TOO_SMALL`）、
+  `_wait`、`_has_writer`、`_pending`、`_max_record`、`_now_ns`（レコードの時計。Windows では OBS の `os_gettime_ns` と
+  同じ `QueryPerformanceCounter`）、`_close` を提供します。フォーマット **MegaLink 1**（`FML1`）として読み取り、
+  そのレイアウトは固定され、別のフォーマットのチャネルは拒否されます（`FERRITRON_MEGALINK_INCOMPATIBLE`）。
+  Windows および Unix の 64 ビット環境向けです。Wipper の OBS ソース「Wipper Audio」のために追加しました。
+- Windows で確認済み: `tools/shim-tests` で C11 および C++17（MSVC）としてコンパイルし、両方で Rust のライターから
+  読み取りを検証しました（順序・タグ・時刻・バイト列、4 KiB リングを一周する 5000 レコード、遅れたリーダーの
+  スキップと欠落カウントが Rust リーダーと完全一致すること、小さいバッファでも次のレコードが保持されること、
+  全速力のライタースレッド下でも破損レコードが出ないこと、双方向の存在確認、別プロセスからのレコード受信、
+  未作成チャネルへの join でチャネルを作らないこと）。Clang（C・C++）と GCC（MinGW）でもコンパイル確認済み
+  （アトミック操作の別経路を通ります）ですが、Linux と macOS では未実行です。
 
-## 2.1.0 Alpha 5 — not published on its own; released with Alpha 6
+## 2.1.0 Alpha 5 — 単独では未公開（Alpha 6 で公開）
 
-No breaking changes to plugin code, the C ABI (version 3), parameter IDs or saved state. One
-case needs a command: a plugin whose Cargo.toml was written by `cargo ferritron sync` in 2.0
-(`default-features = false`) and that uses `[mcp]`, process isolation or `[view] process = true`
-runs `cargo ferritron sync` once; the build says so. Details: [docs/migration-2.1.md](docs/migration-2.1.md).
+プラグインコード、C ABI（バージョン 3）、パラメータ ID、保存状態に対する破壊的変更はありません。
+1 つだけコマンドが必要なケースがあります。2.0 の `cargo ferritron sync` で生成された Cargo.toml
+（`default-features = false`）を持ち、`[mcp]`、プロセス分離、または `[view] process = true` を
+使っているプラグインでは、`cargo ferritron sync` を一度実行してください（ビルド時に案内が出ます）。
+詳細は [docs/migration-2.1.md](docs/migration-2.1.md) を参照してください。
 
-### MegaLink: streams between plugins and processes
+### MegaLink: プラグインとプロセス間のストリーム
 
-- New `ferritron::megalink` (feature `megalink`, on by default): where DirectLink carries 64 floats a
-  port, a MegaLink channel carries a stream of records through one ring of named shared memory
-  (4 KiB to 1 GiB). One writer, which never waits, locks or allocates (safe on the audio thread) and
-  gathers a record from several slices (`write(tag, &[as_bytes(left), as_bytes(right)])`); any number
-  of readers at their own pace, which skip ahead when a full ring behind, count what they lost and
-  never return a torn record (the writer marks the bytes it is about to change before changing
-  them). Records carry a tag, a sequence number and a time stamp on `megalink::now_ns()`, one
-  monotonic clock for all processes (the clock DirectLink already used, now in `shmem::clock_ns`).
-  `has_reader` / `has_writer` tell whether the other side is there; a writer whose process ended
-  without letting go is replaced. `cargo ferritron sync` turns it on when the sources use
-  `ferritron::megalink`. For Wipper (a recorder taking the master bus out of the DAW).
-- Checked on Windows: 11 unit tests (order, wrapping, a reader left behind, no torn record with a
-  writer thread at full speed, small buffers, record size limit, one writer and replacing a dead
-  one, capacity from the first user, presence, **records from another process**) in debug and
-  release, and `tests/megalink_alloc.rs` (`--features alloc-check`: 1000 blocks written and read
-  with no allocation). Type-checked for x86_64-unknown-linux-gnu and aarch64-apple-darwin; not run
-  there.
+- 新規追加 `ferritron::megalink`（feature `megalink`、既定で有効）: DirectLink が 1 ポートあたり 64 個の
+  float を運ぶのに対し、MegaLink チャネルは名前付き共有メモリの 1 本のリング（4 KiB〜1 GiB）でレコードの
+  ストリームを運びます。ライターは 1 つで、待機・ロック・メモリ確保を一切行わず（オーディオスレッドで安全）、
+  複数のスライスから 1 レコードを集めて書き込めます（`write(tag, &[as_bytes(left), as_bytes(right)])`）。
+  リーダーはいくつでも自分のペースで読め、リング 1 周分遅れると先頭へスキップして欠落数を数え、破損した
+  レコードは決して返しません（ライターは書き換える直前にそのバイト範囲をマークします）。レコードにはタグ、
+  連番、全プロセス共通の単調時計 `megalink::now_ns()`（DirectLink が以前から使っていた時計を
+  `shmem::clock_ns` に統合）のタイムスタンプが付きます。`has_reader` / `has_writer` で相手の有無がわかり、
+  解放せずに終了したプロセスのライターは置き換えられます。ソースコードが `ferritron::megalink` を
+  使っていると `cargo ferritron sync` が自動で有効にします。Wipper（DAW からマスターバスを取り出す
+  レコーダー）のために追加しました。
+- Windows で確認済み: デバッグおよびリリースで単体テスト 11 件（順序、ラップアラウンド、遅れたリーダー、
+  全速力ライタースレッド下での無破損、小さいバッファ、レコードサイズ上限、単一ライターと終了済みライターの
+  置換、最初の利用者による容量決定、存在確認、**別プロセスからのレコード受信**）と、`tests/megalink_alloc.rs`
+  （`--features alloc-check`: 1000 ブロックの読み書きでメモリ確保ゼロ）を確認しました。
+  x86_64-unknown-linux-gnu と aarch64-apple-darwin は型検査済みですが、実行はしていません。
 
-### The C ABI from one source
+### 単一ソースからの C ABI 生成
 
-- The Rust structs are the source of the ABI's layout. `ferritron_core::abi_layout` names every
-  field as C calls it; a test checks it against the Rust structs (size, alignment, every offset).
-  From it come `include/ferritron_abi_layout.h` (static asserts on every size and offset, for 64-bit
-  targets and wasm32, included by `ferritron_abi.h`), `bindings/csharp/FerritronAbi.g.cs` (the C#
-  binding's explicit layouts use it and check every struct's size at registration) and
-  `crates/ferritron-wam/web/abi.js`. `FERRITRON_UPDATE_ABI=1 cargo test -p ferritron-core --lib abi_layout`
-  rewrites them; without it the test fails while one is out of date. `ferritron-wasm` checks its
-  wasm32 constants against the same table.
-- **Fixed: web builds (WAM) did not load since 2.0.** `guest.js` still required ABI version 1 and
-  called the 1.x `process`. It now reads the generated layout, hands parameter changes over as
-  ABI 3 queues and the block as `ferritron_process_data`. Checked in Node with the gain and
-  sine-synth web bundles (parameters, notes, state); not run in a browser's AudioWorklet.
+- Rust の構造体を ABI レイアウトの単一の情報源にしました。`ferritron_core::abi_layout` が C 側での
+  各フィールド名を定義し、テストで Rust 構造体とサイズ・アライメント・全オフセットを照合します。そこから
+  `include/ferritron_abi_layout.h`（64 ビット環境と wasm32 向けに全サイズとオフセットを静的アサート、
+  `ferritron_abi.h` からインクルード）、`bindings/csharp/FerritronAbi.g.cs`（C# バインディングの明示的
+  レイアウトで使用し、登録時に全構造体のサイズを検証）、`crates/ferritron-wam/web/abi.js` を生成します。
+  `FERRITRON_UPDATE_ABI=1 cargo test -p ferritron-core --lib abi_layout` でこれらを書き換えます。
+  この環境変数なしでは、いずれかが古いままだとテストが失敗します。`ferritron-wasm` も同じ表に対して
+  wasm32 定数を検証します。
+- **修正: Web ビルド（WAM）が 2.0 以降読み込めなくなっていた問題を修正しました。** `guest.js` が
+  依然として ABI バージョン 1 を要求し、1.x の `process` を呼んでいました。生成されたレイアウトを読み込み、
+  パラメータ変更を ABI 3 のキューとして、ブロックを `ferritron_process_data` として渡すようにしました。
+  gain と sine-synth の Web バンドルを Node 上で確認済み（パラメータ、ノート、状態）ですが、ブラウザの
+  AudioWorklet では未実行です。
 
-### Paths between shim and plugin
+### シムとプラグイン間の経路
 
-- `abi::EXTENSIONS` lists every extension; each path that stands between a shim and the plugin
-  says how it answers each one (`abi::Coverage`: `Forward`, or `Unsupported` with the reason), and
-  a test fails when an extension is missing from a path's list.
-- The hot-reload proxy (`bundle --dev`) forwarded only latency, render and the editor; plugins in a
-  dev bundle had no sleep, host edits, track info, main-thread requests, speaker layout, voices,
-  role, description, editor size or aspect. It now forwards all of them to the code each instance
-  runs, and gives the settings a shim made (role, host callbacks, track, layout) to the instance
-  that replaces the old one on reload. ARA is not reloaded (documented).
-- Process isolation also forwards describe, view-aspect and voices; WebAssembly isolation lists
-  what it does not pass on.
+- `abi::EXTENSIONS` にすべての拡張を列挙し、シムとプラグインの間に立つ各経路がそれぞれどう応答するかを
+  宣言するようにしました（`abi::Coverage`: `Forward`、または理由付きの `Unsupported`）。経路の一覧から
+  拡張が漏れているとテストが失敗します。
+- ホットリロードプロキシ（`bundle --dev`）は以前、レイテンシ、レンダリング、エディタしか転送しておらず、
+  dev バンドルのプラグインではスリープ、ホスト編集、トラック情報、メインスレッド要求、スピーカー配置、
+  ボイス、ロール、説明情報、エディタサイズ、縦横比が機能していませんでした。これらすべてを各インスタンスが
+  実行するコードへ転送し、シムが行った設定（ロール、ホストコールバック、トラック、配置）をリロード後の
+  新しいインスタンスへ引き継ぐようにしました。ARA はリロード対象外です（文書化済み）。
+- プロセス分離でも describe、view-aspect、voices を転送するようにしました。WebAssembly 分離では
+  引き継がないものを明示しています。
 
-### Shims
+### シム
 
-- One MIDI conversion: `ferritron_event_from_midi` / `ferritron_event_to_midi` in
-  `ferritron_events.h` and `Event::from_midi` / `Event::to_midi` in the core, used by the VST2,
-  CLAP and AAX shims and the LV2, AU and standalone adapters (six copies before). The AAX input
-  did not take the key and velocity bytes as 7 bits.
-- `tools/shim-tests`: the shared C helpers compiled as C11 and C++17 and compared with the Rust core
-  (every MIDI status and velocity byte, note velocity rounding, the event sort, the silence test).
-  Needs no SDK; the Windows workflow runs it.
+- MIDI 変換を一本化しました: `ferritron_events.h` の `ferritron_event_from_midi` / `ferritron_event_to_midi` と
+  コアの `Event::from_midi` / `Event::to_midi` を、VST2・CLAP・AAX シムおよび LV2・AU・スタンドアロン
+  アダプタで使用します（以前は 6 か所に重複していました）。AAX 入力でキーとベロシティのバイトを 7 ビットとして
+  扱えていなかった不具合も直りました。
+- `tools/shim-tests`: 共通の C ヘルパーを C11 と C++17 でコンパイルし、Rust コアと結果を比較します
+  （すべての MIDI ステータス・ベロシティバイト、ノートベロシティの丸め、イベントソート、無音判定）。
+  SDK 不要で、Windows のワークフローで実行されます。
 
-### Runtime
+### ランタイム
 
-- The worker pool is shared per vendor. 2.0 shared one Runtime between every Ferritron library in
-  a process, whatever the vendor or Ferritron version. Runtime ABI version 2 has a vendor key
-  (the plugin's `vendor`); `ferritron_runtime_v2` replaces `ferritron_runtime_v1`, so 2.0 and 2.1
-  libraries keep separate pools.
+- ワーカースレッドプールをベンダーごとに共有するようにしました。2.0 ではベンダーや Ferritron のバージョンに
+  関係なく、プロセス内のすべての Ferritron ライブラリで 1 つのランタイムを共有していました。Runtime ABI
+  バージョン 2 はベンダーキー（プラグインの `vendor`）を持ち、`ferritron_runtime_v1` の代わりに
+  `ferritron_runtime_v2` を使うことで、2.0 と 2.1 のライブラリが別のプールを保つようにしました。
 
-### Optional parts of the core
+### コアの任意機能
 
-- `mcp`, `directlink`, `share`, `isolation` and `hot-reload` are features of `ferritron-core` and
-  `ferritron`, on by default. A plugin that turns the defaults off leaves them out (a gain plugin
-  with CLAP only: 536 KB instead of 868 KB, release, Windows). `hmac`, `sha2` and `getrandom` are
-  needed only with `mcp`.
-- `cargo ferritron sync` keeps every default feature of a dependency that had them on, and turns on
-  what the project file needs (`[mcp]`, `[isolation] mode = "process"`, `[view] process = true`,
-  `[ara]`) and what the sources use (`ferritron::directlink`, `ferritron::share`).
-- `#[ferritron::plugin]` stops the build with a message naming the feature when the project file
-  needs one that is off. `bundle --dev` always turns `hot-reload` on.
-- The workspace's `ferritron-core` dependency turns the core's defaults off; crates that use the
-  core alone (the C++ and C# examples, `ferritron-mcp`) list the parts they need.
+- `mcp`、`directlink`、`share`、`isolation`、`hot-reload` を `ferritron-core` と `ferritron` の feature に
+  しました（既定で有効）。既定をオフにするとこれらを省けます（CLAP のみの gain プラグインでリリースビルド
+  Windows 868 KB → 536 KB）。`hmac`、`sha2`、`getrandom` は `mcp` 有効時のみ必要になります。
+- `cargo ferritron sync` は、既定 feature が有効だった依存関係の既定 feature をすべて保ちつつ、プロジェクト
+  ファイルが必要なもの（`[mcp]`、`[isolation] mode = "process"`、`[view] process = true`、`[ara]`）と
+  ソースコードが使うもの（`ferritron::directlink`、`ferritron::share`）を有効にします。
+- プロジェクトファイルが必要とする feature がオフの場合、`#[ferritron::plugin]` がその feature 名を示して
+  ビルドを止めます。`bundle --dev` は常に `hot-reload` を有効にします。
+- ワークスペースの `ferritron-core` 依存はコアの既定 feature をオフにし、コアを直接使うクレート（C++・C# の
+  サンプル、`ferritron-mcp`）は必要なものだけを列挙します。
 
-## 2.0.0 Alpha 1–4 (changes after 2.0.0)
+## 2.0.0 Alpha 1–4（2.0.0 以降の変更）
 
-- `[view] keep_aspect = true`: a resizable editor keeps the width : height of its default size (`ferritron.view-aspect.v1`; older cores return NULL). CLAP only for now: the shim gives the host the `preserve_aspect_ratio` hint and `adjust_size` follows the ratio; the VST3 and other shims do not yet.
-- `ferritron::log`: the plugin's own log, kept in memory (panics caught in plugin code, GPU fallbacks). `ferritron-diag` adds it to reports (`Report::add_log`) and writes a report as plain text (`to_text`).
-- AU (macOS): hosts found no editor. Nothing referred to `objc/view_factory.m`, so the linker dropped the Cocoa view class that `kAudioUnitProperty_CocoaUI` names; the class name now comes from that file, which keeps it in the binary. The view also asks the unit for its own view factory (`kFerritronProperty_ViewFactory`), so the same plugin loaded as AU and VST3 in one process makes its view with the right copy of the code. With this, AU, VST3 and CLAP were seen working on an Intel Mac (2.0.0 Alpha 4).
-- GPU editors on macOS: a plain `CAMetalLayer`; CPU frames shown as the layer's contents without Metal; file dialogs (`NSOpenPanel` / `NSSavePanel`); `Ui::screen_rect` / `monitor_rect`. FNG finds fonts through CoreText on macOS. Type-checked; not checked on their own on a Mac.
-- `process`: a block with no automation points, events or smoothing is one piece; `channels_mut` writes only the channels it lends.
-- CLAP: each block costs about 12 ns less, and a host that passes separate input and output buffers 1.2 ns less per stereo frame (measured with Metis Clipper, 2026-11-30). `ferritron_copy_quiet` copies with `memcpy` and then tests the copy, stopping at the first loud sample (the loop that tested while copying was not vectorized by MSVC: 0.65 ns per sample); the shim reads the editor's edit count without its lock and locks only when edits wait; `get_extension` compares the two IDs the shim asks for on every block first. Output is bit for bit the same.
-- Security: dependencies with RustSec advisories updated. wasmtime / wasmtime-wasi 50.0.1 → 50.0.3 (WebAssembly isolation; guest-triggered aborts, a WASI path escape on Windows that Ferritron did not expose, since guests get no folders), time 0.3.45 → 0.3.55, url 2.5.8 → 2.5.9, cookie → 0.18.3. wasmtime 50.0.3 needs Rust 1.97 or later for the `wasm` feature.
-- Parameter queues (LV2, AU): two changes of one parameter at the same sample offset now keep the host's order, so the last one wins. `QueueBuilder` sorted them with an unstable sort and could end on the earlier value.
-- `ferritron::diag::reveal` selects files whose path has spaces in Explorer (the quoted `/select,` argument made it open Documents).
-- FNG: small text is no longer thin and grey (reported with Metis Clipper). Glyphs are rasterized without hinting and blended without gamma correction, so stems at small sizes were spread over two pixels at partial coverage, worst for light text on a dark ground. Now partial coverage of glyphs is raised for small sizes (stem darkening, as macOS and FreeType do): fully up to 11 device pixels, fading out by 26; full and empty pixels are unchanged. Both the CPU and the GPU renderer (they share `glyph::rasterize`).
-- Editors no longer freeze the host's clicks (reported with Athena-LX, Athena DIXA and Dixastor: the editor kept animating while clicks did nothing, in the plugin and in the host's own windows, and dragging the window stuttered). Windows gives a thread its posted messages before its input; the view's frame ticks are posted, so with frames as long as the frame period a tick was always waiting and input never came through. Now (Windows) a tick that finds mouse or keyboard input waiting puts the frame off by 2 ms (four times in a row at most), and in GPU mode too a frame starts no sooner than twice the last one took on the UI thread (it was so only in CPU mode), so at least half of that thread stays free for the host.
-- Editors can follow their window on the screen (from Dixastor's light reflections): `Ui::track_screen_position(true)` makes the view draw a frame whenever its window moved on the screen (a plugin's window is a child of the host's and is not told when that is dragged; the view compares `Ui::screen_rect` at each check of its timer). `Ui::monitor_rect()` gives the monitor the window is on (physical pixels). `Ui::set_screen_for_tests(window, monitor)` sets both for tests. Windows only for now; elsewhere both are `None`.
-- Diagnostic reports: the `ferritron-diag` crate, `ferritron::diag` with the new `diag` feature (from Athena-QX's report, made general). `Report` (findings, sections of rows marked OK / CHECK / FAIL) written as a PDF with its data attached as JSON (`to_pdf`, `write_pdf`; no dependencies, standard Helvetica, so Latin text); `system::collect()` (OS, CPU, SIMD, memory, the host by its file name and version, the format this copy was loaded as; no user or computer name, no folder paths); `Graphics::current()` (with `gpu-view`); `RunStats`, relaxed atomics the audio thread updates per block (load against the real-time budget, late blocks, non-finite output) and the editor reads through `InstanceHandle::attach` / `shared`; `SelfTest` with a fixed test signal and block-size helpers for a plugin's own offline checks; `reveal()` shows the saved file. Used by Athena-LX. Type-checked for macOS, Linux and WebAssembly; run on Windows only.
-- **Breaking (parameter storage, plan PM-1..PM-6):**
-  - A `ParamCell` is 8 bytes: the value only. `ParamCell::set` is gone; `ParamCell::store` writes without telling anyone. Write through the set: `params.write(&params.gain, -6.0)` (kept in range) or `ParamSet::set_value(index, plain)`; both mark the change. `Process::migrate_state` may still store into cells: every parameter counts as changed after it.
-  - A float parameter with `smooth` is a `SmoothedFloatParam` (16 bytes: the host's value and the smoothed one). `value()` and `target()` are unchanged; code that names the type of a smoothed field changes from `FloatParam`. `FloatParam::value()` is now one read.
-  - Change tracking: every parameter set has a `ParamChanges` (one epoch, and one bit per parameter for the audio thread and for the worker). `ParamEpoch`, `ParamSet::epoch`, `ParamSet::bind_epoch`, `ParamCell::version` and `InstanceHandle::params_revision` are gone. `InstanceHandle::params_epoch()` and `Context::params_epoch()` return `u64` (no longer `Option`). A hand-written `ParamSet` implements `changes()` (hold a `ParamChanges::new(n)`); `shown()` publishes smoothed values.
-  - `ctx.changed(&p)` is one table read and one bit test; `changed_indices()` visits only the set bits; the index of a cell comes from its offset inside `Params` (`ParamSet::index_of_cell`), not a search. `ramp`, `ramp_linear`, `is_smoothing` and `value_for` take any float parameter (`AnyFloatParam`).
-  - Smoothing keeps a slot only for smoothed parameters.
-  - `ParamInfo::text` is a `ParamText` (`Display(..)` or `Custom { format, parse, param }`) and `ParamScale::Custom` holds `param: ParamRef`, with the plugin's two functions shared by every parameter: the macro no longer writes two closures per parameter.
-- **Breaking (C ABI 3, plan RT-4..RT-6, RT-8, RF-2, RF-3):** `FERRITRON_ABI_VERSION` is 3; v2 shims and plugins do not mix with it.
-  - One `process` call per block. `ferritron_process_data` carries the sidechain, the transport, the offline flag (`FERRITRON_PROCESS_OFFLINE`) and which inputs are silent (`silent_inputs` with `FERRITRON_PROCESS_SILENCE_KNOWN`); `process` returns `ferritron_process_result { status, out_count }` (`FERRITRON_RESULT_OK`, `FERRITRON_RESULT_SILENT`). The `out_count` pointer, `ferritron.sidechain.v1`, `ferritron.transport.v1`, `ferritron.param-queues.v1` and `ferritron_sleep_api::silent` are gone; `ferritron.render.v1` stays for the notice before `activate`.
-  - Parameter changes reach `process` only as one queue per parameter (`queues`); `events` carry notes, MIDI and per-note events. The shims no longer merge and sort parameter changes; the core no longer turns queues into events (`queued` pool and `events_with_queues` removed). Past 256 parameters in one block a shim sets the others' last values with `set_param` first.
-  - Shims pass the host's silence flags (VST3 `silenceFlags`, CLAP `constant_mask`) or find silence while copying the input (`ferritron_copy_quiet`, -120 dBFS like the core, tested as bits: no slow denormal compares), so the core reads no input samples to decide sleeping. Helpers for shims: `ferritron_group_queues` (C), `abi::QueueBuilder` (Rust).
-  - All shims (VST3, CLAP, VST2, AAX, LV2, AU, standalone, WebAssembly sandbox, isolation, hot reload), `ferritron.hpp` and the C# binding are on ABI 3. The WebAssembly host takes the guest's result through a hidden result pointer (the wasm32 C ABI) or a packed `i64`.
-- `[process] automation = "ramp"` (plan RT-8): the block is not split; `ctx.param_ramps()` gives each control period's start and end value of every parameter that moves (`ParamRamp`), and `value()` reads the block's end value.
-- `cargo ferritron sync` keeps `dsp` when the dependency had its default features on (it wrote `default-features = false` and dropped it).
-- `[build] shuffle_layout = true` now takes effect (plan PX-5): in a build with a seed (`cargo ferritron bundle --shipping`), the parameters' order in memory (the fields of `Params` and of each group, `#[repr(C)]`) follows the seed; a new seed rebuilds the plugin. Indices, IDs and saved state do not change. Other builds keep the written order.
-- The three `[build]` errors (`not-list`, `unknown-value`, `empty-list`) have English and Japanese texts in the editor's catalog.
-- `extend::module::path()` builds for WebAssembly again (it returned the OS module's path unconditionally).
-- **Breaking (build settings, plan BL-2):** the `ferritron` crate's default features are now only `dsp`. A plugin lists its formats (`features = ["vst3", "clap", ...]`), or names them in the project file's new `[build]` section (`formats`, `targets`, `post_link`, `shuffle_layout`) and runs `cargo ferritron sync <package>` to write them into Cargo.toml. `cargo ferritron bundle` builds `[build] formats` for each of `[build] targets`, and skips (and names) formats a target cannot have. New projects list the old default formats.
-- `cargo ferritron bundle --fast` builds the `release-fast` profile (no LTO, 16 code units, incremental) to listen to; `--shipping` builds to ship: the `shipping` feature, remapped source paths, no symbols, Control Flow Guard (Rust and the format shims: `/guard:cf /GS`), a new build seed in `FERRITRON_BUILD_SEED` (or `--seed <hex>`), recorded with the formats and features in `target/bundled/<name>.build.json`. New projects get `dev` / `release-fast` / `release` profiles; the workspace has them too.
-- Extension points (plan PX-1, PX-2, PX-4, PX-6, PX-7, PX-10): `Process::admit` (asked once before the first instance), `set_block_hook` (a function before and after the plugin in every block), `reserve_blob!` (room in the binary a tool fills after linking, `extend::find_blob`), `module::path()` / `module::sections()`, `background::schedule` (work at a randomized interval on Ferritron's pump thread), `halt()` (every instance goes silent, editors go blank, no new instance; the host keeps running). Example: `examples/extend-points`.
-- `i18n::system_language()`: the OS user's language, ignoring Ferritron's settings and `FERRITRON_LANGUAGE` (for a product that must follow the OS, such as a demo). `FERRITRON_LANGUAGE` is a developer variable like the others: a `shipping` build does not read it.
-- Idle hosts no longer wake Ferritron (plan ID-1..ID-6): the notification fallback and the instance watches run on one pump thread that looks every 30 ms only while audio runs or work waits, and otherwise sleeps until woken (a block wakes it once when audio starts again). The parallel workers park without a timeout. The VST3 shim's timer polls only instances with work and allocates nothing when idle.
-- Automation queues no longer cost about 315 KB per VST3 instance (plan MW-1): the shim's and Ferritron's buffers come from process-wide pools (one per active instance, up to 32), claimed lock-free per block. `MemoryReport::shared` reports the pool.
-- Translations are read from the `.ftl` files at build time (plan LD-1): a plugin parses no Fluent when it loads (only a user's language pack is parsed).
-- Each parameter event is looked up and converted once per block instead of up to three times (RT-1); the transport is converted once per block (RT-7); the denormal guard writes MXCSR/FPCR only when the host has not set flush-to-zero already (RT-9).
-- `ferritron-core` no longer depends on `ferritron-manifest` (and so on `toml` and `serde`) at run time (MW-6).
-- GPU editors build only the backend they use: DX12 on Windows, Metal on Apple, Vulkan elsewhere (no OpenGL, no Vulkan on Windows; MW-8).
-- Security (SC-1): web editors compare the page's host exactly (`ferritron.localhost.example.com` and user-info URLs are refused), refuse IPC from other pages, and serve every page with a Content-Security-Policy. (SC-3) Development environment variables (`FERRITRON_WEB_DIALOG_ANSWER`, `FERRITRON_MCP_TOKEN`/`_PORT`, `FERRITRON_SETTINGS_DIR`, `FERRITRON_PRESETS_DIR`, `FERRITRON_WORKERS`, `FERRITRON_MIDI_OUT`, `FERRITRON_ISA`, `WGPU_BACKEND`, `FERRITRON_GPU_POLICY`, `FERRITRON_WASM_NO_CACHE`, ...) are not read in `shipping` builds. (PX-9) Shipping builds give Ferritron's threads short neutral names.
-- Smooth drawing (from Immerith FE's spectrum, used by Athena-QX): `Path::smooth_through` (a Catmull-Rom curve through every point, as cubic Béziers), `Path::monotone_through` (Fritsch-Carlson: never swings past the points, for steps, notches and peaks) and `Path::closed_to(baseline)` (the area under a curve). `Ui::frame_dt` (seconds since the previous frame, 0 at first, at most 0.25; set by `Ui::begin_frame`, which `FngAdapter` calls before `draw`) and `gpu_view::Ballistics` (fast rise, slow fall at the same speed on any refresh rate; `Ballistics::ANALYZER`). `renderer_info()` for diagnostics.
-- dsp: the `Oversampler` accepts x32; cascade interpolation is faster (bench cases added).
-- New in FNG: `Scene::backdrop_blur(rect, radius, blur)` blurs what is already drawn under a rounded rectangle (a frosted backdrop behind a panel), on the wgpu and the CPU backends.
-- Sample-accurate automation ("sample" mode) no longer drops notes or fails the block when an event sits at the very end of the block.
-- `ctx.changed()` / `changed_indices()` now also report a smoothed parameter while its smoothed value moves.
-- A sleeping instance now wakes up when its sidechain input has sound.
-- `ctx.transport()` now moves with each piece when Ferritron splits a block; new `ctx.block_offset()`.
-- Preset values (`load_values`, `presets::load`) are what hosts read and save right away, not only after the next block.
-- Loading a state now gives parameters it does not hold (added later) their default instead of keeping the current value.
-- LV2: program changes and channel pressure (two-byte MIDI) reach the plugin.
-- LV2: the transport position moves on between the host's position updates.
-- A settings file that cannot be read is kept as `<name>.json.damaged-<time>` before it is written again.
-- `on_notify` handlers of VST3, VST2 and AAX plugins always run on the host's main thread, even when it is busy for a while.
-- GPU convolution: a tail block is no longer lost when the GPU thread holds its lock for a moment.
-- GPU editors open again after a host unloads and reloads the plugin library.
-- Web editors refuse to navigate away from the plugin's own pages and to open new windows.
-- A panic in `migrate_state`, custom parameter text or scale functions, or an on_notify / on_message handler no longer reaches the host.
-- VST3 and CLAP: when a block carries more events than the shim holds, notes are kept first and the extra parameter changes apply after the block in order.
-- New: the C ABI has `reset` (at the end of the table); CLAP hosts' reset() now clears the plugin. C++ and C# headers updated.
-- Saving state retries when the state grows between the size query and the copy, instead of saving zeros.
-- `ctx.midi_out` keeps keys, controller numbers and values in 0..=127.
-- A panic in a plugin's custom parameter scale no longer reaches the host from the wake-up check, the editor, or the instance handle's conversions.
-- After the built-in bypass is turned off, the plugin is reset before it runs again: notes held across the bypass stop and old delay contents do not come back.
-- Ferritron's notification and watch threads keep their DLL loaded, so a host that unloads the plugin while they sleep does not crash.
-- All Notes Off and All Sound Off (CC 123, 120) release held notes for the silence check, so an instrument can sleep again.
-- CLAP: the plugin reports the end of each voice (`CLAP_EVENT_NOTE_END`) when its note-off arrives, so hosts release per-voice modulation; `Process::REPORTS_VOICE_END` and `ctx.voice_ended` let a plugin report it when its release tail ends. NOTE_CHOKE arrives as a note-off. Overlapping notes on one key are no longer claimed.
-- `VoiceMods` keeps a released voice's offsets until `end()`; a full table reuses released voices. A note ID alone reaches only the voice with that note ID.
-- MIDI and parameter events a plugin sends with `midi_out` and `set_param` are placed at their offset in the host's block, not in the piece.
-- A data stream written from two threads at once drops the second write instead of corrupting the buffer.
-- MCP: removing an instance waits for a request the hub is serving on it, instead of letting it read freed memory. The capture follows sample rate changes and old WAV files are removed.
-- MCP: the hub and the plugins prove that they hold the token (HMAC challenge and response) instead of sending it, so a program waiting on the port cannot take it. The token file is readable only by its owner on Unix.
-- Isolation waits up to 30 s per block while the host renders offline and 5 s for the first block after activation; pipeline mode no longer allocates when a block is longer than the latency. (The host's offline flag now reaches the isolation client.)
-- WebAssembly isolation: the guest is called by one thread at a time; parameter reads come from a host-side copy and edits reach the guest at the next block.
-- WebAssembly isolation: a state larger than the guest's scratch area is not saved as zeros; the shims then save an empty state and a message goes to stderr.
-- VST3: the main-thread poll skips instances the host destroyed during it, and on Windows a latency change found in setActive is reported on the next poll instead of from inside setActive.
-- Web editors pause their refresh while a file dialog is open.
-- Parameter IDs are checked against the program parameter and the VST3 MIDI controller range too.
-- Documented the limits of [vst3] controller_id, LV2 presets, the standalone app and VST3 on Linux.
-- wasm-sandbox: the WebAssembly guest builds again on Windows; a failed guest build now fails the build instead of embedding an empty module.
-- WebAssembly plugins: the host passes the complete plugin table (reset), so the VST3 shim accepts them.
-- MCP: a request line split across the 200 ms read timeout is no longer cut in two.
-- Isolation: the child process knows when the host renders offline, so ctx.quality() is Best there too.
-- WebAssembly isolation: parameter changes from the host's automation and from the guest update the host-side copy, so the controller and saved state stay in sync.
-- WebAssembly isolation: the guest's output events (`ctx.set_param`, `ctx.midi_out`, voice ends) reach the host, and the host-side parameter copy follows the guest's own edits.
-- Process isolation: the plugin's output events (`ctx.set_param`, `ctx.midi_out`, voice ends) come back from the child process to the host.
-- VST2: the plugin's MIDI output (`audioMasterProcessEvents`) and its own parameter edits (`audioMasterAutomate`) reach the host. Not tested in a DAW.
-- LV2: plugins have a MIDI output port (midi_out) that carries ctx.midi_out.
-- LV2: a preset chosen inside the plugin survives saving and reopening the project; the host's port values no longer overwrite the restored state.
-- LV2: the recorded port values are kept across deactivate and activate, so a host that re-sends unchanged values does not overwrite the plugin's state.
-- Standalone: `ctx.midi_out` is sent on Windows and Linux to the MIDI output named in `standalone/midi-out.txt` (or the `FERRITRON_MIDI_OUT` variable); the names found are listed in `standalone/midi-out-ports.txt`.
-- AU: MIDI output through `kAudioUnitProperty_MIDIOutputCallback`, and parameter-change notifications for the plugin's own edits. Type-checked only; not run on a Mac.
-- AAX: the plugin's own parameter edits reach Pro Tools from the host timer. Compiled and linked against the AAX SDK 2.10; not run in Pro Tools.
-- VST3 `[vst3] controller_id`: the controller's own instance is hidden from instances() and MCP, and the editor attaches to the processor's instance when the host connects them in one process.
-- Windows GPU editors survive a lost GPU device: the shared device is replaced after a loss or an uncaptured wgpu error, and the editor is opened again on it (not tested on real device loss).
-- A panic in an editor's window code stops that view from drawing instead of unwinding out of the host's window procedure.
-- Input for a GPU editor no longer draws inside the input message; the frame is drawn by the next check, within one frame.
-- Japanese and other IME text reaches GPU editors that take text, and the composition window sits at the editor's caret (`Ui::set_text_input`; not tested with a real IME).
-- Losing the mouse capture while a button is held releases the button for the editor and frees a pointer lock.
-- GPU editors read the refresh rate of the display their window is on, and surfaces are limited to the device's maximum texture size.
-- The GPU convolver restarts its input stream when the GPU falls behind, instead of leaving the tail off for good; `Convolver::restarts()` counts the restarts. Not tested on a real stall.
-- A GPU round that does not finish within two seconds, or a device call that panics, marks the convolver as lost: it then passes its input through (`Convolver::device_lost()`). Not tested on a real device loss.
-- `Convolver::process` and `Graph::process` process blocks longer than `max_block` in pieces, so no frame is left unprocessed.
-- The GPU thread sleeps until work arrives instead of waking every millisecond, and a thread that ended by panic is replaced by the next convolver or bank.
-- `choose_keyed` reuses a placement by configuration key and accepts a fixed placement; the GPU nodes do not use it yet.
-- Vulkan records a lost device and fence waits are bounded to two seconds; mixers and persistent modal banks then output silence. Not tested on a real device loss.
-- The FNG mask atlas evicts its least recently used shelves when full instead of starting the frame over; masks past a frame's budget are kept for that frame only. GPU behaviour was not tested on a device that runs out of atlas space (not tested on real device loss either).
-- The FNG CPU renderer keeps its buffers between frames, has `render_into` for caller-owned output in `Rgba8` or `Bgra8Premultiplied`, and refuses pictures larger than 16384 pixels a side instead of truncating them.
-- Opacity groups in FNG composite only the part they drew; blurred shadows compute the flat interior once and cache their coverage per shape.
-- FNG glyph masks (upright and outlined) share a 32 MB budget and are evicted oldest first; outlined glyphs are cached too.
-- Layers in FNG are drawn at the zoom of the transform they are placed with (capped at 4096 pixels a side), so a zoomed layer is sharp on both backends.
-- `Scene::push_clip_rect` documents that rectangle clips round to whole device pixels.
-- The FNG editors (`FngAdapter`) are drawn on the CPU in the window when no GPU device can present to it or the device stays lost after three attempts (Windows only); the view tries the GPU again every five seconds. Setting `FERRITRON_GPU_VIEW=cpu` takes the CPU mode at once. Editors that need the GPU still do not open without one. The GPU path on device loss is not yet verified on a real device loss.
-- The GPU convolver is built again on a new device after the GPU is lost (simulated by hand; not tested on a real device loss); `Convolver::rebuilds()` and `device_generation()` report it. Its input stream starts again from the current position.
-- The shared Vulkan device is replaced after it is lost, at most once per five seconds while that fails; `PersistentModalBank::revive` and `TensorMixer::revive` build the bank or mixer again. Not tested on a real device loss.
-- `Graph::placement` reports where a node runs and `Graph::set_placement` fixes it (rebuilding the node and preparing the graph again). GPU nodes remember their placement per configuration.
-- A GPU node whose device is lost (`IirNode`, `KernelNode`, `MatrixMixerNode`) runs its CPU candidate from the next control period; the candidate starts empty, so filter and delay contents are not carried over. `Graph::take_latency_changed()` reports a latency change. Tested with hand-set loss flags; a real device loss was not tested.
-- `Graph::prepare` calls each node's `revive`: a lost persistent kernel or Tensor-core mixer is built again (`PersistentModalBank::revive`, `TensorMixer::revive`) and the node returns to the GPU when that works. `ConvolverNode` has no CPU candidate and builds itself again on its own GPU thread. No retry every five seconds for the first two. Not tested on a real device loss.
-- After the GPU is lost, the shared device is reopened on the next use, and every later call gets the same device; devices it replaced are kept until the process ends. Once the wgpu side has handed a device over, the Vulkan side does not open a device of its own after a loss; before any hand-over it still does. Not tested on a real device loss.
-- A convolution called with a block longer than its `max_block` still processes the whole block. The first such call prints a warning from the GPU thread; the tail blocks the GPU cannot deliver in real time are counted by `missed_blocks()`. Build the convolver with a `max_block` at least as large as the host's block to avoid this. (Measured at real-time pace: 1024-sample calls with `max_block` 256 missed 5 of 300 calls in 6.4 s; with `max_block` 1024 none in a 2 s run.)
-- FNG keys each path and glyph mask without its whole-pixel position or the target size, so one mask serves every whole-pixel position of a shape and survives a resized target; the offset is rounded to a quarter pixel (up to an eighth of a pixel shift), and shapes wider than 4000 pixels keep the old key.
-- FNG keeps layer textures within the device's largest texture side by drawing the layer smaller and stretching it back when composited, so it is blurred rather than rejected; group textures are sized to their parent and are not limited separately.
-- FNG images get a mip chain when they are stored, and both backends sample it by the same level of detail, so a large image drawn small no longer shimmers (nearest sampling still uses the full-size image).
-- The FNG stroker keeps its buffers in the renderer, so a dashed or round-capped stroke no longer allocates each time it is drawn on the CPU backend.
-- FNG CPU opacity groups store only the part they draw and give back unused buffers after two pictures; in a 2560 by 1440 test picture with nested groups the peak working set fell from about 140 MB to about 76 MB (measured, Windows).
-- The GPU layer zoom test leaves out pixels whose alpha is 2/255 or less from its count of color differences, because straight color is noise there (the coverage rounding of the two backends still differs at those pixels; not fixed at its source).
-- AAX: MIDI output through an output MIDI node. Compiled and linked against the AAX SDK 2.10; not run in Pro Tools.
-- `cargo ferritron bundle --features` also packages formats that are off by default (VST 2, AAX) for plugins outside the Ferritron workspace; they were built but not packaged (`docs/external-fixes.md` X1).
-- New in FNG: `Picture` (a recording placed again and again with `Scene::draw_picture`) and `Scene::draw_scene`; `Scene::inner_shadow`; `Scene::text_line` (a line placed by its baseline and an alignment), `Layout::baseline`, `Fonts::fit` (cut with an ellipsis to a width) and `TextStyle::letter_spacing` / `with_letter_spacing` (`TextStyle` built by hand needs the new field). `FngEditor::render_gpu`, `draw_without_gpu` and `draw_over` put an editor's own wgpu drawing between two FNG scenes. Taken from PanStudio (`docs/external-fixes.md` X4).
-- FNG: a mask wider than the mask atlas (a full-window shadow on a large window) no longer puts later masks outside the atlas texture, which made wgpu report a validation error every frame (`docs/external-fixes.md` X3).
-- New: `[bundle]` in the project file (`install`, `shortcuts`, `shortcut_prefix`) and `bundle --shortcuts` / `--no-shortcuts` / `--no-install`: install after every bundle, and shortcuts to each format's install folder next to the bundles (`_VST3 Plugins.lnk`, ...; symbolic links outside Windows). VST 2 has an install folder (`{VSTPLUGINS}`: the registry's `VSTPluginsPath`, else `%COMMONPROGRAMFILES%\VST2`). `--install` skips formats without an install folder (the standalone app) instead of failing (`docs/external-fixes.md` X2).
+- `[view] keep_aspect = true`: リサイズ可能なエディタが既定サイズの縦横比を保ちます（`ferritron.view-aspect.v1`。古いコアは NULL を返します）。現時点では CLAP のみで、シムがホストに `preserve_aspect_ratio` ヒントを渡し、`adjust_size` が比率に従います。VST3 や他のシムはまだ対応していません。
+- `ferritron::log`: プラグイン自身のログをメモリ内に保持します（プラグインコード内で捕捉したパニック、GPU フォールバックなど）。`ferritron-diag` はこれをレポートへ追加でき（`Report::add_log`）、レポートをプレーンテキストで書き出せます（`to_text`）。
+- AU（macOS）: ホストがエディタを見つけられない問題を修正しました。`objc/view_factory.m` を参照する箇所がなく、`kAudioUnitProperty_CocoaUI` が指す Cocoa ビュークラスがリンカーに削られていたため、クラス名をそのファイルから返すようにしてバイナリに残しました。またビューがユニットへ自身のビューファクトリを問い合わせる（`kFerritronProperty_ViewFactory`）ようにし、同一プロセスで AU と VST3 として同時に読み込まれたプラグインが正しいコピーのコードでビューを作れるようにしました。これにより Intel Mac 上で AU、VST3、CLAP の動作を確認できました（2.0.0 Alpha 4）。
+- macOS の GPU エディタ: 素の `CAMetalLayer`、Metal なしで CPU フレームをレイヤーの contents として表示、ファイルダイアログ（`NSOpenPanel` / `NSSavePanel`）、`Ui::screen_rect` / `monitor_rect` に対応しました。FNG は macOS で CoreText を通じてフォントを探します。型検査済みですが、Mac 上で個別には未確認です。
+- `process`: オートメーション点、イベント、スムージングがないブロックは分割せず 1 塊として処理します。`channels_mut` は貸し出すチャンネルのみを書き込みます。
+- CLAP: 各ブロックのコストが約 12 ns 減り、入力と出力で別のバッファを渡すホストではステレオフレームあたり 1.2 ns 減りました（Metis Clipper で計測、2026-11-30）。`ferritron_copy_quiet` は `memcpy` でコピーした後にコピー先を検査し、最初の有音サンプルで止めます（コピーと同時に検査するループは MSVC でベクトル化されずサンプルあたり 0.65 ns かかっていました）。シムはロックなしでエディタの編集カウントを読み、編集が待っているときだけロックします。`get_extension` はシムが毎ブロック問い合わせる 2 つの ID を最初に比較します。出力はビット単位で同一です。
+- セキュリティ: RustSec アドバイザリのある依存関係を更新しました。wasmtime / wasmtime-wasi 50.0.1 → 50.0.3（WebAssembly 分離。ゲスト起因の異常終了、およびゲストにフォルダを与えないため Ferritron では露出していなかった Windows 上の WASI パス脱出）、time 0.3.45 → 0.3.55、url 2.5.8 → 2.5.9、cookie → 0.18.3。wasmtime 50.0.3 は `wasm` feature に Rust 1.97 以降を必要とします。
+- パラメータキュー（LV2、AU）: 同じサンプルオフセットにある同一パラメータの 2 つの変更がホストの順序を保つようになり、最後の値が採用されます。以前は `QueueBuilder` が不安定ソートをしていたため、先の値で終わることがありました。
+- `ferritron::diag::reveal` がエクスプローラーでスペースを含むパスのファイルを選択できるようになりました（引用符付きの `/select,` 引数でドキュメントフォルダが開いていました）。
+- FNG: 小さい文字が細く灰色っぽく見える問題を改善しました（Metis Clipper で報告）。グリフをヒンティングなしでラスタライズしガンマ補正なしでブレンドしていたため、小さいサイズでステムが 2 ピクセルにまたがって部分カバレッジになり、暗い背景の明るい文字で顕著でした。現在は小さいサイズでグリフの部分カバレッジを持ち上げます（macOS や FreeType と同様のステムダークニング）。11 デバイスピクセルまでは最大適用し、26 ピクセルにかけてフェードアウトします。完全不透明と空のピクセルは変わりません。CPU と GPU の両レンダラーに適用されます（`glyph::rasterize` を共有）。
+- エディタがホストのクリック操作を固まらせないようになりました（Athena-LX、Athena DIXA、Dixastor で報告: エディタがアニメーションし続ける一方でプラグイン内やホスト自身のウィンドウでクリックが効かなくなり、ウィンドウのドラッグもかくついていました）。Windows はスレッドへ入力イベントより先にポスト済みメッセージを渡すため、フレーム描画にフレーム周期と同じ時間がかかると描画ティックが常に待機し入力が届きませんでした。現在（Windows）はマウスやキーボードの入力が待っていればティックを 2 ms 先送りし（連続最大 4 回）、GPU モードでも前回 UI スレッドで要した時間の 2 倍が経つまで次のフレームを始めない（以前は CPU モードのみ）ことで、UI スレッドの半分以上をホスト用に空けます。
+- エディタが画面上のウィンドウ位置を追跡できるようになりました（Dixastor の光の反射表現より）: `Ui::track_screen_position(true)` を使うと、ウィンドウが画面上で動くたびにフレームを描画します（プラグインのウィンドウはホストの子ウィンドウでありホストのドラッグ通知を受け取らないため、タイマーごとに `Ui::screen_rect` を比較します）。`Ui::monitor_rect()` はウィンドウがあるモニターの領域を物理ピクセルで返します。テスト用に `Ui::set_screen_for_tests(window, monitor)` で両方を設定できます。現時点では Windows のみで、他ではどちらも `None` です。
+- 診断レポート: 新規クレート `ferritron-diag` と `diag` feature による `ferritron::diag` を追加しました（Athena-QX のレポートを汎用化）。`Report`（所見と OK / CHECK / FAIL マーク付きの行セクション）を JSON データ添付の PDF として出力でき（`to_pdf`、`write_pdf`。外部依存なし、標準 Helvetica のためラテン文字向け）、`system::collect()`（OS、CPU、SIMD、メモリ、ホストのファイル名とバージョン、読み込まれた形式。ユーザー名・コンピュータ名・フォルダパスは含めない）、`Graphics::current()`（`gpu-view` 有効時）、オーディオスレッドがブロックごとに relaxed アトミックで更新しエディタが `InstanceHandle::attach` / `shared` 経由で読む `RunStats`（リアルタイム予算に対する負荷、遅延ブロック、非有限出力）、プラグイン独自のオフライン検査向けの固定テスト信号・ブロックサイズヘルパーを持つ `SelfTest`、保存ファイルを表示する `reveal()` を提供します。Athena-LX で使用中。macOS・Linux・WebAssembly は型検査済みで、実行は Windows のみです。
+- **破壊的変更（パラメータ格納、計画 PM-1..PM-6）:**
+  - `ParamCell` は 8 バイト（値のみ）になりました。`ParamCell::set` は廃止され、`ParamCell::store` はどこにも通知せず書き込みます。セット経由で書き込んでください: `params.write(&params.gain, -6.0)`（範囲内に収めます）または `ParamSet::set_value(index, plain)`。どちらも変更をマークします。`Process::migrate_state` は引き続きセルへ直接書き込め、その後は全パラメータが変更済み扱いになります。
+  - `smooth` を持つ float パラメータは `SmoothedFloatParam`（16 バイト: ホストの値とスムージング後の値）になりました。`value()` と `target()` は変わりませんが、スムージング対象フィールドの型名を明示しているコードは `FloatParam` からの変更が必要です。`FloatParam::value()` は 1 回の読み取りになりました。
+  - 変更追跡: すべてのパラメータセットが `ParamChanges`（1 つのエポックと、オーディオスレッド用・ワーカー用の各パラメータ 1 ビット）を持ちます。`ParamEpoch`、`ParamSet::epoch`、`ParamSet::bind_epoch`、`ParamCell::version`、`InstanceHandle::params_revision` は廃止されました。`InstanceHandle::params_epoch()` と `Context::params_epoch()` は `u64` を返します（`Option` ではなくなりました）。手書きの `ParamSet` は `changes()` を実装し（`ParamChanges::new(n)` を保持）、`shown()` でスムージング後の値を公開します。
+  - `ctx.changed(&p)` はテーブル参照 1 回とビット検査 1 回になり、`changed_indices()` は立っているビットだけを巡回し、セルのインデックスは検索ではなく `Params` 内のオフセットから求めます（`ParamSet::index_of_cell`）。`ramp`、`ramp_linear`、`is_smoothing`、`value_for` は任意の float パラメータ（`AnyFloatParam`）を受け取ります。
+  - スムージングはスムージング対象のパラメータ分だけスロットを確保します。
+  - `ParamInfo::text` は `ParamText`（`Display(..)` または `Custom { format, parse, param }`）になり、`ParamScale::Custom` は `param: ParamRef` を保持してプラグインの 2 つの関数を全パラメータで共有します。マクロがパラメータごとに 2 つのクロージャを生成しなくなりました。
+- **破壊的変更（C ABI 3、計画 RT-4..RT-6、RT-8、RF-2、RF-3）:** `FERRITRON_ABI_VERSION` は 3 になり、v2 のシムとプラグインは混在できません。
+  - 1 ブロックにつき `process` 呼び出しは 1 回です。`ferritron_process_data` がサイドチェーン、トランスポート、オフラインフラグ（`FERRITRON_PROCESS_OFFLINE`）、どの入力が無音か（`FERRITRON_PROCESS_SILENCE_KNOWN` と `silent_inputs`）を運び、`process` は `ferritron_process_result { status, out_count }`（`FERRITRON_RESULT_OK`、`FERRITRON_RESULT_SILENT`）を返します。`out_count` ポインタ、`ferritron.sidechain.v1`、`ferritron.transport.v1`、`ferritron.param-queues.v1`、`ferritron_sleep_api::silent` は廃止されました。`ferritron.render.v1` は `activate` 前の通知用に残ります。
+  - パラメータ変更はパラメータごとのキュー（`queues`）のみで `process` に届き、`events` はノート・MIDI・ノート単位イベントを運びます。シムはパラメータ変更の結合やソートをしなくなり、コアもキューをイベントへ変換しなくなりました（`queued` プールと `events_with_queues` を削除）。1 ブロックで 256 パラメータを超える場合、超過分の最終値をシムが先に `set_param` で設定します。
+  - シムはホストの無音フラグ（VST3 の `silenceFlags`、CLAP の `constant_mask`）を渡すか、入力コピー中に無音を判定する（`ferritron_copy_quiet`、コアと同じ -120 dBFS、遅い非正規化数比較を避けるビット判定）ため、コアはスリープ判定のために入力サンプルを読みません。シム向けヘルパー: `ferritron_group_queues`（C）、`abi::QueueBuilder`（Rust）。
+  - すべてのシム（VST3、CLAP、VST2、AAX、LV2、AU、スタンドアロン、WebAssembly サンドボックス、プロセス分離、ホットリロード）、`ferritron.hpp`、C# バインディングを ABI 3 に移行しました。WebAssembly ホストはゲストの結果を隠し結果ポインタ（wasm32 C ABI）またはパック済み `i64` で受け取ります。
+- `[process] automation = "ramp"`（計画 RT-8）: ブロックを分割せず、`ctx.param_ramps()` が変化する各パラメータについて制御周期ごとの開始値と終了値（`ParamRamp`）を返し、`value()` はブロック終了時の値を返します。
+- `cargo ferritron sync` が、依存関係の既定 feature が有効だった場合に `dsp` を残すようにしました（以前は `default-features = false` を書いて落としていました）。
+- `[build] shuffle_layout = true` が有効になりました（計画 PX-5）: シード付きビルド（`cargo ferritron bundle --shipping`）で、メモリ上のパラメータ配置順序（`Params` および各グループの `#[repr(C)]` フィールド）がシードに従い、新しいシードで再ビルドされます。インデックス、ID、保存状態は変わりません。それ以外のビルドでは記述順のままです。
+- 3 つの `[build]` エラー（`not-list`、`unknown-value`、`empty-list`）に、エディタのカタログで英語と日本語の文言を追加しました。
+- `extend::module::path()` が再び WebAssembly 向けにビルドできるようになりました（無条件に OS モジュールのパスを返していました）。
+- **破壊的変更（ビルド設定、計画 BL-2）:** `ferritron` クレートの既定 feature は `dsp` のみになりました。プラグインは形式を明示する（`features = ["vst3", "clap", ...]`）か、プロジェクトファイルに新設の `[build]` セクション（`formats`、`targets`、`post_link`、`shuffle_layout`）を書いて `cargo ferritron sync <package>` で Cargo.toml に反映します。`cargo ferritron bundle` は `[build] targets` ごとに `[build] formats` をビルドし、ターゲットが対応しない形式は名前を表示してスキップします。新規プロジェクトには従来の既定形式が列挙されます。
+- `cargo ferritron bundle --fast` は視聴確認用の `release-fast` プロファイル（LTO なし、16 コードユニット、インクリメンタル）をビルドします。`--shipping` は出荷用ビルドを行い、`shipping` feature、ソースパスのリマップ、シンボル除去、Control Flow Guard（Rust および形式シム: `/guard:cf /GS`）、`FERRITRON_BUILD_SEED`（または `--seed <hex>`）による新しいビルドシードを有効にし、形式と feature とともに `target/bundled/<name>.build.json` へ記録します。新規プロジェクトには `dev` / `release-fast` / `release` プロファイルが付き、ワークスペースにも同様に追加しました。
+- 拡張ポイント（計画 PX-1、PX-2、PX-4、PX-6、PX-7、PX-10）: `Process::admit`（最初のインスタンス前に一度だけ問い合わせ）、`set_block_hook`（毎ブロックでプラグインの前後に呼ぶ関数）、`reserve_blob!`（リンク後にツールが埋めるバイナリ内の領域、`extend::find_blob`）、`module::path()` / `module::sections()`、`background::schedule`（Ferritron のポンプスレッドでランダム間隔実行する処理）、`halt()`（全インスタンスを無音にし、エディタを空白にし、新規インスタンスを作らず、ホストは動かし続ける）。サンプル: `examples/extend-points`。
+- `i18n::system_language()`: Ferritron の設定や `FERRITRON_LANGUAGE` を無視して OS ユーザーの言語を返します（デモ版など OS に従う必要がある製品向け）。`FERRITRON_LANGUAGE` は他の開発者向け変数と同様、`shipping` ビルドでは読み込みません。
+- アイドル時のホストが Ferritron を起こさないようになりました（計画 ID-1..ID-6）: 通知フォールバックとインスタンス監視は 1 本のポンプスレッドで動き、音声が動いているか処理が待っている間だけ 30 ms ごとに確認し、それ以外は起こされるまでスリープします（音声再開時にブロックが一度起こします）。並列ワーカーもタイムアウトなしでパークします。VST3 シムのタイマーは処理があるインスタンスだけをポーリングし、アイドル時はメモリ確保を一切行いません。
+- オートメーションキューが VST3 インスタンスごとに約 315 KB 消費していた問題を解消しました（計画 MW-1）: シムと Ferritron のバッファをプロセス全体共有のプール（アクティブなインスタンスごとに 1 つ、最大 32）からブロックごとにロックフリーで取得します。`MemoryReport::shared` がプール使用量を報告します。
+- 翻訳をビルド時に `.ftl` ファイルから読み込むようにしました（計画 LD-1）: プラグイン読み込み時に Fluent をパースしなくなりました（ユーザーの言語パックのみパースします）。
+- 各パラメータイベントの検索と変換を最大 3 回からブロックあたり 1 回にしました（RT-1）。トランスポート変換もブロックあたり 1 回にしました（RT-7）。非正規化数ガードは、ホストがまだ flush-to-zero を設定していないときだけ MXCSR/FPCR を書き換えます（RT-9）。
+- `ferritron-core` が実行時に `ferritron-manifest`（ひいては `toml` と `serde`）へ依存しなくなりました（MW-6）。
+- GPU エディタは使用するバックエンドのみをビルドするようにしました: Windows は DX12、Apple は Metal、その他は Vulkan（OpenGL なし、Windows では Vulkan なし。MW-8）。
+- セキュリティ（SC-1）: Web エディタがページのホストを厳密比較し（`ferritron.localhost.example.com` やユーザー情報付き URL を拒否）、他ページからの IPC を拒否し、全ページに Content-Security-Policy を付与します。（SC-3）開発用環境変数（`FERRITRON_WEB_DIALOG_ANSWER`、`FERRITRON_MCP_TOKEN`/`_PORT`、`FERRITRON_SETTINGS_DIR`、`FERRITRON_PRESETS_DIR`、`FERRITRON_WORKERS`、`FERRITRON_MIDI_OUT`、`FERRITRON_ISA`、`WGPU_BACKEND`、`FERRITRON_GPU_POLICY`、`FERRITRON_WASM_NO_CACHE` など）は `shipping` ビルドで読み込みません。（PX-9）shipping ビルドでは Ferritron のスレッドに短い中立的な名前を付けます。
+- 滑らかな曲線描画（Immerith FE のスペクトラムから取り込み、Athena-QX で使用）: `Path::smooth_through`（全点を通る Catmull-Rom 曲線を 3 次ベジェで生成）、`Path::monotone_through`（Fritsch-Carlson: ステップ・ノッチ・ピークで点を行き過ぎない）、`Path::closed_to(baseline)`（曲線下の塗りつぶし領域）。`Ui::frame_dt`（前フレームからの経過秒数、初回は 0、最大 0.25。`FngAdapter` が `draw` の前に呼ぶ `Ui::begin_frame` で設定）と `gpu_view::Ballistics`（任意のリフレッシュレートで同じ速度の高速立ち上がり・低速立ち下がり、`Ballistics::ANALYZER`）。診断用の `renderer_info()` も追加しました。
+- dsp: `Oversampler` が x32 に対応し、カスケード補間を高速化しました（ベンチマーク項目を追加）。
+- FNG の新機能: `Scene::backdrop_blur(rect, radius, blur)` で角丸矩形の下に描画済みの内容をぼかせます（パネル背面のすりガラス表現）。wgpu と CPU の両バックエンドに対応します。
+- サンプル精度オートメーション（"sample" モード）で、イベントがブロックの末尾ちょうどにあるときにノートが落ちたりブロックが失敗したりする不具合を修正しました。
+- `ctx.changed()` / `changed_indices()` が、スムージング中のパラメータの値が動いている間も変更として報告するようになりました。
+- スリープ中のインスタンスが、サイドチェーン入力に音が来たときに起きるようになりました。
+- Ferritron がブロックを分割した際、`ctx.transport()` が各断片に合わせて進むようになり、新たに `ctx.block_offset()` を追加しました。
+- プリセットの値（`load_values`、`presets::load`）が、次のブロック後ではなく直ちにホストから読み取り・保存されるようになりました。
+- 状態の読み込み時、保存データに含まれないパラメータ（後から追加されたもの）が現在値を維持するのではなく既定値になるようにしました。
+- LV2: プログラムチェンジとチャンネルプレッシャー（2 バイト MIDI）がプラグインへ届くようになりました。
+- LV2: ホストの位置更新の間もトランスポート位置が進むようになりました。
+- 読み込めない設定ファイルは、再書き込みの前に `<name>.json.damaged-<time>` として退避されるようになりました。
+- VST3、VST2、AAX プラグインの `on_notify` ハンドラが、ホストのメインスレッドが一時的にビジーでも必ずメインスレッド上で実行されるようになりました。
+- GPU 畳み込みで、GPU スレッドが一瞬ロックを保持したときにテールブロックが失われないようになりました。
+- ホストがプラグインライブラリをアンロードして再読み込みした後も、GPU エディタが再び開けるようになりました。
+- Web エディタがプラグイン自身のページ外への遷移や新しいウィンドウのオープンを拒否するようになりました。
+- `migrate_state`、カスタムパラメータのテキスト・スケール関数、および on_notify / on_message ハンドラでのパニックがホストへ届かないようになりました。
+- VST3 と CLAP で、1 ブロックにシムの容量を超えるイベントが来た場合、ノートを優先して保持し、超過したパラメータ変更はブロック後に順序どおり適用されるようになりました。
+- 新規追加: C ABI のテーブル末尾に `reset` を追加し、CLAP ホストの reset() がプラグインをクリアするようになりました。C++ および C# ヘッダも更新しました。
+- 状態の保存時、サイズ問い合わせとコピーの間に状態が大きくなった場合、ゼロを保存するのではなく再試行するようになりました。
+- `ctx.midi_out` がキー、コントローラー番号、値を 0..=127 の範囲に収めるようになりました。
+- プラグインのカスタムパラメータスケールでのパニックが、起床判定、エディタ、インスタンスハンドルの変換からホストへ届かないようになりました。
+- 組み込みバイパスをオフにした後、再実行の前にプラグインをリセットするようにしました。バイパスをまたいで保持されたノートが止まり、古いディレイの中身も戻ってきません。
+- Ferritron の通知スレッドと監視スレッドが自身の DLL を読み込み維持するようになりました。これによりスリープ中にホストがプラグインをアンロードしてもクラッシュしません。
+- All Notes Off と All Sound Off（CC 123、120）が無音判定用の保持ノートを解放するようになり、インストゥルメントが再びスリープできるようになりました。
+- CLAP: ノートオフ到達時にプラグインが各ボイスの終了（`CLAP_EVENT_NOTE_END`）を報告するようになり、ホストがボイス単位のモジュレーションを解放できます。`Process::REPORTS_VOICE_END` と `ctx.voice_ended` により、リリーステール終了時にプラグイン自身から報告することもできます。NOTE_CHOKE はノートオフとして届きます。同一キー上で重なったノートを誤って奪わなくなりました。
+- `VoiceMods` が解放済みボイスのオフセットを `end()` まで保持し、テーブルが満杯のときは解放済みボイスを再利用します。ノート ID のみ指定された場合はそのノート ID のボイスにだけ届きます。
+- プラグインが `midi_out` と `set_param` で送る MIDI およびパラメータイベントが、分割断片内ではなくホストのブロック内オフセットに配置されるようになりました。
+- 2 つのスレッドから同時に書き込まれたデータストリームは、バッファを壊す代わりに 2 つ目の書き込みを落とすようにしました。
+- MCP: インスタンスの削除時にハブが処理中のリクエスト完了を待つようになり、解放済みメモリを読む問題を防ぎました。キャプチャはサンプルレート変更に追従し、古い WAV ファイルは削除されます。
+- MCP: ハブとプラグインはトークンそのものを送る代わりに HMAC チャレンジ＆レスポンスで保持を証明するようになり、ポートで待ち受けるプログラムに奪われなくなりました。Unix ではトークンファイルを所有者のみ読み取り可能にしました。
+- プロセス分離で、ホストのオフラインレンダリング中はブロックあたり最大 30 秒、有効化後の最初のブロックは 5 秒待つようにしました。またパイプラインモードでブロック長がレイテンシを超えてもメモリ確保しなくなりました（ホストのオフラインフラグが分離クライアントへ届くようになりました）。
+- WebAssembly 分離: ゲストを一度に 1 スレッドからのみ呼び出し、パラメータ読み取りはホスト側のコピーから行い、編集は次のブロックでゲストへ届くようにしました。
+- WebAssembly 分離: ゲストのスクラッチ領域より大きい状態はゼロとして保存せず、シムが空の状態を保存して stderr へメッセージを出します。
+- VST3: メインスレッドのポーリング中にホストが破棄したインスタンスをスキップし、Windows では setActive 内で見つかったレイテンシ変更を setActive 内からではなく次のポーリングで報告するようにしました。
+- Web エディタで、ファイルダイアログが開いている間は画面更新を一時停止するようにしました。
+- パラメータ ID の検査対象に、プログラムパラメータと VST3 MIDI コントローラー範囲も追加しました。
+- [vst3] controller_id、LV2 プリセット、スタンドアロンアプリ、Linux 版 VST3 の制限を文書化しました。
+- wasm-sandbox: Windows で WebAssembly ゲストが再びビルドできるようになりました。ゲストのビルド失敗時に空のモジュールを埋め込むのではなく、ビルドを失敗させるようにしました。
+- WebAssembly プラグイン: ホストが完全なプラグインテーブル（reset）を渡すようになり、VST3 シムが受け入れるようになりました。
+- MCP: 200 ms の読み取りタイムアウトをまたいで分割されたリクエスト行が途中で切れないようにしました。
+- プロセス分離: 子プロセスがホストのオフラインレンダリングを知れるようになり、そこでも ctx.quality() が Best になります。
+- WebAssembly 分離: ホストのオートメーションやゲストからのパラメータ変更がホスト側コピーにも反映され、コントローラーと保存状態の同期が保たれるようになりました。
+- WebAssembly 分離: ゲストの出力イベント（`ctx.set_param`、`ctx.midi_out`、ボイス終了）がホストへ届き、ホスト側パラメータコピーもゲスト自身の編集に追従するようになりました。
+- プロセス分離: プラグインの出力イベント（`ctx.set_param`、`ctx.midi_out`、ボイス終了）が子プロセスからホストへ返るようになりました。
+- VST2: プラグインの MIDI 出力（`audioMasterProcessEvents`）とプラグイン自身のパラメータ編集（`audioMasterAutomate`）がホストへ届くようになりました。DAW では未テストです。
+- LV2: ctx.midi_out を運ぶ MIDI 出力ポート（midi_out）をプラグインに追加しました。
+- LV2: プラグイン内で選んだプリセットがプロジェクトの保存と再読み込みをまたいで維持されるようになりました。ホストのポート値が復元状態を上書きしなくなりました。
+- LV2: 記録したポート値を deactivate と activate の間で保持し、変更のない値を再送するホストがプラグインの状態を上書きしないようにしました。
+- スタンドアロン: Windows と Linux で、`ctx.midi_out` を `standalone/midi-out.txt`（または環境変数 `FERRITRON_MIDI_OUT`）に書かれた MIDI 出力へ送信するようにしました。見つかったポート名は `standalone/midi-out-ports.txt` に一覧出力されます。
+- AU: `kAudioUnitProperty_MIDIOutputCallback` による MIDI 出力と、プラグイン自身の編集に対するパラメータ変更通知を追加しました。型検査のみで、Mac では未実行です。
+- AAX: プラグイン自身のパラメータ編集がホストタイマーから Pro Tools へ届くようにしました。AAX SDK 2.10 に対してコンパイルとリンクのみ確認済みで、Pro Tools では未実行です。
+- VST3 `[vst3] controller_id`: コントローラー自身のインスタンスを instances() と MCP から隠し、ホストが同一プロセス内で接続した際にエディタがプロセッサのインスタンスへ接続するようにしました。
+- Windows の GPU エディタが GPU デバイスロストから回復できるようになりました。ロストや未捕捉の wgpu エラー後に共有デバイスを作り直し、その上でエディタを再度開きます（実際のデバイスロストでは未テスト）。
+- エディタのウィンドウコード内のパニックがホストのウィンドウプロシージャへ巻き戻るのを防ぎ、そのビューの描画だけを停止するようにしました。
+- GPU エディタへの入力メッセージ内では描画を行わず、次のチェック時（1 フレーム以内）に描画するようにしました。
+- テキスト入力を受け付ける GPU エディタに日本語などの IME 文字が届き、変換ウィンドウがエディタのキャレット位置に表示されるようになりました（`Ui::set_text_input`。実際の IME では未テスト）。
+- マウスボタンを押したままマウスキャプチャを失った際、エディタ上でボタンを解放してポインタロックを解除するようにしました。
+- GPU エディタがウィンドウのあるディスプレイのリフレッシュレートを読み取るようになり、サーフェスはデバイスの最大テクスチャサイズまでに制限されます。
+- GPU コンボルバーで GPU が遅れた際、テールを永久にオフにするのではなく入力ストリームを再開するようにしました（`Convolver::restarts()` が再開回数を数えます）。実際のストールでは未テストです。
+- GPU の 1 ラウンドが 2 秒以内に終わらないかデバイス呼び出しがパニックした場合、コンボルバーをロスト扱いにして入力を素通しします（`Convolver::device_lost()`）。実際のデバイスロストでは未テストです。
+- `Convolver::process` と `Graph::process` が `max_block` より長いブロックを分割して処理するようになり、未処理のフレームが残らなくなりました。
+- GPU スレッドが 1 ミリ秒ごとに起きるのではなく処理が来るまでスリープするようになり、パニックで終了したスレッドは次のコンボルバーやバンクによって置き換えられます。
+- `choose_keyed` が設定キーごとに配置を再利用し、固定配置を受け付けるようになりました。GPU ノードはまだ使用していません。
+- Vulkan でデバイスロストを記録し、フェンス待機を最大 2 秒に制限しました。ロスト時、ミキサーと永続モーダルバンクは無音を出力します。実際のデバイスロストでは未テストです。
+- FNG のマスクアトラスが満杯になった際、フレームを最初からやり直すのではなく最も長く使われていないシェルフを追い出すようにしました。1 フレームの予算を超えたマスクはそのフレーム限りで保持します。アトラス容量が枯渇するデバイスでの GPU 挙動は未テストです（実際のデバイスロストも未テスト）。
+- FNG の CPU レンダラーがフレーム間でバッファを保持し、呼び出し側所有の `Rgba8` または `Bgra8Premultiplied` 出力向け `render_into` を追加し、1 辺 16384 ピクセルを超える画像は切り詰めず拒否するようにしました。
+- FNG の不透明度グループが描画した部分だけを合成するようになり、ぼかし影は平坦な内部を一度だけ計算して形状ごとにカバレッジをキャッシュします。
+- FNG のグリフマスク（通常と輪郭付き）が 32 MB の予算を共有して古い順に追い出され、輪郭付きグリフもキャッシュされるようになりました。
+- FNG のレイヤーが配置時の変換の拡大率で描画されるようになり（1 辺最大 4096 ピクセル）、拡大したレイヤーが両バックエンドでくっきり描画されます。
+- `Scene::push_clip_rect` に、矩形クリップが整数デバイスピクセルに丸められることを文書化しました。
+- GPU デバイスがウィンドウに表示できない場合、または 3 回試行してもデバイスロストが続く場合、FNG エディタ（`FngAdapter`）はウィンドウ内で CPU 描画を行います（Windows のみ）。ビューは 5 秒ごとに GPU を再試行します。`FERRITRON_GPU_VIEW=cpu` を設定すると直ちに CPU モードになります。GPU が必須のエディタは引き続き GPU なしでは開きません。デバイスロスト時の GPU 経路は実際のデバイスロストではまだ検証していません。
+- GPU ロスト後、GPU コンボルバーが新しいデバイス上で再構築されるようになりました（手動シミュレーション。実際のデバイスロストでは未テスト）。`Convolver::rebuilds()` と `device_generation()` で確認できます。入力ストリームは現在位置から再開します。
+- 共有 Vulkan デバイスがロスト後に置き換えられるようになりました（失敗が続く間は 5 秒に 1 回まで）。`PersistentModalBank::revive` と `TensorMixer::revive` がバンクやミキサーを再構築します。実際のデバイスロストでは未テストです。
+- `Graph::placement` がノードの実行場所を返し、`Graph::set_placement` で固定できます（ノードを再構築しグラフを再準備します）。GPU ノードは設定ごとの配置を記憶します。
+- デバイスを失った GPU ノード（`IirNode`、`KernelNode`、`MatrixMixerNode`）が次の制御周期から CPU 候補を実行するようになりました。候補は空の状態から始まるため、フィルタやディレイの内容は引き継がれません。`Graph::take_latency_changed()` がレイテンシ変化を報告します。手動設定したロストフラグでテスト済みですが、実際のデバイスロストは未テストです。
+- `Graph::prepare` が各ノードの `revive` を呼ぶようになり、ロストした永続カーネルや Tensor コアミキサーが再構築され（`PersistentModalBank::revive`、`TensorMixer::revive`）、成功するとノードが GPU に戻ります。`ConvolverNode` には CPU 候補がなく、自身の GPU スレッド上で再構築します。前 2 つには 5 秒ごとの再試行はありません。実際のデバイスロストでは未テストです。
+- GPU ロスト後、次の利用時に共有デバイスが開き直され、以降の呼び出しはすべて同じデバイスを受け取ります。置き換えられた旧デバイスはプロセス終了まで保持されます。wgpu 側からデバイスを引き渡した後は、ロスト後に Vulkan 側が独自デバイスを開くことはなく、引き渡し前のみ従来どおり開きます。実際のデバイスロストでは未テストです。
+- `max_block` より長いブロックで呼ばれた畳み込みでもブロック全体を処理するようになりました。最初のそのような呼び出しでは GPU スレッドから警告を出し、GPU がリアルタイムで間に合わないテールブロックは `missed_blocks()` で数えます。これを避けるにはホストのブロック以上の `max_block` でコンボルバーを構築してください。（リアルタイム速度での計測: `max_block` 256 に対する 1024 サンプル呼び出しは 6.4 秒中 300 回中 5 回欠落、`max_block` 1024 では 2 秒間で欠落 0。）
+- FNG が各パスとグリフマスクのキーから整数ピクセル位置とターゲットサイズを外したため、1 つのマスクが任意の整数ピクセル位置で使われ、リサイズ後も再利用されます。オフセットは 1/4 ピクセルに丸められ（最大 1/8 ピクセルのずれ）、幅 4000 ピクセル超の図形は従来のキーを保ちます。
+- FNG がレイヤーテクスチャをデバイスの最大テクスチャ辺長以内に収めるため、レイヤーを小さく描いて合成時に引き伸ばすようにしました（拒否されずぼける形になります）。グループテクスチャは親のサイズに合わせられ、個別には制限されません。
+- FNG の画像に格納時にミップチェーンを生成し、両バックエンドが同じ詳細度でサンプリングするようにしたため、大きな画像を小さく描いてもちらつかなくなりました（nearest サンプリングは引き続き元サイズを使います）。
+- FNG のストローカーがレンダラー内にバッファを保持するようになり、CPU バックエンドで破線や丸端の線を描くたびにメモリ確保しなくなりました。
+- FNG の CPU 不透明度グループが描画部分だけを保持し、2 枚後に未使用バッファを返すようになりました。入れ子グループを持つ 2560×1440 のテスト画像でピークワーキングセットが約 140 MB から約 76 MB に下がりました（Windows で計測）。
+- GPU レイヤー拡大テストで、アルファが 2/255 以下のピクセルを色差カウントから除外しました。そこではストレートカラーがノイズになるためです（両バックエンドのカバレッジ丸めはそれらのピクセルで依然異なり、根本修正はしていません）。
+- AAX: 出力 MIDI ノードによる MIDI 出力を追加しました。AAX SDK 2.10 に対してコンパイルとリンク済みですが、Pro Tools では未実行です。
+- `cargo ferritron bundle --features` が、Ferritron ワークスペース外のプラグインでも既定オフの形式（VST 2、AAX）をパッケージするようにしました。以前はビルドされてもパッケージされていませんでした（`docs/external-fixes.md` X1）。
+- FNG の新機能: `Picture`（`Scene::draw_picture` で何度でも配置できる描画記録）と `Scene::draw_scene`、`Scene::inner_shadow`、`Scene::text_line`（ベースラインと揃えで配置する 1 行テキスト）、`Layout::baseline`、`Fonts::fit`（指定幅に収まるよう省略記号で切る）、`TextStyle::letter_spacing` / `with_letter_spacing`（手書きの `TextStyle` には新フィールドが必要）。`FngEditor::render_gpu`、`draw_without_gpu`、`draw_over` により、2 つの FNG シーンの間にエディタ独自の wgpu 描画を挟めます。PanStudio からの取り込み（`docs/external-fixes.md` X4）。
+- FNG: マスクアトラスより幅の広いマスク（大きなウィンドウ全体の影など）が後続のマスクをアトラステクスチャ外へ押し出し、毎フレーム wgpu の検証エラーが出ていた不具合を修正しました（`docs/external-fixes.md` X3）。
+- 新規追加: プロジェクトファイルの `[bundle]`（`install`、`shortcuts`、`shortcut_prefix`）と `bundle --shortcuts` / `--no-shortcuts` / `--no-install`。バンドルごとに自動インストールでき、バンドルの隣に各形式のインストールフォルダへのショートカットを作ります（`_VST3 Plugins.lnk` など。Windows 以外はシンボリックリンク）。VST 2 にもインストールフォルダを追加しました（`{VSTPLUGINS}`: レジストリの `VSTPluginsPath`、なければ `%COMMONPROGRAMFILES%\VST2`）。`--install` はインストールフォルダを持たない形式（スタンドアロンアプリ）で失敗せずスキップします（`docs/external-fixes.md` X2）。
 
 ## 2.0.0 — 2026-11-10
 
-**Ferritron 1.4.x and older are deprecated.** New plugins and fixes target 2.0.0. The plan and the
-item-by-item results are in `release/plans/` (not exported). Everything marked as run was run on Windows (i7-10700KF, Windows 10).
+**Ferritron 1.4.x 以前は非推奨です。** 新しいプラグインと修正は 2.0.0 を対象とします。計画と項目ごとの結果は
+`release/plans/`（未エクスポート）にあります。実行済みと記したものは
+すべて Windows（i7-10700KF、Windows 10）で実行しました。
 
-### Moving up from 1.4.x
+### 1.4.x からの移行
 
-Details and a conversion table: `docs/migration-2.0.md`.
+詳細と変換表は `docs/migration-2.0.md` を参照してください。
 
-1. **Automation is applied per control period** (32 samples, `[process] automation = "control"`).
-   `"sample"` restores 1.x timing; `"events"` hands the changes to the plugin
-   (`ctx.param_events()`). Float parameters can glide with `smooth = "20ms"`.
-2. **`Context` fields are methods**: `ctx.params()`, `ctx.io()`, `ctx.notes()`, `ctx.midi()`,
-   `ctx.sample_rate()`, `ctx.quality()`, `ctx.transport()`. `Context` is `#[non_exhaustive]`.
-3. **C ABI v2**: `process` takes a `ferritron_process_data*` (C++ and C# bindings moved).
-4. **The built-in bypass** crossfades over 10 ms and delays the dry signal by the plugin's
-   latency; while fully bypassed `process` is not called.
-5. **GPU editors**: `gpu_view::Input` is `#[non_exhaustive]`; pointer events carry `modifiers`,
-   `Wheel` has `delta_x`.
-6. `FloatParam::value()` is the smoothed value; `target()` is the host's.
-7. **`.frtx` project files are no longer read.** `cargo ferritron migrate-frtx <package>` renames
-   them to `.ferritroject`.
-8. **Windows VST3: explicit GUIDs show as written.** `[vst3] class_id`, `controller_id` and
-   `compatibility.id` are stored in COM order on Windows, so hosts show them exactly as written
-   (before, the first three fields appeared byte-swapped). Plugins that shipped with an explicit
-   `class_id` list the old ID, as hosts showed it, under `compatibility.replaces`
-   (`examples/multiband-test` does). IDs derived from `plugin.id` do not change.
+1. **オートメーションは制御周期ごとに適用されます**（32 サンプル、`[process] automation = "control"`）。
+   `"sample"` で 1.x のタイミングに戻せます。`"events"` では変更イベントをプラグインへ渡します
+   （`ctx.param_events()`）。float パラメータは `smooth = "20ms"` で滑らかに変化させられます。
+2. **`Context` のフィールドはメソッドになりました**: `ctx.params()`、`ctx.io()`、`ctx.notes()`、`ctx.midi()`、
+   `ctx.sample_rate()`、`ctx.quality()`、`ctx.transport()`。`Context` は `#[non_exhaustive]` です。
+3. **C ABI v2**: `process` は `ferritron_process_data*` を受け取ります（C++ および C# バインディングも移行）。
+4. **組み込みバイパス**は 10 ms でクロスフェードし、ドライ信号をプラグインのレイテンシ分遅延させます。
+   完全にバイパスされている間は `process` を呼びません。
+5. **GPU エディタ**: `gpu_view::Input` は `#[non_exhaustive]` になり、ポインタイベントが `modifiers` を持ち、
+   `Wheel` に `delta_x` が追加されました。
+6. `FloatParam::value()` はスムージング後の値、`target()` はホストの目標値です。
+7. **`.frtx` プロジェクトファイルは読み込まれなくなりました。** `cargo ferritron migrate-frtx <package>` で
+   `.ferritroject` へリネームできます。
+8. **Windows VST3: 明示的な GUID が記述どおりに表示されます。** `[vst3] class_id`、`controller_id`、
+   `compatibility.id` は Windows 上で COM 順に格納されるようになり、ホストに記述どおり表示されます
+   （以前は最初の 3 フィールドのバイト順が入れ替わって見えていました）。明示的な `class_id` で公開済みの
+   プラグインは、ホストに表示されていた旧 ID を `compatibility.replaces` に記載してください
+   （`examples/multiband-test` がその例です）。`plugin.id` から導出される ID は変わりません。
 
-9. **New fields** in public structs that code may build by hand: `TrackInfo` (`kind`, `location`,
-   `channels`), `voice::Expression` (`tuning`, `volume`, `pan`, `vibrato`, `expression`; its
-   default is now neutral: volume 1, pan 0.5), `ParamOptions` (`poly`); C: `ferritron_track_info`
-   grew three fields and `ferritron_event` has a `voice` member (the event's size is unchanged).
-   Add `..Default::default()` where you build them.
-10. **Voice ends**: Ferritron reports the end of each CLAP voice (`NOTE_END`) when its note-off arrives.
-    A plugin with a release tail sets `Process::REPORTS_VOICE_END` and reports the end itself with
-    `ctx.voice_ended`. `VoiceMods` keeps a released voice's modulation until `end(id)` is called.
-11. **`ctx.midi_out` and `ctx.set_param` events** are placed at their offset in the host's block, not in the
-    piece Ferritron split the block into.
+9. 手書きで構築し得る公開構造体の**新しいフィールド**: `TrackInfo`（`kind`、`location`、`channels`）、
+   `voice::Expression`（`tuning`、`volume`、`pan`、`vibrato`、`expression`。既定値が中立の volume 1、pan 0.5 に
+   なりました）、`ParamOptions`（`poly`）。C 側では `ferritron_track_info` に 3 フィールド追加され、
+   `ferritron_event` に `voice` メンバーが追加されました（イベントのサイズは不変）。構築箇所に
+   `..Default::default()` を追加してください。
+10. **ボイス終了**: ノートオフが届くと Ferritron が各 CLAP ボイスの終了（`NOTE_END`）を報告します。
+    リリーステールを持つプラグインは `Process::REPORTS_VOICE_END` を設定し、`ctx.voice_ended` で終了を
+    自分で報告します。`VoiceMods` は `end(id)` が呼ばれるまで解放済みボイスのモジュレーションを保持します。
+11. **`ctx.midi_out` と `ctx.set_param` のイベント**は、Ferritron が分割した断片内ではなくホストのブロック内
+    オフセットに配置されます。
 
-Parameter keys, parameter IDs, class IDs derived from `plugin.id` and saved states stay compatible:
-states saved by 1.4.0 for 13 examples are kept in `tests/fixtures/1.4.0/` and loaded by tests
-(`ferritron::testing::check_fixture`).
+パラメータキー、パラメータ ID、`plugin.id` から導出されたクラス ID、保存状態の互換性は保たれます。
+1.4.0 で保存した 13 サンプルの状態を `tests/fixtures/1.4.0/` に保持し、テストで読み込んで検証しています
+（`ferritron::testing::check_fixture`）。
 
-### Added
+### 追加
 
-- **Parameter flow**: `[process]` (`automation`, `control_block`), `smooth` (linear, log, exp),
-  `ctx.ramp`, `ctx.changed` / `any_changed` / `changed_indices`, `ctx.set_param` and `ctx.midi_out`
-  (output events; VST3 run in a test host, CLAP built and not run), repeated parameters and groups
-  (`[params.<group>] repeat = N`, `ctx.params().band[i].freq`), display formats (`display`,
-  `format`, `digits`), factory presets (`[presets.<name>]`, `ferritron::presets`), polyphonic
-  modulation in the core (`VoiceMods`, `ctx.value_for`), `Process::STATE_VERSION` and `migrate_state`.
-- **Threads and memory**: `Process::scratch` and `ctx.scratch` (lent without allocating), workers
-  (`#[ferritron::plugin(worker = ...)]`), `[streams]` and analysis taps (`examples/analyzer`),
-  `InstanceHandle::attach` / `shared` / `is_editor_open`, `util::Swap`, `util::CachePadded`.
-- **Settings across projects**: `ferritron::settings::<P>()` / `settings_for(id)` — one JSON file per
-  plugin ID, safe for several processes, change callbacks. The web editor's `ferritron.settings`
-  uses the same file inside a plugin.
-- **`ferritron-dsp`** (`ferritron::dsp`, feature `dsp`, on by default): SIMD with run-time ISA choice,
-  biquads (4 and 8 at once), delay lines, smoothing, sliding min/max, FFT, partitioned convolution,
-  oversampling, dither and more. AVX2 and SSE2 run here; AVX-512 and NEON not run.
-- **Ferritron Native Graphics** (`crates/ferritron-native-graphics`) and `FngEditor` / `FngAdapter`
-  (feature `fng` of `ferritron-gpu-view`): drawn in a real VST3 window on Windows. macOS, iOS, Linux,
-  Android and Web: type-checked or not built; not run.
-- **Editors**: GPU editor frame pacing (no redraw while idle, DWM refresh), pointer lock, theme
-  changes, `request_resize` and `scale_factor` (VST3); web editor theme, settings, a context menu of
-  its own and file dialogs (Windows). The VST2 adapter gets editors (test host; not in a DAW).
-- **VST3**: `[vst3] controller_id`, `compatibility` (`IRemapParamID` for the 1.3.0 built-in
-  parameter IDs) and `moduleinfo.json`.
-- **Notifications to the main thread**: `InstanceHandle::notify(code)` / `ctx.notify(code)` from any
-  thread, the audio thread included (lock-free, no allocation; 64 codes wait at most, a code already
-  waiting is not queued twice, overflow is counted), and `on_notify(|code, handle| ..)` on the main
-  thread: delivered by the shims' main-thread poll (VST3, VST2, AAX every 30 ms; CLAP through
-  `request_callback`), by a Ferritron thread for formats without one (LV2, standalone, AU, WAM),
-  inside the plugin's process under isolation.
-- **Presets in the formats**: plugins with `[presets]` get a hidden built-in "Program" parameter that
-  becomes the VST3 program list (`IUnitInfo`, `kIsProgramChange`), CLAP `preset-load` and preset
-  discovery, and VST2 programs; choosing one loads it on the main thread. User presets:
-  `presets::save_user` / `user_list` / `load_user` / `delete_user` (JSON by parameter key in
-  Ferritron's data folder), `presets::current`.
-- **Per-note modulation from the host**: `poly = true` on a float parameter makes it modulatable per
-  note in CLAP (`PARAM_MOD`, per note ID / key / channel, and for every note); CLAP note expressions and
-  VST3 Note Expression (volume, pan, tuning, vibrato, expression, brightness) for instruments that
-  set `Process::VOICES`, which CLAP `voice-info` reports. The plugin reads `ctx.voice_events()`;
-  `VoiceMods::feed_note` / `feed_voice` turn them into per-voice offsets and `Expression`.
-- **Watching instances and editors**: `instances_watch(|event| ..)` (added, removed, changed, parameters
-  moved, editor opened / closed / focused) on one Ferritron thread for the whole process,
-  `RedrawHandle::wake_on`, `editors::<P>()` in opening order, `SingletonView` (one editor does the
-  shared work and hands it on), `InstanceHandle::params_revision`.
-- **More of the mixer**: `TrackInfo::kind` (track, return, bus, master; CLAP), `location` (before or
-  after the fader, panner; VST3) and `channels` (CLAP). No format tells mute, solo or the fader
-  (`docs/host-mixer-info.md`).
-- **Testing and measuring**: `tools/bench-fx` (`--json`, `--compare`, `--golden`), `AllocGuard`
-  (feature `alloc-check`), and on `Harness`: `assert_no_alloc`, `measure_latency`, parameter access
-  by index and ID, `flags`, `host_latency`, `load_values`, `set_automation_mode`, `process_events`,
-  `param_event`, `memory_report`; `testing::check_latency`, `check_fixture`, `time_blocks`.
-  `cargo ferritron check` (reported vs measured latency), `bundle --size`, `bundle --pgo` (steps
-  written; not run: `llvm-tools` not at hand). `ferritron-testhost --bench N` times blocks through
-  the VST3 / VST2 shim (S9) and, with `FERRITRON_ISOLATION=process`, through isolation (S7).
+- **パラメータフロー**: `[process]`（`automation`、`control_block`）、`smooth`（linear、log、exp）、
+  `ctx.ramp`、`ctx.changed` / `any_changed` / `changed_indices`、`ctx.set_param` と `ctx.midi_out`
+  （出力イベント。VST3 はテストホストで実行、CLAP はビルドのみで未実行）、繰り返しパラメータとグループ
+  （`[params.<group>] repeat = N`、`ctx.params().band[i].freq`）、表示書式（`display`、`format`、`digits`）、
+  ファクトリープリセット（`[presets.<name>]`、`ferritron::presets`）、コアでのポリフォニックモジュレーション
+  （`VoiceMods`、`ctx.value_for`）、`Process::STATE_VERSION` と `migrate_state`。
+- **スレッドとメモリ**: `Process::scratch` と `ctx.scratch`（メモリ確保なしで貸与）、ワーカー
+  （`#[ferritron::plugin(worker = ...)]`）、`[streams]` と解析タップ（`examples/analyzer`）、
+  `InstanceHandle::attach` / `shared` / `is_editor_open`、`util::Swap`、`util::CachePadded`。
+- **プロジェクト横断の設定**: `ferritron::settings::<P>()` / `settings_for(id)` — プラグイン ID ごとに 1 つの
+  JSON ファイルで、複数プロセス間で安全、変更コールバック付き。Web エディタの `ferritron.settings` も
+  プラグイン内で同じファイルを使います。
+- **`ferritron-dsp`**（`ferritron::dsp`、feature `dsp`、既定で有効）: 実行時 ISA 選択付き SIMD、バイクアッド
+  （4 並列・8 並列）、ディレイライン、スムージング、スライディング最小 / 最大、FFT、分割畳み込み、
+  オーバーサンプリング、ディザなど。ここでは AVX2 と SSE2 を実行済みで、AVX-512 と NEON は未実行です。
+- **Ferritron Native Graphics**（`crates/ferritron-native-graphics`）および `FngEditor` / `FngAdapter`
+  （`ferritron-gpu-view` の feature `fng`）: Windows の実際の VST3 ウィンドウで描画を確認済み。macOS、iOS、
+  Linux、Android、Web は型検査または未ビルドで未実行です。
+- **エディタ**: GPU エディタのフレームペーシング（アイドル時は再描画なし、DWM リフレッシュ）、ポインタロック、
+  テーマ変更、`request_resize` と `scale_factor`（VST3）、Web エディタのテーマ・設定・独自コンテキスト
+  メニュー・ファイルダイアログ（Windows）。VST2 アダプタもエディタに対応しました（テストホストで確認、
+  DAW では未確認）。
+- **VST3**: `[vst3] controller_id`、`compatibility`（1.3.0 の組み込みパラメータ ID 向け `IRemapParamID`）、
+  `moduleinfo.json`。
+- **メインスレッドへの通知**: オーディオスレッドを含む任意のスレッドから `InstanceHandle::notify(code)` /
+  `ctx.notify(code)` を呼べ（ロックフリー、メモリ確保なし、最大 64 コード待機、すでに待機中のコードは重複
+  登録せず、あふれをカウント）、メインスレッド上で `on_notify(|code, handle| ..)` が実行されます。
+  配送はシムのメインスレッドポーリング（VST3・VST2・AAX は 30 ms ごと、CLAP は `request_callback`）、
+  メインスレッドのない形式（LV2・スタンドアロン・AU・WAM）では Ferritron のスレッドが行い、分離環境では
+  プラグイン側のプロセス内で配送されます。
+- **各形式でのプリセット**: `[presets]` を持つプラグインには非表示の組み込み「Program」パラメータが付き、
+  VST3 のプログラムリスト（`IUnitInfo`、`kIsProgramChange`）、CLAP の `preset-load` とプリセット検出、
+  VST2 プログラムになります。選択するとメインスレッドで読み込まれます。ユーザープリセット:
+  `presets::save_user` / `user_list` / `load_user` / `delete_user`（Ferritron のデータフォルダにパラメータ
+  キー別の JSON で保存）、`presets::current`。
+- **ホストからのノート単位モジュレーション**: float パラメータの `poly = true` により CLAP でノート単位の
+  モジュレーションが可能になります（`PARAM_MOD`、ノート ID / キー / チャンネル単位、および全ノート）。
+  `Process::VOICES` を設定したインストゥルメントでは CLAP の `voice-info` が報告され、CLAP ノート
+  エクスプレッションと VST3 Note Expression（volume、pan、tuning、vibrato、expression、brightness）に
+  対応します。プラグインは `ctx.voice_events()` を読み、`VoiceMods::feed_note` / `feed_voice` でボイスごとの
+  オフセットと `Expression` に変換します。
+- **インスタンスとエディタの監視**: プロセス全体で 1 本の Ferritron スレッド上での
+  `instances_watch(|event| ..)`（追加、削除、変更、パラメータ変化、エディタの開閉・フォーカス）、
+  `RedrawHandle::wake_on`、開いた順の `editors::<P>()`、`SingletonView`（1 つのエディタが共通処理を担って
+  引き継ぐ）、`InstanceHandle::params_revision`。
+- **ミキサー情報の拡充**: `TrackInfo::kind`（track、return、bus、master。CLAP）、`location`（フェーダー前後、
+  パンナー。VST3）、`channels`（CLAP）。ミュート・ソロ・フェーダー値を伝える形式はありません
+  （`docs/host-mixer-info.md`）。
+- **テストと計測**: `tools/bench-fx`（`--json`、`--compare`、`--golden`）、`AllocGuard`（feature `alloc-check`）、
+  `Harness` の新メソッド（`assert_no_alloc`、`measure_latency`、インデックス・ID によるパラメータアクセス、
+  `flags`、`host_latency`、`load_values`、`set_automation_mode`、`process_events`、`param_event`、
+  `memory_report`）、`testing::check_latency`、`check_fixture`、`time_blocks`。`cargo ferritron check`
+  （報告レイテンシと実測レイテンシの比較）、`bundle --size`、`bundle --pgo`（手順は実装済みだが `llvm-tools` が
+  手元になく未実行）。`ferritron-testhost --bench N` で VST3 / VST2 シム経由（S9）および
+  `FERRITRON_ISOLATION=process` によるプロセス分離経由（S7）のブロック時間を計測できます。
 
-### Changed
+### 変更
 
-- Dense automation: `process` runs once per control period instead of once per point, and only
-  the last value of each parameter in a period is looked up and converted
-  (8 parameters automated every sample, 512-sample blocks: 512 → 16 calls, 142.3 → 67.2 µs).
-- The per-block cost without automation is the same as 1.4.0 (0.25 µs vs 0.29 µs at 512 samples).
-- Process isolation maps shared memory by the real channel count and block length
-  (about 41 KB per stereo instance at 512 samples, 2.1 MB before).
-- Every adapter sorts events the same way: stable, O(n log n), no allocation (the LV2, AU, AAX and
-  VST2 adapters allocated or sorted in O(n²) before; the LV2 adapter also allocated every block).
-- Framework memory per instance is about 1.6 KB (1.4.0: about 1 KB). The bypass crossfade's copy of
-  the input comes from a pool of four buffers shared by the process; with more than four instances
-  crossfading in the same moment, the others switch without a fade.
+- 高密度オートメーション: ポイントごとではなく制御周期ごとに 1 回 `process` を実行し、各周期内の各パラメータの
+  最後の値だけを検索・変換するようにしました（8 パラメータを毎サンプル自動化、512 サンプルブロックで
+  呼び出し回数 512 → 16 回、処理時間 142.3 → 67.2 µs）。
+- オートメーションなし時のブロックあたりコストは 1.4.0 と同等です（512 サンプルで 0.25 µs 対 0.29 µs）。
+- プロセス分離の共有メモリを実際のチャンネル数とブロック長に合わせてマップするようにしました（ステレオ
+  512 サンプルのインスタンスあたり約 41 KB。以前は 2.1 MB）。
+- すべてのアダプタでイベントのソート方法を統一しました（安定、O(n log n)、メモリ確保なし。以前は LV2、AU、
+  AAX、VST2 アダプタがメモリ確保または O(n²) ソートをしており、LV2 アダプタは毎ブロック確保もしていました）。
+- インスタンスあたりのフレームワーク使用メモリは約 1.6 KB です（1.4.0 は約 1 KB）。バイパスのクロスフェード用
+  入力コピーはプロセス共有の 4 バッファのプールから取得し、同時に 4 つを超えるインスタンスがクロスフェードする
+  場合は残りがフェードなしで切り替わります。
 
-### Fixed while validating
+### 検証中に修正した点
 
-- The worker thread could outlive the plugin library: it is now joined when the last worker goes.
-- CLAP: `clap_host_latency::changed` is called only inside `activate`; ports whose channel count has no
-  speaker layout are no longer typed `surround`.
-- C# binding: the plugin info struct had not been extended in 1.3.1 (CLAP read past it); NativeAOT finds the
-  linker through `vswhere.exe` even when the Visual Studio installer is not on `PATH`.
-- WebAssembly isolation (Level 2) had been left on C ABI v1 and did not load; it now speaks v2.
-- `[companion]` in project files (`examples/csharp-gain`) was rejected by the project file check.
+- ワーカースレッドがプラグインライブラリより長く生き残る可能性があったため、最後のワーカー終了時に join する
+  ようにしました。
+- CLAP: `clap_host_latency::changed` を `activate` 内部でのみ呼ぶようにし、スピーカー配置を持たないチャンネル数の
+  ポートに `surround` 型を付けないようにしました。
+- C# バインディング: 1.3.1 でプラグイン情報構造体が拡張されていなかった問題（CLAP が末尾を越えて読んでいた）を
+  修正し、Visual Studio インストーラーが `PATH` にない場合でも NativeAOT が `vswhere.exe` 経由でリンカーを
+  見つけるようにしました。
+- WebAssembly 分離（Level 2）が C ABI v1 のまま残っており読み込めなかったため、v2 に対応させました。
+- プロジェクトファイルの `[companion]`（`examples/csharp-gain`）がプロジェクトファイル検査で拒否されていた
+  問題を修正しました。
 
-### Left for a later version
+### 今後のバージョンへ見送った項目
 
-Host context menus, full screen, resizing in formats other than VST3, AudioSuite,
-a 64-bit float audio path, the web editor's preset menu (`ferritron.presets`) and
-focus report, LV2 presets, `poly` parameters as VST3 custom note expressions, mute / solo / fader of the
-track (no format offers them). Reasons are in the results table.
+ホストのコンテキストメニュー、フルスクリーン、VST3 以外の形式でのリサイズ、AudioSuite、64 ビット浮動小数点
+音声経路、Web エディタのプリセットメニュー（`ferritron.presets`）とフォーカス報告、LV2 プリセット、VST3
+カスタムノートエクスプレッションとしての `poly` パラメータ、トラックのミュート / ソロ / フェーダー（提供する
+形式がないため）。理由は結果表に記載しています。
 
 ## 1.4.0 — 2026-11-09
 
-**Ferritron 1.3.0 and older are deprecated.** They get no fixes; `cargo ferritron bundle`
-warns when a plugin is built on one. New work starts on 1.4.0.
+**Ferritron 1.3.0 以前は非推奨です。** 修正は提供されず、古いバージョンでビルドされたプラグインに対しては
+`cargo ferritron bundle` が警告を出します。新規開発は 1.4.0 以降で行ってください。
 
-This release was planned as 1.3.1 (`release/plans/ferritron-1.3.1-plan.md`); the change of the
-reserved parameter IDs and of the built-in bypass makes it a minor version. The plan's items
-that are not done are listed at the end of this section and move to 1.4.x.
+このリリースは 1.3.1 として計画されていました（`release/plans/ferritron-1.3.1-plan.md`）が、予約パラメータ ID と
+組み込みバイパスの変更のためマイナーバージョンとしました。計画のうち未完了の項目はこのセクションの末尾に
+記載し、1.4.x へ移します。
 
-### Moving up from 1.3.0 and older
+### 1.3.0 以前からの移行
 
-1. Set `version = "1.4.0"` of `ferritron` and install the matching `cargo-ferritron`
-   (`cargo install --path crates/ferritron-cli`): the plugin and the tool
-   should be the same version.
-2. **Reserved parameter IDs moved** to `0x40000000` and up (Bypass `0x40000000`, Quality
-   +1, AI Access +2, instance and editor-size state +3..+6). Saved state keeps working
-   (values are stored by key); **host automation and MIDI mappings of the built-in
-   Bypass / Quality / AI Access written by 1.3.0 no longer connect.** Your own parameters
-   keep their IDs. Pin one with `id = <n>` if you need a fixed value.
-3. `PluginInfo` and `Setup` (public structs) have new fields, and `Context` has new ones:
-   code that builds them by hand needs `..` or the new fields; plugins that use
-   `#[ferritron::plugin]` are not affected.
-4. Everything else is added behind new project-file keys: a plugin that does not use them
-   keeps its parameter IDs, class IDs, bus layout and LV2 ports.
-5. The built-in bypass is **not** yet the delay-line / crossfade version the plan wanted;
-   it behaves as in 1.3.0 (P8 is not done).
+1. `ferritron` のバージョンを `version = "1.4.0"` に設定し、一致する `cargo-ferritron` をインストールして
+   ください（`cargo install --path crates/ferritron-cli`）。プラグインとツールのバージョンを揃える必要があります。
+2. **予約パラメータ ID が移動しました**: `0x40000000` 以降になります（Bypass `0x40000000`、Quality +1、
+   AI Access +2、インスタンスおよびエディタサイズ状態 +3..+6）。保存状態は引き続き動作します（キー名で保存
+   されるため）。**1.3.0 で記録された組み込みの Bypass / Quality / AI Access のホストオートメーションおよび
+   MIDI マッピングは接続されなくなります。** プラグイン独自のパラメータ ID は変わりません。固定値が必要な場合は
+   `id = <n>` で固定してください。
+3. 公開構造体の `PluginInfo` と `Setup` に新しいフィールドが追加され、`Context` にも新しいフィールドが追加
+   されました。これらを手書きで構築しているコードでは `..` または新フィールドの追加が必要です。
+   `#[ferritron::plugin]` を使うプラグインには影響ありません。
+4. その他の機能はすべてプロジェクトファイルの新しいキーの後ろに追加されているため、それらを使わないプラグインの
+   パラメータ ID、クラス ID、バス構成、LV2 ポートは変わりません。
+5. 組み込みバイパスはまだ計画どおりのディレイライン / クロスフェード版になっておらず、1.3.0 と同じ挙動です
+   （P8 は未完了）。
 
-### Added (verified on Windows with unit tests; formats as noted)
+### 追加（Windows の単体テストで確認済み。各形式は記載のとおり）
 
-- **P1 explicit parameter IDs** — `id = <n>` (0 to 0x3FFFFFFF); omitted
-  keeps the 1.3.0 hash. Duplicates and clashes with Ferritron's own IDs are
-  compile errors. **Reserved IDs moved** to fixed values from `0x40000000`
-  (Bypass `0x40000000`, Quality +1, AI Access +2, instance and editor-size
-  state +3..+6). *Effect on existing projects:* host automation and MIDI
-  mappings of the built-in Bypass / Quality / AI Access written by 1.3.0 no
-  longer connect (their values are restored from the saved state by key). No
-  VST3 `IRemapParamID` remap yet.
-- **P3 custom text** — `text = "custom"` plus `Process::format_param_text` /
-  `parse_param_text` (`ParsedText::{Value, Reject, Default}`); every host path
-  uses them. **P4 scales** — `scale = "log" | { skew_center = v } | "custom"`
-  (`Process::param_normalize` / `param_denormalize`); stored values stay plain.
-  Ranges stay finite: show `-INF` through custom text. (Differs from the plan:
-  the hooks are methods of `Process`, not a separate trait.)
-- **P5** `[vst3] class_id` (GUID). `controller_id` / `compatibility` not yet.
-- **P6** `[plugin] categories`, `[vst3] subcategories`, `[clap] features`.
-- **P7** `initial` (new instance value; the host default stays `default`).
-- **P9** `ctx.request_latency(n)`; VST3 `restartComponent(kLatencyChanged)`,
-  CLAP `request_restart` + `latency.changed`. `Setup::latency`.
-- **P10** `InstanceHandle::load_values` / `load_values_by_key`: applied
-  together at the start of a block, no automation; VST3
-  `kParamValuesChanged` + `setDirty`, CLAP `rescan(VALUES)`.
-- **B4** `ctx.transport` (tempo, time signature, play state, beats, bar start,
-  samples, loop) from VST3 and CLAP. Not carried across `[isolation]` yet.
-- **B1 sidechain** — `[audio] sidechain = { channels = "main" | n }`,
-  `ctx.sidechain()` (mono reads as L = R; `None` when not connected). VST3
-  `kAux` bus (inactive until the host enables it), CLAP second input port.
-- **B2 channels** — `[audio] channels = { min, max }` (up to 32) and `layouts`
-  (names restrict the range), `Setup::layout` (`Speaker` per channel; VST3
-  arrangements, CLAP default layouts by channel count). `AudioIo` and the ABI
-  carry 32 channels. `unsupported = "passthrough"` is parsed but shims still
-  refuse out-of-range layouts. CLAP does not use the `surround` extension yet,
-  so its speakers come from the channel count.
-- **B3 MIDI input** — `[plugin] midi_input = true` for effects;
-  `ctx.midi` (`MidiKind`: notes, CC, pitch bend, channel and poly pressure,
-  program change; `ctx.notes` stays). VST3: `IMidiMapping` with hidden
-  parameters (ids from `0x40001000`, 16 channels x 131), legacy CC and poly
-  pressure events; CLAP: all `CLAP_EVENT_MIDI` messages and pressure
-  expressions. Only effects with `midi_input` get the hidden parameters.
-- **Isolation** — sidechain, MIDI, speaker layout, transport and main-thread
-  requests (latency) cross `[isolation] mode = "process"` through the shared
-  memory (32 channels; about 2 MB per instance). Checked with the test host:
-  the isolated plugin gives the same output as the in-process one.
-- **LV2** — `lv2_port_plan` (one list for the Turtle file and the adapter):
-  one port per channel, sidechain inputs, a MIDI atom port, a transport port
-  (`time:Position`) for plugins that use the 1.3.0-new audio features. Plugins
-  that use none keep exactly the 1.3.0 ports. Checked with a small LV2 host in
-  `examples/multiband-test`.
-- **VST 2** (`ferritron-vst2`, feature `vst2`, off by default, Windows tested)
-  — `VST2_SDK_DIR`; **never fetched or shipped** (Steinberg no longer licenses
-  it). Parameters, text, chunks, MIDI, transport, sidechain (the inputs after the
-  main ones), up to 32 channels (`effSetSpeakerArrangement`), `effSetBypass`,
-  latency changes (`audioMasterNeedIdle` -> idle -> `ioChanged`), `[vst2] unique_id`.
-  **No editor yet.** Checked with a small VST 2 host in `examples/multiband-test`
-  (`--features vst2-test`, needs your SDK); not tried in a DAW.
-- **AAX** (compiled and linked with the real AAX SDK in this release; the shim built
-  without changes; the ACF entry points are exported) — all MIDI messages,
-  the transport (tempo, meter, play state, ticks, samples, loop), one
-  registration per stem format inside the channel range (the default 1..2
-  range still registers only stereo), latency and bulk value changes from the
-  host timer. **Not run in Pro Tools** (no validator or Pro Tools here; PACE
-  signing is needed anyway). **Sidechain**: AAX has one mono sidechain input,
-  read as L = R; registered by repeating `StaticDescribe`'s work in the shim
-  (it has no sidechain field) on an unused slot of the render info. Needs
-  `AAX_SDK_DIR`; `Extensions/Topology` is now compiled in. AudioSuite is not covered.
-- `cargo ferritron bundle <package> --features <list>` turns on formats that are
-  off by default (VST 2 and AAX), through a feature of the plugin.
-- **AU** (written, type-checked with `cargo check --target aarch64-apple-darwin`,
-  never run on a Mac) — all MIDI messages and the host transport. No more than
-  two channels, no sidechain, no latency notification yet.
-- `unsupported = "passthrough"` (VST3, CLAP), CLAP `surround` extension,
-  `[midi] vst3_cc = "host"`.
-- **Ferritron Editor**: parameters keep and edit `id`,
-  `initial`, `scale`, `text`, `automatable`, `hidden` (an update no longer drops
-  them); `SetOption` for `plugin.midi_input` / `categories`, `[audio]`, `[midi]`,
-  `[vst3]`, `[vst2]`, `[clap]`; `NewGuid`; `Describe` returns the new fields and
-  `options`. The CLI has `option` and `guid` and `param --param-id/--initial/--scale/--text`.
-  GUI: an "Audio & Formats" view and an Advanced section in the parameter sheet.
-  **New look** — the Editor's own: a dark rack sidebar with a lit copper bar, warm
-  paper and graphite surfaces over a faint measurement grid, square-cornered
-  hardware-style controls, a monospaced voice for labels and keys, new accent
-  colours (Copper, Verdigris, Indigo, Magenta, Moss, Steel; older choices fall back
-  to Copper). Behaviour stays as the Human Interface Guidelines describe it
-  (keyboard use, focus rings, Reduce Motion, light and dark, contrast).
-  Checked in a browser with a stand-in for the Tauri bridge, and the Tauri app builds;
-  not run as a window here.
-- **R1** `AudioIo::channels_mut()` and `split_mut::<N>()`.
-- **Testing** `Harness`: `process_with_sidechain`, `midi`, `set_layout`,
-  `reactivate`, `host_param`, `normalized`, `set_normalized`, `text`,
-  `parse_text`, `set_transport`, `take_main_requests`.
+- **P1 明示的パラメータ ID** — `id = <n>`（0〜0x3FFFFFFF）。省略時は 1.3.0 のハッシュを維持します。重複や
+  Ferritron 自身の ID との衝突はコンパイルエラーになります。**予約 ID は `0x40000000` からの固定値へ移動**
+  しました（Bypass `0x40000000`、Quality +1、AI Access +2、インスタンスおよびエディタサイズ状態 +3..+6）。
+  *既存プロジェクトへの影響:* 1.3.0 で書き込まれた組み込みの Bypass / Quality / AI Access のホストオートメーションや
+  MIDI マッピングは接続されなくなります（値は保存状態からキーで復元されます）。VST3 の `IRemapParamID` による
+  再マッピングはまだありません。
+- **P3 カスタムテキスト** — `text = "custom"` と `Process::format_param_text` / `parse_param_text`
+  （`ParsedText::{Value, Reject, Default}`）。すべてのホスト経路で使用されます。**P4 スケール** —
+  `scale = "log" | { skew_center = v } | "custom"`（`Process::param_normalize` / `param_denormalize`）。保存値は
+  生値のままです。範囲は有限のまま `-INF` などをカスタムテキストで表示します。（計画との違い: 別トレイトではなく
+  `Process` のメソッドにしました。）
+- **P5** `[vst3] class_id`（GUID）。`controller_id` / `compatibility` は未実装。
+- **P6** `[plugin] categories`、`[vst3] subcategories`、`[clap] features`。
+- **P7** `initial`（新規インスタンス時の初期値。ホストの既定値は `default` のまま）。
+- **P9** `ctx.request_latency(n)`。VST3 は `restartComponent(kLatencyChanged)`、CLAP は `request_restart` +
+  `latency.changed`。`Setup::latency`。
+- **P10** `InstanceHandle::load_values` / `load_values_by_key`: ブロック先頭でオートメーションなしにまとめて適用
+  します。VST3 は `kParamValuesChanged` + `setDirty`、CLAP は `rescan(VALUES)`。
+- **B4** VST3 と CLAP からの `ctx.transport`（テンポ、拍子、再生状態、拍、小節開始、サンプル位置、ループ）。
+  `[isolation]` 越しの転送はまだです。
+- **B1 サイドチェーン** — `[audio] sidechain = { channels = "main" | n }`、`ctx.sidechain()`（モノラルは L = R で
+  読まれ、未接続時は `None`）。VST3 は `kAux` バス（ホストが有効化するまで非アクティブ）、CLAP は第 2 入力ポート。
+- **B2 チャンネル数** — `[audio] channels = { min, max }`（最大 32）と `layouts`（名前で範囲を制限）、
+  `Setup::layout`（チャンネルごとの `Speaker`。VST3 はアレンジメント、CLAP はチャンネル数に応じた既定レイアウト）。
+  `AudioIo` と ABI は 32 チャンネルを運びます。`unsupported = "passthrough"` はパースされますが、シムはまだ範囲外の
+  レイアウトを拒否します。CLAP はまだ `surround` 拡張を使っていないため、スピーカー配置はチャンネル数から決まります。
+- **B3 MIDI 入力** — エフェクト用の `[plugin] midi_input = true`、`ctx.midi`（`MidiKind`: ノート、CC、ピッチベンド、
+  チャンネル / ポリプレッシャー、プログラムチェンジ。`ctx.notes` は継続）。VST3 は非表示パラメータ（ID は
+  `0x40001000` から 16 チャンネル × 131）を持つ `IMidiMapping` と従来の CC / ポリプレッシャーイベント、CLAP は
+  すべての `CLAP_EVENT_MIDI` メッセージとプレッシャーエクスプレッションに対応します。非表示パラメータが付くのは
+  `midi_input` を持つエフェクトのみです。
+- **プロセス分離** — サイドチェーン、MIDI、スピーカー配置、トランスポート、メインスレッド要求（レイテンシ）が
+  共有メモリ（32 チャンネル、インスタンスあたり約 2 MB）経由で `[isolation] mode = "process"` を越えるように
+  なりました。テストホストで、分離されたプラグインが同一プロセス実行と同じ出力を返すことを確認済みです。
+- **LV2** — `lv2_port_plan`（Turtle ファイルとアダプタで共通の一覧）: 1.3.0 以降の新規オーディオ機能を使う
+  プラグイン向けに、チャンネルごとのポート、サイドチェーン入力、MIDI アトムポート、トランスポートポート
+  （`time:Position`）を生成します。いずれも使わないプラグインは 1.3.0 とまったく同じポートを維持します。
+  `examples/multiband-test` の小型 LV2 ホストで確認済みです。
+- **VST 2**（`ferritron-vst2`、feature `vst2`、既定オフ、Windows でテスト済み）— `VST2_SDK_DIR` を使用。
+  **取得や同梱は一切行いません**（Steinberg がライセンス提供を終了しているため）。パラメータ、テキスト、
+  チャンク、MIDI、トランスポート、サイドチェーン（メイン入力の後ろの入力）、最大 32 チャンネル
+  （`effSetSpeakerArrangement`）、`effSetBypass`、レイテンシ変更（`audioMasterNeedIdle` -> idle -> `ioChanged`）、
+  `[vst2] unique_id` に対応します。**エディタはまだありません。** `examples/multiband-test` の小型 VST 2 ホスト
+  （`--features vst2-test`、お手持ちの SDK が必要）で確認済みですが、DAW では未試行です。
+- **AAX**（本リリースで実物の AAX SDK を使ってコンパイルとリンクを確認済み。シムは変更なしでビルドでき、ACF
+  エントリポイントをエクスポート）— 全 MIDI メッセージ、トランスポート（テンポ、拍子、再生状態、ティック、
+  サンプル、ループ）、チャンネル範囲内のステム形式ごとの登録（既定の 1..2 範囲は従来どおりステレオのみ登録）、
+  ホストタイマーからのレイテンシおよび一括値変更に対応します。**Pro Tools では未実行**（バリデータや Pro Tools が
+  手元になく、そもそも PACE 署名が必要なため）。**サイドチェーン**: AAX にはモノラルサイドチェーン入力が 1 つあり、
+  L = R として読み取られます。`StaticDescribe` にはサイドチェーンフィールドがないため、レンダー情報の未使用
+  スロットに対してシム側で同等の登録処理を繰り返して実装しています。`AAX_SDK_DIR` が必要で、
+  `Extensions/Topology` もコンパイルに含めるようになりました。AudioSuite は対象外です。
+- `cargo ferritron bundle <package> --features <list>` により、プラグインの feature を通じて既定オフの形式
+  （VST 2 と AAX）を有効化できるようになりました。
+- **AU**（実装済み、`cargo check --target aarch64-apple-darwin` で型検査済み、Mac では未実行）— 全 MIDI メッセージと
+  ホストのトランスポートに対応。2 チャンネルまでで、サイドチェーンとレイテンシ通知はまだありません。
+- `unsupported = "passthrough"`（VST3、CLAP）、CLAP の `surround` 拡張、`[midi] vst3_cc = "host"`。
+- **Ferritron Editor**: パラメータが `id`、`initial`、`scale`、`text`、`automatable`、`hidden` を保持・編集できる
+  ようになり（更新時に消えなくなりました）、`plugin.midi_input` / `categories`、`[audio]`、`[midi]`、`[vst3]`、
+  `[vst2]`、`[clap]` 向けの `SetOption`、`NewGuid`、新しいフィールドと `options` を返す `Describe` を追加しました。
+  CLI には `option`、`guid`、`param --param-id/--initial/--scale/--text` を追加しました。GUI には「Audio & Formats」
+  画面とパラメータシート内の Advanced セクションを追加しました。**新しい外観** — エディタ独自のデザインに刷新:
+  光る銅色のバーを備えた暗いラックサイドバー、淡い計測グリッド上の温かみのある紙面とグラファイトのサーフェス、
+  角の立ったハードウェア風コントロール、ラベルとキー用の等幅書体、新しいアクセントカラー（Copper、Verdigris、
+  Indigo、Magenta、Moss、Steel。古い選択は Copper にフォールバック）。挙動は Human Interface Guidelines に沿った
+  ままです（キーボード操作、フォーカスリング、視差効果を減らす、ライト・ダーク、コントラスト）。Tauri ブリッジの
+  代替を使ってブラウザ上で確認し、Tauri アプリのビルドも確認済みですが、ここではウィンドウとして実行していません。
+- **R1** `AudioIo::channels_mut()` と `split_mut::<N>()`。
+- **テスト** `Harness`: `process_with_sidechain`、`midi`、`set_layout`、`reactivate`、`host_param`、`normalized`、
+  `set_normalized`、`text`、`parse_text`、`set_transport`、`take_main_requests`。
 
-Not covered by the above: AUv3 does not use sidechain, MIDI, layouts or transport yet;
-AU has no sidechain, no more than two channels and no latency notification yet. 
+上記の範囲外: AUv3 はサイドチェーン、MIDI、レイアウト、トランスポートに未対応です。AU はサイドチェーン、
+3 チャンネル以上、レイテンシ通知に未対応です。
 
-**Not done yet (moved to 1.4.x):** P2, P8, B5, R2–R5, E1–E13 (including the VST 2
-editor), FNG (E3), F2, T1, N1–N6, and the docs for the finished items.
+**未完了（1.4.x へ移動）:** P2、P8、B5、R2–R5、E1–E13（VST 2 エディタを含む）、FNG（E3）、F2、T1、N1–N6、および
+完了項目のドキュメント。
 
 ## 1.3.0 — 2026-11-08
 
-Every platform: LV2, AUv3, AAX, standalone apps, iPhone and iPad, Android,
-and the web (WAM 2.0), from the same plugin. Plugins built with 1.2 build
-unchanged; parameter IDs and saved state stay valid. New default features
-(`lv2`, `standalone`, `auv3`) add formats; `default-features = false` keeps
-a plugin to the ones it lists.
+あらゆるプラットフォームに対応しました。同じプラグインから LV2、AUv3、AAX、スタンドアロンアプリ、iPhone と
+iPad、Android、Web（WAM 2.0）をビルドできます。1.2 で作ったプラグインはそのままビルドでき、パラメータ ID と
+保存状態も引き続き有効です。新しい既定 feature（`lv2`、`standalone`、`auv3`）で形式が追加されます。
+`default-features = false` を指定すると列挙した形式のみをビルドします。
 
-### Added
-- **LV2** (`ferritron-lv2`, feature `lv2`, default; Windows, macOS, Linux):
-  written in Rust, no SDK. A control port per parameter (plain values,
-  toggles, enumerations with their choices, units), MIDI for instruments
-  (sample-accurate), state (one `atom:Chunk`), latency, freewheel (export
-  quality), blocks of any length. The editor embeds through `ui:parent`
-  (Windows, macOS), with `instance-access` for `ferritron.instance`. The
-  Turtle files are generated from the project file. Plugin URI:
-  `urn:ferritron:<plugin id>`.
-- **Standalone apps** (`ferritron-standalone`, feature `standalone`,
-  default): the plugin on its own with the computer's audio and MIDI
-  (Windows: WASAPI and midir; macOS: Core Audio and Core MIDI; Linux: ALSA,
-  no editor yet), its editor in the app's window, its state kept between
-  runs. The app's executable is a launcher `cargo ferritron` compiles.
-- **Android** (`--target android` / `aarch64-linux-android` /
-  `x86_64-linux-android`): an APK built with the Android SDK's tools and a
-  JDK (no Gradle): AAudio, `android.media.midi`, the plugin's HTML/JS editor
-  in a WebView with the same `window.ferritron`, or an editor made from the
-  parameters (with a keyboard for instruments). Signed with the debug key,
-  or a release key (`FERRITRON_ANDROID_KEYSTORE`). Needs the Android NDK
-  (new SDK id `ndk`, `ANDROID_NDK_HOME`).
-- **AUv3** (`ferritron-auv3`, feature `auv3`, default; macOS, iPhone, iPad):
-  an app extension inside the standalone app. It registers the AU v2 code
-  in the extension and hands hosts an `AUAudioUnitV2Bridge` of it; on macOS
-  the view is the plugin's editor. **iPhone / iPad** (`--target ios`): the
-  app (RemoteIO, Core MIDI) with the AUv3; needs a Mac with Xcode.
-- **AAX** (`ferritron-aax`, feature `aax`, off by default): a C++ shim on
-  `AAX_CMonolithicParameters`, compiled with the developer's AAX SDK
-  (new SDK id `aax`, `AAX_SDK_DIR`): parameters with the plugin's own text,
-  Master Bypass, state as one chunk, MIDI for instruments, latency, the
-  plugin's editor. Without the SDK the crate builds empty with a warning.
-- **WAM 2.0** (`ferritron-wam`, `--target web`): the plugin as WebAssembly
-  in an AudioWorklet, as a Web Audio Module any WAM 2.0 host loads, with
-  sample-accurate automation and MIDI, state, latency, parameter info with
-  keys and localized names, the plugin's web editor (or one made from the
-  parameters) and a page to try it (`index.html`).
-- C ABI: `ferritron.describe.v1`, the plugin as JSON (parameter keys,
-  kinds, ranges, localized names and choices, editor messages).
-- `cargo ferritron bundle --target web | android | ios` (and the full
-  triples); format metadata keys `files` (templates with lists and
-  sections), `assets`, `ui`, `launcher` / `launcher-kind`, `package` and
-  `symbol-values`; templates get `{file}`, `{binary.uri}`, `{id.package}`.
-- `ferritron_manifest`: `Manifest::host_params`, `template_scope`,
-  `render`, `param_id` (the same as the core's, pinned by a test),
-  `java_package`; `Manifest::view`.
-- `ferritron_au::factory` (and `editor_view` on macOS) for adapters built on
-  the AU v2; `ferritron-au` also builds for iOS (without the Cocoa view).
+### 追加
+- **LV2**（`ferritron-lv2`、feature `lv2`、既定。Windows、macOS、Linux）: Rust で実装し、SDK は不要です。
+  パラメータごとのコントロールポート（生値、トグル、選択肢付きの列挙型、単位）、インストゥルメント向け MIDI
+  （サンプル精度）、状態（1 つの `atom:Chunk`）、レイテンシ、freewheel（書き出し音質）、任意長のブロックに
+  対応します。エディタは `ui:parent` 経由で埋め込まれ（Windows、macOS）、`ferritron.instance` 用に
+  `instance-access` を備えます。Turtle ファイルはプロジェクトファイルから生成します。プラグイン URI は
+  `urn:ferritron:<plugin id>` です。
+- **スタンドアロンアプリ**（`ferritron-standalone`、feature `standalone`、既定）: コンピュータのオーディオと
+  MIDI を使ってプラグインを単体で動かせます（Windows は WASAPI と midir、macOS は Core Audio と Core MIDI、
+  Linux は ALSA でエディタはまだなし）。アプリのウィンドウ内にエディタを表示し、実行間で状態を保持します。
+  アプリの実行ファイルは `cargo ferritron` がコンパイルするランチャーです。
+- **Android**（`--target android` / `aarch64-linux-android` / `x86_64-linux-android`）: Android SDK のツールと
+  JDK だけで（Gradle なし）APK をビルドします。AAudio、`android.media.midi`、同じ `window.ferritron` を備えた
+  WebView 上のプラグイン HTML/JS エディタ（またはパラメータから自動生成する、インストゥルメント用キーボード付き
+  エディタ）に対応します。デバッグ鍵、またはリリース鍵（`FERRITRON_ANDROID_KEYSTORE`）で署名します。Android NDK
+  （新 SDK ID `ndk`、`ANDROID_NDK_HOME`）が必要です。
+- **AUv3**（`ferritron-auv3`、feature `auv3`、既定。macOS、iPhone、iPad）: スタンドアロンアプリ内のアプリ拡張
+  です。拡張内に AU v2 コードを登録し、その `AUAudioUnitV2Bridge` をホストへ渡します。macOS ではビューが
+  プラグインのエディタになります。**iPhone / iPad**（`--target ios`）: AUv3 を含むアプリ（RemoteIO、Core MIDI）。
+  Xcode のある Mac が必要です。
+- **AAX**（`ferritron-aax`、feature `aax`、既定オフ）: 開発者の AAX SDK（新 SDK ID `aax`、`AAX_SDK_DIR`）で
+  コンパイルする `AAX_CMonolithicParameters` 上の C++ シムです。プラグイン独自のテキスト付きパラメータ、
+  Master Bypass、1 チャンクとしての状態保存、インストゥルメント向け MIDI、レイテンシ、プラグインのエディタに
+  対応します。SDK がない場合は警告を出して空のクレートとしてビルドされます。
+- **WAM 2.0**（`ferritron-wam`、`--target web`）: AudioWorklet 上の WebAssembly として動作し、任意の WAM 2.0
+  ホストが読み込める Web Audio Module です。サンプル精度のオートメーションと MIDI、状態保存、レイテンシ、
+  キーと翻訳名を含むパラメータ情報、プラグインの Web エディタ（またはパラメータから自動生成するエディタ）、
+  動作確認用ページ（`index.html`）を備えます。
+- C ABI: `ferritron.describe.v1` を追加し、プラグインの情報を JSON（パラメータキー、種別、範囲、翻訳済みの
+  名前と選択肢、エディタメッセージ）として返します。
+- `cargo ferritron bundle --target web | android | ios`（および完全なターゲットトリプル）、形式メタデータキー
+  `files`（リストとセクションを持つテンプレート）、`assets`、`ui`、`launcher` / `launcher-kind`、`package`、
+  `symbol-values` を追加しました。テンプレートでは `{file}`、`{binary.uri}`、`{id.package}` が使えます。
+- `ferritron_manifest`: `Manifest::host_params`、`template_scope`、`render`、`param_id`（コアと同一であることを
+  テストで固定）、`java_package`、`Manifest::view` を追加しました。
+- AU v2 上に構築するアダプタ向けに `ferritron_au::factory`（macOS では `editor_view` も）を追加しました。
+  `ferritron-au` は iOS 向けにもビルドできます（Cocoa ビューなし）。
 
-### Fixed
-- WebAssembly: creating an instance no longer panics (no process ids there),
-  which also broke isolation Level 2 guests built with 1.2.
-- Android builds of the core (no POSIX shared memory: process isolation is
-  not offered there).
-- Mach-O bundles: nested code (frameworks, app extensions with their
-  entitlements, the helper) is signed before the bundle.
+### 修正
+- WebAssembly: インスタンス作成時にパニックしないようにしました（プロセス ID がないため）。これにより 1.2 で
+  ビルドした分離 Level 2 ゲストが壊れていた問題も直りました。
+- コアの Android ビルドを修正しました（POSIX 共有メモリがないため、Android ではプロセス分離を提供しません）。
+- Mach-O バンドル: 内側のコード（フレームワーク、エンタイトルメント付きのアプリ拡張、ヘルパー）をバンドル本体
+  より先に署名するようにしました。
 
 ## 1.2.0 — 2026-11-07
 
-Instances that know themselves, their track and each other. Plugins built
-with 1.1.x build unchanged; parameter IDs stay valid. State saved by 1.2
-carries the instance ID and the store after the parameter entries; 1.1
-reads such state and ignores both. 1.2 reads state of every earlier version.
+自身・トラック・互いを認識できるインスタンス機能を追加しました。1.1.x で作ったプラグインはそのままビルドでき、
+パラメータ ID も引き続き有効です。1.2 で保存した状態にはパラメータエントリの後にインスタンス ID とストアが
+付きますが、1.1 はこれらを無視して読み込めます。1.2 はそれ以前の全バージョンの状態を読み込めます。
 
-### Added
-- **Instance handles** (`ferritron::InstanceHandle`, `Send + Sync`, cheap to
-  clone): the plugin gets its own in `Process::init` (new, called once
-  after creation) and `Context::instance`, editors through `Ui::instance`
-  (GPU) and `window.ferritron.instance` (web), any code through
-  `ferritron::instances::<P>()` (the live instances of a plugin in the
-  process) and `instances_revision()`. A handle:
-  - `id()`: an `InstanceId` saved with the project, new for a duplicated
-    instance (same state loaded while the original lives);
-  - `track()`: `TrackInfo { name, color, index }` from the host (VST3
-    `IInfoListener`, CLAP `track-info`), now for every plugin, not only
-    with `[mcp]`;
-  - `value` / `normalized` and `begin` / `set` / `end` / `edit`: change a
-    parameter from any thread (not the audio thread) and tell the host as a
-    gesture, so DAWs record automation on the right track;
-  - `wake()`: a sleeping instance processes its next block (CLAP:
-    `request_process`); edits through a handle and loaded state wake too;
-  - `store()`: a key-value store (text or bytes) saved with the project;
-  - `on_message` / `post`: JSON messages with the web editor.
-- Web editors: `ferritron.send(obj)`, `ferritron.onMessage(fn)`,
-  `ferritron.instance` (`{ id, track }`) and `ferritron.onInstanceChange(fn)`.
-- GPU editors: `Input::Leave`; `Ui::set_cursor(Cursor::…)`;
-  `Ui::redraw_handle()` (`RedrawHandle::request()` from any thread) and
-  `Ui::request_redraw()`; editors also redraw when their instance (track,
-  store) or the list of instances changes; `Ui::track()`, `Ui::track_name()`,
-  `Ui::instance_id()`; `Ui::for_tests::<P>(w, h)` for unit tests of editor
-  logic without host or GPU.
-- Parameters: `automatable = false` and `hidden = true` in the project file
-  (`ParamOptions`, `ParamSet::options`). VST3: no `kCanAutomate` /
-  `kIsHidden`; CLAP: no `CLAP_PARAM_IS_AUTOMATABLE` / `CLAP_PARAM_IS_HIDDEN`.
-  The Ferritron Editor's CLI takes `--hidden` and `--not-automatable`.
-- Tests: `Harness::params()` (typed), `Harness::instance()`,
-  `Harness::set_track()`, `Harness::send_message()`.
-- `ferritron-testhost`: screenshots as PNG (`--bmp` for BMP);
-  `--instances N` also with `--gui` (each instance told its own track);
-  mouse scripts `--drag X0 Y0 X1 Y1`, `--move X Y`, `--wheel X Y N`, `--leave`.
-- `cargo ferritron bundle` warns when the tool and the plugin's Ferritron
-  versions differ.
-- C ABI: `ferritron.host.v2` (`ferritron_host_callbacks2`: edits as
-  gestures, `request_process`), `ferritron.track.v1` (`ferritron_track_info`),
-  `FERRITRON_PARAM_HIDDEN`. The callbacks' `ctx` is the same pointer as the
-  editor's `ferritron_view_host::ctx`, which is how editors find their instance.
-- Example `examples/instances`: every instance with its track, levels set
-  from any instance's editor, a note per track in the store.
-- **SDK management**: one rule finds every SDK (`ferritron_build::sdk`): a
-  version pinned in the project file (`[sdk] vst3 = "3.8.1"`), else `source`
-  in `sdk.toml` (`auto`, `env`, `managed`, `path`), else the build stops and
-  lists where it looked. Ferritron's SDK folder holds several versions side
-  by side (`C:\Ferritron\SDK` or `~/Ferritron/SDK`, `FERRITRON_SDK_ROOT`).
-  `cargo ferritron sdk status | list | available | fetch | use | source |
-  remove`: `fetch` shows the license and asks before downloading from the
-  publisher, checks each part (SHA-256, or the git commit of a tag archive)
-  and leaves nothing behind on failure. New crate `ferritron-sdk` (catalog
-  and fetching). Without `sdk.toml`, builds behave as in 1.1.
-- **macOS targets**: `cargo ferritron bundle --target aarch64-apple-darwin |
-  x86_64-apple-darwin | universal-apple-darwin` (bundle layout chosen by
-  the target, not the computer; universal joined with lipo). From Windows or
-  Linux through xclang (`cargo ferritron sdk fetch xclang`, then `fetch
-  macos` for Apple's SDK under Apple's terms). macOS 13.0 minimum
-  (`MACOSX_DEPLOYMENT_TARGET`). `cargo ferritron notarize <bundle>` (Mac,
-  `xcrun notarytool`). Off a Mac, bundles are signed with `rcodesign` if
-  installed.
-- CI: `.github/workflows/macos.yml` bundles the examples on macOS and runs
-  the VST3 validator, clap-validator and auval; optionally validates bundles
-  cross-built on Windows.
-- Ferritron Editor (closed source): SDK settings (source, version, fetch
-  after the license sheet, delete), checks for newer SDKs and for a newer
-  Editor; the Windows starter kit is also an installer
-  (`Ferritron-StarterKit-<v>-windows-x64-setup.exe`, Inno Setup, per user),
-  and an Editor installed with it updates itself: the new setup is
-  downloaded in the background, checked against the release's SHA-256 and
-  run without a window when the Editor quits. The Editor's program is
-  `Ferritron Editor.exe` in every package.
+### 追加
+- **インスタンスハンドル**（`ferritron::InstanceHandle`、`Send + Sync`、クローン軽量）: プラグインは
+  `Process::init`（新設、作成後に一度だけ呼ばれる）と `Context::instance` で自身のハンドルを受け取り、エディタは
+  `Ui::instance`（GPU）と `window.ferritron.instance`（Web）、任意のコードは `ferritron::instances::<P>()`
+  （プロセス内の生存中インスタンス一覧）と `instances_revision()` から取得できます。ハンドルが提供する機能:
+  - `id()`: プロジェクトと一緒に保存される `InstanceId`。複製されたインスタンス（元のインスタンスが生存中に
+    同じ状態を読み込んだ場合）には新しい ID が割り当てられます。
+  - `track()`: ホストからの `TrackInfo { name, color, index }`（VST3 `IInfoListener`、CLAP `track-info`）。
+    `[mcp]` 使用時に限らず全プラグインで利用できるようになりました。
+  - `value` / `normalized` と `begin` / `set` / `end` / `edit`: 任意のスレッド（オーディオスレッド以外）から
+    パラメータを変更してジェスチャーとしてホストへ伝え、DAW が正しいトラックへオートメーションを記録できます。
+  - `wake()`: スリープ中のインスタンスに次のブロックを処理させます（CLAP は `request_process`）。ハンドル経由の
+    編集や状態読み込みでも起床します。
+  - `store()`: プロジェクトと一緒に保存されるキー・バリューストア（テキストまたはバイト列）。
+  - `on_message` / `post`: Web エディタとの JSON メッセージ送受信。
+- Web エディタ: `ferritron.send(obj)`、`ferritron.onMessage(fn)`、`ferritron.instance`（`{ id, track }`）、
+  `ferritron.onInstanceChange(fn)` を追加しました。
+- GPU エディタ: `Input::Leave`、`Ui::set_cursor(Cursor::…)`、`Ui::redraw_handle()`（任意のスレッドから
+  `RedrawHandle::request()`）、`Ui::request_redraw()` を追加しました。インスタンス（トラック、ストア）や
+  インスタンス一覧の変化時にも再描画されます。また `Ui::track()`、`Ui::track_name()`、`Ui::instance_id()`、
+  ホストや GPU なしでエディタロジックを単体テストできる `Ui::for_tests::<P>(w, h)` を追加しました。
+- パラメータ: プロジェクトファイルで `automatable = false` と `hidden = true` を指定できるようになりました
+  （`ParamOptions`、`ParamSet::options`）。VST3 では `kCanAutomate` / `kIsHidden`、CLAP では
+  `CLAP_PARAM_IS_AUTOMATABLE` / `CLAP_PARAM_IS_HIDDEN` に反映されます。Ferritron Editor の CLI は `--hidden` と
+  `--not-automatable` を受け付けます。
+- テスト: `Harness::params()`（型付き）、`Harness::instance()`、`Harness::set_track()`、`Harness::send_message()`。
+- `ferritron-testhost`: PNG 形式のスクリーンショット（BMP 用に `--bmp`）、`--gui` と併用できる `--instances N`
+  （各インスタンスに固有のトラック情報を通知）、マウス操作スクリプト `--drag X0 Y0 X1 Y1`、`--move X Y`、
+  `--wheel X Y N`、`--leave`。
+- `cargo ferritron bundle` が、ツールとプラグインの Ferritron バージョンが異なるときに警告を出すようになりました。
+- C ABI: `ferritron.host.v2`（`ferritron_host_callbacks2`: ジェスチャーとしての編集、`request_process`）、
+  `ferritron.track.v1`（`ferritron_track_info`）、`FERRITRON_PARAM_HIDDEN`。コールバックの `ctx` はエディタの
+  `ferritron_view_host::ctx` と同じポインタであり、エディタはこれを使って自身のインスタンスを見つけます。
+- サンプル `examples/instances`: 各インスタンスをトラックとともに表示し、どのインスタンスのエディタからでも
+  レベルを設定でき、ストアにトラックごとのメモを保存します。
+- **SDK 管理**: すべての SDK を 1 つのルールで探すようになりました（`ferritron_build::sdk`）: プロジェクト
+  ファイルでのバージョン固定（`[sdk] vst3 = "3.8.1"`）、なければ `sdk.toml` の `source`（`auto`、`env`、
+  `managed`、`path`）、それもなければ探索場所を列挙してビルドを停止します。Ferritron の SDK フォルダには
+  複数バージョンを並べて置けます（`C:\Ferritron\SDK` または `~/Ferritron/SDK`、`FERRITRON_SDK_ROOT`）。
+  `cargo ferritron sdk status | list | available | fetch | use | source | remove` を追加し、`fetch` は配布元から
+  ダウンロードする前にライセンスを表示して確認を取り、各パートを検証し（SHA-256 またはタグアーカイブの git
+  コミット）、失敗時には何も残しません。新クレート `ferritron-sdk`（カタログと取得処理）を追加しました。
+  `sdk.toml` がない場合、ビルドは 1.1 と同じ挙動です。
+- **macOS ターゲット**: `cargo ferritron bundle --target aarch64-apple-darwin | x86_64-apple-darwin | universal-apple-darwin`
+  （バンドル構成は実行マシンではなくターゲットで決まり、universal は lipo で結合）。Windows や Linux からは
+  xclang 経由でビルドできます（`cargo ferritron sdk fetch xclang` の後、Apple の規約のもとで Apple SDK 向けに
+  `fetch macos`）。最小対応は macOS 13.0（`MACOSX_DEPLOYMENT_TARGET`）。Mac 上では
+  `cargo ferritron notarize <bundle>`（`xcrun notarytool`）が使え、Mac 以外では `rcodesign` がインストールされて
+  いれば署名します。
+- CI: macOS 上でサンプルをバンドルして VST3 validator、clap-validator、auval を実行する `.github/workflows/macos.yml`
+  を追加しました（任意で Windows でクロスビルドしたバンドルも検証可能）。
+- Ferritron Editor（クローズドソース）: SDK 設定（取得元、バージョン、ライセンスシート確認後の取得、削除）、
+  新しい SDK と新しい Editor の更新確認を追加しました。Windows スターターキットはインストーラー形式
+  （`Ferritron-StarterKit-<v>-windows-x64-setup.exe`、Inno Setup、ユーザー単位）でも提供され、それで導入した
+  Editor は自動更新されます（新しいセットアップをバックグラウンドでダウンロードし、リリースの SHA-256 で検証して、
+  Editor 終了時にウィンドウなしで実行）。Editor の実行ファイル名は全パッケージで `Ferritron Editor.exe` に統一
+  しました。
 
-### Changed
-- **Project files are `<name>.ferritroject`**. `.frtx` is still read
-  everywhere (build, CLI, Editor); a package with both is an error. New
-  projects, the examples and locked projects (`.ferritroject-locked`;
-  `.frtx-locked` still opens) use the new name.
-- `ParamSet` gained `options` (default provided); `Context` and the
-  `ferritron-core` state format gained the fields above. `Input` (GPU) has a
-  new variant, `Leave`: an exhaustive `match` on it needs a new arm.
+### 変更
+- **プロジェクトファイル名を `<name>.ferritroject` に変更しました。** `.frtx` もすべての箇所（ビルド、CLI、
+  Editor）で引き続き読み込めますが、両方が同一パッケージにある場合はエラーになります。新規プロジェクト、
+  サンプル、ロックされたプロジェクト（`.ferritroject-locked`。`.frtx-locked` も引き続き開けます）は新しい名前を
+  使います。
+- `ParamSet` に `options`（既定実装あり）を追加し、`Context` と `ferritron-core` の状態形式に上記フィールドを
+  追加しました。`Input`（GPU）に新しいバリアント `Leave` が加わったため、網羅的な `match` にはアームの追加が
+  必要です。
 
-### Not in this release
-- Instance handles, track info and editor messages need the plugin and its
-  editor in the host's process: with `[isolation]` or `[view] process =
-  true`, and during hot reload, `Ui::instance` is `None` and handles see no host.
-- Audio Unit: edits through handles use `ferritron.host.v1` (one-shot
-  edits); no track info.
-- macOS: still not built or run on a Mac by the maintainers; the CI
-  workflow is written but has not run yet. Cross-built bundles are "builds",
-  not "runs", until a Mac validates them.
-- From the PanStudio requests, still open: a 2D drawing helper with Japanese
-  font fallback for GPU editors, native tooltips and menus, multichannel
-  buses, transport, sidechain, smoothing and meter helpers, presets, undo,
-  DirectLink discovery, groups, floating editor windows; the CLAP
-  validator's denormal warning was not investigated (no validator here).
+### このリリースに含まれないもの
+- インスタンスハンドル、トラック情報、エディタメッセージは、プラグインとエディタがホストのプロセス内にあることを
+  前提とします。`[isolation]` や `[view] process = true` の場合、およびホットリロード中は `Ui::instance` が
+  `None` になり、ハンドルからホストは見えません。
+- Audio Unit: ハンドル経由の編集は `ferritron.host.v1`（単発編集）を使い、トラック情報には未対応です。
+- macOS: メンテナーによる Mac 実機でのビルドと実行はまだ行っていません。CI ワークフローは作成済みですが未実行
+  です。クロスビルドしたバンドルは、Mac で検証されるまで「ビルド済み」であって「動作確認済み」ではありません。
+- PanStudio からの要望のうち未対応の項目: GPU エディタ向けの日本語フォントフォールバック付き 2D 描画ヘルパー、
+  ネイティブのツールチップとメニュー、マルチチャンネルバス、トランスポート、サイドチェーン、スムージングと
+  メーターのヘルパー、プリセット、アンドゥ、DirectLink の検出、グループ、フローティングエディタウィンドウ。
+  また CLAP バリデータの非正規化数警告は未調査です（手元にバリデータがないため）。
 
 ## 1.1.0 — 2026-11-07
 
-Dynamic performance and faster editors. Plugins built with 1.0.x build
-unchanged; parameter IDs and saved state stay valid (state saved by 1.1.0
-may carry the new Quality switch, which 1.0.x ignores).
+動的なパフォーマンス向上とエディタの高速化を行いました。1.0.x で作ったプラグインはそのままビルドでき、
+パラメータ ID と保存状態も引き続き有効です（1.1.0 で保存した状態には新しい音質スイッチが含まれる場合が
+ありますが、1.0.x は無視します）。
 
-### Added
-- **Sleeping on silence**: once a plugin's input has been silent (below
-  -120 dBFS) for as long as its output can go on, `process` is no longer
-  called and the output is silence; input, notes and parameter changes wake
-  it in the same block. `Process::tail() -> Tail` says how long the output
-  goes on: `Tail::Auto` (default: input and output silent and no note held
-  for two seconds), `Tail::Samples(n)` or `Tail::Infinite`.
-  Hosts are told: VST3 silence flags and `getTailSamples` (it reported
-  "no tail" before, which let some hosts cut reverb tails), CLAP
-  `CLAP_PROCESS_SLEEP`, constant mask and the `clap.tail` extension.
-  C ABI extension `ferritron.sleep.v1`.
-- **Export quality**: `Quality` (`Normal`, `Best`) in `Context::quality`
-  and `Setup::quality`. Best while the host renders offline (export, bounce),
-  Normal otherwise; VST3 now passes the host's per-block process mode, so the
-  quality follows within the block. `[quality]` in the project file adds a
-  "Quality" switch (Auto / Normal / Best; 音質: 自動 / 標準 / 最高) the user
-  sets by hand; saved with the project, not automatable.
-- Web editors: `[view] background = "#rrggbb"` (painted until the page
-  draws, no white flash) and `[view] preload` (default true).
-  `ferritron.builtins` gives the page the bypass and Quality switches.
-- `Harness::set_offline` and `Harness::sleeping` for tests.
-- `ferritron-testhost`: `timing:` lines, `FERRITRON_TESTHOST_OPEN_AFTER`,
-  `FERRITRON_TESTHOST_REOPEN`; `FERRITRON_TRACE=1` traces editor and GPU
-  start-up in plugins.
+### 追加
+- **無音時のスリープ**: プラグインの入力が無音（-120 dBFS 未満）のまま出力が続き得る時間が過ぎると、
+  `process` を呼ばずに無音を出力します。入力、ノート、パラメータ変更があると同一ブロック内で復帰します。
+  出力が続く時間は `Process::tail() -> Tail` で指定します（既定の `Tail::Auto` は入力・出力とも無音かつ
+  保持ノートなしが 2 秒続いたとき、`Tail::Samples(n)`、または `Tail::Infinite`）。ホストへも通知されます:
+  VST3 の無音フラグと `getTailSamples`（以前は「テールなし」を返していたため一部ホストがリバーブのテールを
+  切ることがありました）、CLAP の `CLAP_PROCESS_SLEEP`、コンスタントマスク、`clap.tail` 拡張。C ABI 拡張は
+  `ferritron.sleep.v1` です。
+- **書き出し音質**: `Context::quality` と `Setup::quality` に `Quality`（`Normal`、`Best`）を追加しました。
+  ホストのオフラインレンダリング（書き出し、バウンス）中は Best、それ以外は Normal になります。VST3 がホストの
+  ブロックごとの処理モードを渡すようになり、ブロック単位で音質が追従します。プロジェクトファイルに `[quality]` を
+  書くと、ユーザーが手動で切り替えられる「Quality」スイッチ（Auto / Normal / Best、音質: 自動 / 標準 / 最高）が
+  付きます。プロジェクトに保存され、オートメーションはできません。
+- Web エディタ: `[view] background = "#rrggbb"`（ページが描画されるまで塗る背景色で、白いちらつきを防止）と
+  `[view] preload`（既定 true）を追加しました。`ferritron.builtins` からページへバイパスと音質スイッチを渡します。
+- テスト用に `Harness::set_offline` と `Harness::sleeping` を追加しました。
+- `ferritron-testhost`: `timing:` 行、`FERRITRON_TESTHOST_OPEN_AFTER`、`FERRITRON_TESTHOST_REOPEN`。
+  `FERRITRON_TRACE=1` でプラグイン内のエディタおよび GPU 起動をトレースできます。
 
-### Changed
-- **Open source**: Ferritron is dual-licensed under MIT or Apache-2.0
-  (`LICENSE-MIT`, `LICENSE-APACHE`). The Ferritron Editor (with project
-  locks) is closed source and distributed on the Releases page, alone or in
-  a starter kit with Ferritron.
-- New-project templates moved from the Editor to `ferritron-manifest`
-  (`Template`, `new_project`), so `cargo ferritron new` no longer depends on
-  the Editor. New projects find the framework through `FERRITRON_HOME`, or
-  above the running program (a checkout, or a starter kit's `ferritron/`
-  next to `bin/`), instead of a path fixed at build time.
-- **Web editors open fast** (Windows): WebView2's browser process is started
-  asynchronously 250 ms after the first instance is created (not for
-  instances a host only creates to scan) and kept by a hidden
-  web view while instances exist; all editors share one environment.
-  Opening went from 300 ms or more (and seconds while a previous browser was
-  still shutting down) to about 60–80 ms.
-- WebView2 data is kept per host program (`%LOCALAPPDATA%\Ferritron\WebView2\<host>`):
-  two programs with different WebView2 options sharing one folder made the
-  second one fail to open any editor (`ERROR_INVALID_STATE`), for example
-  two DAWs open at once.
-- **Right click** in web editors no longer shows the browser's menu; pages
-  still receive `contextmenu` for menus of their own
-  (`ferritron.nativeContextMenu = true` restores it). Browser shortcut keys
-  (reload, print, find) are off.
-- **WebAssembly plugins** keep their compiled module on disk
-  (`%LOCALAPPDATA%\Ferritron\wasm`, keyed by the module and wasmtime's
-  settings): loading went from about 190 ms to about 2 ms.
-  `FERRITRON_WASM_NO_CACHE` turns it off.
-- **GPU processing** starts only Vulkan (Metal on Apple) first instead of
-  every wgpu backend, falling back to the others without a hardware GPU;
-  `WGPU_BACKEND` overrides. The first activation went from about 790 ms to
-  about 400 ms.
+### 変更
+- **オープンソース化**: Ferritron を MIT または Apache-2.0 のデュアルライセンスとしました（`LICENSE-MIT`、
+  `LICENSE-APACHE`）。Ferritron Editor（プロジェクトロック機能付き）はクローズドソースとし、単体または
+  Ferritron 同梱のスターターキットとして Releases ページで配布します。
+- 新規プロジェクトのテンプレートを Editor から `ferritron-manifest`（`Template`、`new_project`）へ移したため、
+  `cargo ferritron new` が Editor に依存しなくなりました。新規プロジェクトはビルド時固定パスではなく、
+  `FERRITRON_HOME` または実行プログラムの上位ディレクトリ（チェックアウト、またはスターターキットの `bin/` の
+  隣の `ferritron/`）からフレームワークを探します。
+- **Web エディタの高速オープン**（Windows）: WebView2 のブラウザプロセスを最初のインスタンス作成から 250 ms
+  後に非同期起動し（ホストがスキャン目的だけで作ったインスタンスでは起動しない）、インスタンスが存在する間は
+  非表示の WebView で維持し、全エディタで 1 つの環境を共有します。開く時間は 300 ms 以上（前のブラウザ終了待ち
+  がある場合は数秒）から約 60〜80 ms になりました。
+- WebView2 のデータをホストプログラムごとに分けるようにしました（`%LOCALAPPDATA%\Ferritron\WebView2\<host>`）。
+  異なる WebView2 オプションを持つ 2 つのプログラム（例: 2 つの DAW の同時起動）が同じフォルダを共有すると、
+  2 つ目でどのエディタも開けなくなる問題（`ERROR_INVALID_STATE`）を解消しました。
+- **Web エディタでの右クリック**でブラウザのメニューが出ないようにしました。ページには引き続き独自のメニュー用
+  に `contextmenu` イベントが届きます（`ferritron.nativeContextMenu = true` で元に戻せます）。ブラウザの
+  ショートカットキー（再読み込み、印刷、検索）も無効化しました。
+- **WebAssembly プラグイン**のコンパイル済みモジュールをディスクにキャッシュするようにしました
+  （`%LOCALAPPDATA%\Ferritron\wasm`、モジュールと wasmtime 設定をキーとする）。読み込み時間が約 190 ms から
+  約 2 ms になりました。`FERRITRON_WASM_NO_CACHE` で無効化できます。
+- **GPU 処理**で全 wgpu バックエンドではなく最初に Vulkan（Apple では Metal）だけを起動し、ハードウェア GPU が
+  ない場合のみ他にフォールバックするようにしました（`WGPU_BACKEND` で上書き可能）。初回有効化が約 790 ms から
+  約 400 ms になりました。
 
 ## 1.0.1 — 2026-11-07
 
-Refactoring only: no change to the plugin API, the project file format, the
-C ABI, parameter IDs or saved state. Plugins built with 1.0.0 build unchanged.
+リファクタリングのみです。プラグイン API、プロジェクトファイル形式、C ABI、パラメータ ID、保存状態に変更は
+ありません。1.0.0 で作ったプラグインはそのままビルドできます。
 
-### Added
-- `ferritron::VERSION`: the Ferritron version a plugin is built with.
-- `cargo ferritron --version`.
-- New projects (`cargo ferritron new`, Ferritron Editor) record the Ferritron
-  version they were made with in their `ferritron` dependency.
-- `crates/ferritron-build`: helpers shared by the build scripts (finding the
-  developer's SDKs, error messages, `FERRITRON_SKIP_NATIVE`).
+### 追加
+- `ferritron::VERSION`: プラグインのビルドに使われた Ferritron のバージョン。
+- `cargo ferritron --version`。
+- 新規プロジェクト（`cargo ferritron new`、Ferritron Editor）が、作成時の Ferritron バージョンを `ferritron`
+  依存関係に記録するようにしました。
+- `crates/ferritron-build`: ビルドスクリプト間で共有するヘルパー（開発者の SDK 探索、エラーメッセージ、
+  `FERRITRON_SKIP_NATIVE`）。
 
-### Changed
-- GPU editors (`ferritron-gpu-view`): the drawing, input and resize logic
-  that the Windows and macOS views had twice is now one `Canvas`.
-- GPU processing (`ferritron-gpu`): the shared GPU threads of convolvers and
-  real-time IIR banks use one generic batcher (`batch.rs`) instead of two copies.
-- Isolation (`ferritron-core`): the Win32 declarations that `os.rs` and
-  `shm.rs` each had are in one module (`isolation/win32.rs`), and starting a
-  child through `rundll32.exe` is one function used by plugins and editors in
-  their own process.
-- VST3, CLAP, ARA and test host build scripts use `ferritron-build`. The test
-  host now checks that `VST3_SDK_DIR` / `CLAP_SDK_DIR` contain the SDK.
-- Smaller cleanups: one parameter-type mapping in the macro, one Slang
-  harness prelude, a state helper in the ABI tests, `cargo_program()` in the CLI.
+### 変更
+- GPU エディタ（`ferritron-gpu-view`）: Windows と macOS のビューに重複していた描画・入力・リサイズのロジックを
+  1 つの `Canvas` に統合しました。
+- GPU 処理（`ferritron-gpu`）: コンボルバーとリアルタイム IIR バンクの共有 GPU スレッドを、2 つのコピーから
+  1 つの汎用バッチャー（`batch.rs`）に統合しました。
+- プロセス分離（`ferritron-core`）: `os.rs` と `shm.rs` に重複していた Win32 宣言を 1 つのモジュール
+  （`isolation/win32.rs`）にまとめ、`rundll32.exe` 経由の子プロセス起動を、別プロセスのプラグインとエディタで
+  共有する 1 つの関数にしました。
+- VST3、CLAP、ARA、テストホストのビルドスクリプトが `ferritron-build` を使うようにしました。テストホストは
+  `VST3_SDK_DIR` / `CLAP_SDK_DIR` に SDK が含まれているかも検査します。
+- その他の小規模整理: マクロ内のパラメータ型マッピングの一本化、Slang ハーネスプレリュードの一本化、ABI テストの
+  状態ヘルパー、CLI の `cargo_program()`。
 
 ## 1.0.0
 
-The first version: VST3 / CLAP / ARA 2 / Audio Unit (macOS, not yet run on a
-Mac), web and GPU editors, isolation levels 1–3, hot reload, GPU processing,
-node graphs, Slang kernels, C++ / C# plugins, MCP, Ferritron Editor and
-project locks. See `docs/architecture.md` (design doc up to v1.36).
+最初のバージョンです。VST3 / CLAP / ARA 2 / Audio Unit（macOS、Mac 実機では未実行）、Web および GPU エディタ、
+分離レベル 1〜3、ホットリロード、GPU 処理、ノードグラフ、Slang カーネル、C++ / C# プラグイン、MCP、
+Ferritron Editor、プロジェクトロックを備えます。`docs/architecture.md`（v1.36 までの設計書）を参照してください。

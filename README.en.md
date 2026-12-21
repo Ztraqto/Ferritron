@@ -18,12 +18,12 @@ A simple, fast and extensible audio plugin framework written in Rust.
 ## New in 2.5.0 Alpha 8
 
 New since 2.1.0 Alpha 6 (2.2.0 Alpha 7 was not published on its own, so it is included here). No breaking changes.
-Details: "2.5.0 Alpha 8" and "2.2.0 Alpha 7" in [CHANGELOG.md](CHANGELOG.md).
+Details: "2.5.0 Alpha 8" and "2.2.0 Alpha 7" in [CHANGELOG.en.md](CHANGELOG.en.md).
 
 | Feature | What it does | How / details | Status |
 |---|---|---|---|
 | ZKR editors | With ZKR, FNG's successor, an editor is a screen written in a `.zkr` file: parameters, automation, DPI scale, GPU / CPU drawing, external 3D, and a Development Mode that reloads the `.zkr` while the plugin runs | `[view] editor = "ZkrAdapter<Editor>"`, [docs/zkr.md](docs/zkr.md) | 2.5.0 Alpha 8 |
-| External windows | Any number of windows beside the editor: framed or frameless, min / max size, always on top, docking (to each other, the editor and the screen's edges), per-monitor DPI | `Ui::open_window`, [docs/external-windows.md](docs/external-windows.md), `examples/gpu-windows` | 2.5.0 Alpha 8; tested on Windows, type-checked only on macOS |
+| External windows | Any number of windows beside the editor: framed or frameless, min / max size, always on top, docking (to each other, the editor and the screen's edges), per-monitor DPI | `Ui::open_window`, [docs/external-windows.en.md](docs/external-windows.en.md), `examples/gpu-windows` | 2.5.0 Alpha 8; tested on Windows, type-checked only on macOS |
 | Plugins that open their own input | The standalone host opens no default input | `Process::OWNS_INPUT` | 2.5.0 Alpha 8 |
 | Less FNG memory | For a 1800×1050 editor: CPU drawing 105 → about 16 MB, GPU drawing 397 → about 146 MB | Nothing to change | 2.2.0 Alpha 7 |
 | Baking | The part that does not move is drawn once and kept; each frame draws only what moves | `FngEditor::draw_still` | 2.2.0 Alpha 7 |
@@ -31,6 +31,16 @@ Details: "2.5.0 Alpha 8" and "2.2.0 Alpha 7" in [CHANGELOG.md](CHANGELOG.md).
 | Files in and out | Files dropped on the editor arrive in the plugin; files can be dragged out of the editor | `Input::FilesDropped`, `Ui::drag_files` | 2.2.0 Alpha 7 (Windows) |
 | For plugins that host other plugins | A sidechain input for instruments; parameter names per instance | `[audio] sidechain`, `InstanceHandle::set_param_label` | 2.2.0 Alpha 7 |
 | Ear Safety | Silences the output within 5 ms when its short-term loudness goes over 0 LUFS or a sample is not a number | `set_ear_safety(true)` (off by default) | 2.2.0 Alpha 7 |
+
+## Plugins made with Ferritron
+
+Ferritron is used in shipping products of [Ztraqto Audio](https://audio.ztraqto.com/) (pages in Japanese).
+
+| Plugin | What it does | Formats | OS | Ferritron features it uses | Status |
+|---|---|---|---|---|---|
+| [Wipper](https://audio.ztraqto.com/p/wipper) | A plugin and app that records the DAW's screen together with the master output, just by inserting it; recordings can be compressed to a size Discord and similar services accept | VST3 / CLAP / AU / LV2 / standalone | Windows / macOS | GPU editor (FNG), MegaLink, DirectLink, standalone | 1.0.0 (free) |
+| [PlugVM](https://audio.ztraqto.com/p/plugvm) | A plugin for plugins: runs each plugin isolated and lets it do only what its "permission tags" allow; when a loaded plugin crashes, the DAW does not | VST3 / CLAP / LV2 | Windows | GPU editor (FNG), the features for plugins that host other plugins | 0.1.0 Alpha (free) |
+| [Athena-QX](https://audio.ztraqto.com/p/athena-qx) | A 64-band equalizer with dynamics and resonance suppression in every band | VST3 | Windows / macOS | GPU editor (FNG), DSP parts | Coming soon |
 
 ## Platforms and plugin formats
 
@@ -1562,13 +1572,13 @@ WAM and the Android app).
 ## Versions
 
 All Ferritron crates share one version (currently **2.0.0**); see
-[CHANGELOG.md](CHANGELOG.md). Pin it in a plugin with
+[CHANGELOG.en.md](CHANGELOG.en.md). Pin it in a plugin with
 `ferritron = { path = "...", version = "2.0.0" }`; `ferritron::VERSION` and
 `cargo ferritron --version` report it.
 
 > **Ferritron 1.4.x and older are deprecated.** Use 2.0.0 for new work and move existing
 > plugins up: see [docs/migration-2.0.md](docs/migration-2.0.md) and "Moving up from 1.4.x" in
-> [CHANGELOG.md](CHANGELOG.md). Older versions get no fixes, and `cargo ferritron bundle`
+> [CHANGELOG.en.md](CHANGELOG.en.md). Older versions get no fixes, and `cargo ferritron bundle`
 > warns when a plugin uses one.
 
 ## License

@@ -11,7 +11,7 @@ file** (`<name>.ferritroject`, TOML) that declares everything static, and a **Ru
 the typed parameters, stable parameter IDs and the VST3/CLAP entry points from
 the project file.
 
-**Version: 2.5.0** (2.5.0 Alpha 8; all crates share it; history in [CHANGELOG.md](CHANGELOG.md)).
+**Version: 2.5.0** (2.5.0 Alpha 8; all crates share it; history in [CHANGELOG.en.md](CHANGELOG.en.md)).
 2.5 has no breaking changes from 2.2 (see `docs/migration-2.5.md`), 2.2 none from 2.1 (`docs/migration-2.2.md`), and 2.1 none from 2.0 (`docs/migration-2.1.md`).
 **Ferritron 1.4.x and older are deprecated**: new plugins and fixes target 2.5.0; do not start
 work against an older version, and move existing plugins up (see `docs/migration-2.0.md` and
@@ -178,7 +178,7 @@ instead of audio input: iterate `ctx.notes()` (each has `offset` in samples,
   `ferritron::gpu_view::GpuEditor`. See [examples/gpu-view](examples/gpu-view).
 - `[view] process = true` runs any editor in its own process.
 - (2.2) GPU editors open external windows of their own (`Ui::open_window`, framed or frameless,
-  docking magnetically): [docs/external-windows.md](docs/external-windows.md),
+  docking magnetically): [docs/external-windows.en.md](docs/external-windows.en.md),
   [examples/gpu-windows](examples/gpu-windows). Windows tested; macOS type-checked only.
 - (2.5) **ZKR editors** (the recommended GUI for new plugins; FNG's successor): `backend = "gpu"`,
   `editor = "ZkrAdapter<Editor>"` from the `zkr-ferritron` crate of the ZKR repository, the screen in

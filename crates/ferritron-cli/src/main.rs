@@ -940,7 +940,7 @@ fn warn_on_version_mismatch(metadata: &serde_json::Value) {
         .filter(|v| is_deprecated(v))
     {
         eprintln!(
-            "warning: this plugin uses Ferritron {old}, which is deprecated (1.4.x and older get no fixes). Move it to 2.0.0: see docs/migration-2.0.md and \"Moving up from 1.4.x\" in CHANGELOG.md"
+            "warning: this plugin uses Ferritron {old}, which is deprecated (1.4.x and older get no fixes). Move it to 2.0.0: see docs/migration-2.0.md and \"Moving up from 1.4.x\" in CHANGELOG.en.md"
         );
     }
     let framework = metadata["packages"]

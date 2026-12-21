@@ -32,6 +32,16 @@ Rust で書かれた、シンプルで速く、拡張しやすいオーディオ
 | ほかのプラグインを読み込むプラグイン向け | インストゥルメントのサイドチェーン入力、インスタンスごとのパラメーター名 | `[audio] sidechain`、`InstanceHandle::set_param_label` | 2.2.0 Alpha 7 |
 | Ear Safety | 出力が短期ラウドネスで 0 LUFS を超えたとき、または数値でないサンプルのとき、5 ms で無音にします | `set_ear_safety(true)`（既定はオフ） | 2.2.0 Alpha 7 |
 
+## Ferritron で作られたプラグイン
+
+Ferritron は、[Ztraqto Audio](https://audio.ztraqto.com/) の製品で実際に使われています。
+
+| プラグイン | 内容 | 形式 | OS | 使っている Ferritron の機能 | 状況 |
+|---|---|---|---|---|---|
+| [Wipper](https://audio.ztraqto.com/p/wipper) | DAW に挿すだけで、DAW の画面とマスターの音を合わせて録画するプラグイン兼アプリ。録った動画は Discord などに送れる大きさに圧縮できます | VST3 / CLAP / AU / LV2 / スタンドアロン | Windows / macOS | GPU エディタ（FNG）、MegaLink、DirectLink、スタンドアロン | 1.0.0（無料） |
+| [PlugVM](https://audio.ztraqto.com/p/plugvm) | プラグインを 1 つずつ隔離して動かし、「権限タグ」で許したことしかできないようにする、プラグインのためのプラグイン。読み込んだプラグインが落ちても DAW は落ちません | VST3 / CLAP / LV2 | Windows | GPU エディタ（FNG）、ほかのプラグインを読み込むプラグイン向けの機能 | 0.1.0 Alpha（無料） |
+| [Athena-QX](https://audio.ztraqto.com/p/athena-qx) | バンドごとにダイナミクスとレゾナンス抑制を持つ、64 バンドのイコライザー | VST3 | Windows / macOS | GPU エディタ（FNG）、DSP 部品 | 近日公開 |
+
 ## 対応表
 
 | | Windows（x64） | macOS | Linux（x64） | iPhone / iPad | Android | Web |
@@ -1480,7 +1490,7 @@ Ferritron のすべてのクレートは1つのバージョンを共有します
 `cargo ferritron --version` で確認できます。
 
 > **Ferritron 1.4.x 以前は非推奨です。** 新しい開発には 2.0.0 を使い、既存のプラグインも
-> 移行してください。手順は [docs/migration-2.0.md](docs/migration-2.0.md) と [CHANGELOG.md](CHANGELOG.md) の「Moving up from 1.4.x」を参照してください。
+> 移行してください。手順は [docs/migration-2.0.md](docs/migration-2.0.md) と [CHANGELOG.md](CHANGELOG.md) の「1.4.x からの移行」を参照してください。
 > 古い版は修正されません。古い版を使うプラグインを `cargo ferritron bundle` すると警告が出ます。
 
 ## ライセンス
