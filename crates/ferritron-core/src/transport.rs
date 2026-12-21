@@ -68,7 +68,10 @@ impl TransportC {
         let has = |bit: u32| self.flags & bit != 0;
         Transport {
             tempo: has(TRANSPORT_TEMPO).then_some(self.tempo),
-            time_signature: (has(TRANSPORT_TIME_SIGNATURE) && self.numerator > 0 && self.denominator > 0).then_some((self.numerator, self.denominator)),
+            time_signature: (has(TRANSPORT_TIME_SIGNATURE)
+                && self.numerator > 0
+                && self.denominator > 0)
+                .then_some((self.numerator, self.denominator)),
             playing: has(TRANSPORT_PLAYING),
             recording: has(TRANSPORT_RECORDING),
             position_beats: has(TRANSPORT_POSITION_BEATS).then_some(self.position_beats),

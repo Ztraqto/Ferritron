@@ -6,6 +6,209 @@ every crate of the workspace shares one version (`[workspace.package]` in
 `ferritron = { path = "...", version = "2.0.0" }`, and read it at run time as
 `ferritron::VERSION`.
 
+## 2.5.0 Alpha 8 — 2026-12-21
+
+For plugins whose editor is made with ZKR. No breaking changes (`docs/migration-2.5.md`). Every
+crate is 2.5.0; a pin of `version = "2.2.0"`, `"2.1.0"` or `"2.0.0"` accepts it.
+
+### Wipper precheck
+
+- J11 Plugins that open their own capture devices set `Process::OWNS_INPUT`; the standalone host (Windows, Linux, macOS, iOS) then opens no default input (`AUDIO_OWNS_INPUT` in `audio_flags`, clear for older plugins).
+
+- A01 AU pulls the optional sidechain separately from the main output.
+- A02 AU reports the core tail duration and keeps an unknown tail open.
+- A03 AU preserves scheduled offsets and carries sample ramps across renders.
+- A04 AU accepts both transport callbacks and retains play state on missing data.
+- A05 AU propagates activation and render failures to the host.
+- A06 AU releases the editor on failed view creation.
+- A07 AU and LV2 forward editor resize requests to their containers.
+- V01 Wipper identifies editors without access to the recording instance.
+- V02 LV2 captures control baselines at restore time.
+- V03 Empty LV2 runs leave control changes pending.
+- V04 LV2 retries state copies when the serialized state grows.
+- V05 LV2 splits at transport events and tracks negative playback speeds.
+- V06 LV2 advances bar starts and retains partial time signatures.
+- V07 LV2 marks sidechain ports optional and groups stereo pairs.
+- V08 Cocoa LV2 returns the new child view and rejects missing children.
+- F01 Wipper applies smoothed recording gains per sample.
+- F02 State loading validates entries and store data before applying values.
+- F03 CLAP processes transport changes at their event offsets.
+- F04 CLAP retains rejected edits and coalesces pending gain gestures.
+- F05 VST3 and CLAP preserve final values beyond automation capacity.
+- F06 AU and CLAP audio consumers skip busy edit queues without spinning.
+- F07 VST3 and CLAP retain the actual window size on a refused restore.
+- F08 Transparent recorders can opt into processing during bypass.
+- F09 Successful state loads cancel earlier pending bulk values.
+- F10 macOS VST3 polls pending host notifications on the main queue.
+- F11 CLAP sends editor changes before sorted timed output events.
+- F12 AU MIDI packets retain their sample offsets.
+- I01 Wipper uses independent live keys across format modules.
+- I02 DirectLink serializes claims at the first unpublished slot.
+- I03 DirectLink recovers abandoned writers when a port is reopened.
+- I04 Peers can finish shared header initialization and retry transient opens.
+- I05 Darwin mapping leases recover stale names on reuse and clean up sizing failures.
+- I06 Darwin serializes name changes against concurrent opens and closes.
+- I07 MegaLink reports overruns before the next successful read.
+- I08 Unbounded MegaLink presence checks verify the writer process.
+- I09 Wipper reports rejected audio and keeps sending through reader stalls.
+- G01 Cocoa resize requests use points independently of backing scale.
+- G02 Wipper restores compact full windows within the actual resize limits.
+- G03 Explicit minimum dimensions may be below 100 px for compact editors.
+- G04 Open editors can track state restores independently of local changes.
+
+### ZKR editors
+
+- ZKR (Ztraqto Kanvas Renderer, FNG's successor) draws a plugin's editor from a `.zkr` screen:
+  its `zkr-ferritron` crate makes it a `gpu_view::GpuEditor` (`ZkrAdapter<E>`, `backend = "gpu"`),
+  on the GPU (wgpu) or the CPU, with the parameters, automation gestures, DPI scale, External
+  Floating Canvas (the external windows below), external 3D and a Development Mode that reloads
+  the screen while the plugin runs. ZKR is its own repository and depends on Ferritron, never the
+  other way round; FNG stays and is unchanged. How to set a plugin up: `docs/zkr.md`.
+
+### External windows (`gpu_view`)
+
+- `Ui::open_window::<E>(id, WindowOptions)` opens a top-level window beside the editor, drawn by
+  editor `E` of its own (any `GpuEditor`, `FngAdapter<_>` too) with its own `Ui`, on the same
+  parameters, instance and GPU device. Any number at once, each with a `WindowId`;
+  `close_window`, `is_window_open`, `window_ids`, `window_id`, `window_rect`, `move_window`,
+  `window_group`, `take_window_events` (`WindowEvent::Closed` when the user closes one,
+  `ScaleChanged`). Closing the editor closes its windows.
+- Options: title, size, placement (centered on the editor, relative to it, or on the screen),
+  min / max size, resizable, framed or frameless (`Decorations::Frameless`: rounded corners on
+  Windows 11, the system's shadow, a resize border), always on top, owned by the host's window,
+  a taskbar button. Frameless windows are moved and resized through `GpuEditor::hit_test`
+  (`FngEditor::hit_test`): `HitTest::Caption` / `Resize(Edge)` / `Client`.
+- Magnetic docking (`DockOptions`: on, threshold in logical pixels scaled per monitor, targets:
+  other windows, the editor, the screen's work area). Docked windows form a group; dragging the
+  group's leader (the editor when it is in the group, else the window opened first) moves the
+  group, another member is held within the threshold and leaves the group when pulled farther.
+  When the host's window moves, the windows docked to the editor follow.
+- Per-monitor DPI: the windows are made per-monitor aware (`Input::ScaleChanged` on a change).
+  Keys their editor does not want go to the host, as from the editor view.
+- Windows: complete and tested (`tests/external_window.rs`). macOS: `NSWindow`, type-checked
+  only, untested; no docking or taskbar option. A frameless macOS window resizes by its
+  `resize_border` and the editor's `HitTest::Resize` parts like on Windows (the view tracks the
+  drag; `min_size` / `max_size` hold; resize pointers, diagonal ones from macOS 15), with a
+  checklist for a Mac in `docs/external-windows.md`. The frameless panel of
+  `examples/gpu-windows` is resizable. Linux, iOS, an AUv3 app extension and the web:
+  `WindowError::Unsupported`. Details: `docs/external-windows.md`; example:
+  `examples/gpu-windows`.
+
+## 2.2.0 Alpha 7 — not published on its own; released with Alpha 8
+
+No breaking changes (`docs/migration-2.2.md` lists what behaves differently). Every crate is
+2.2.0; a pin of `version = "2.1.0"` or `"2.0.0"` accepts it.
+
+### FNG: much less memory, and a still part drawn once ("bake")
+
+- Memory of an FNG editor at 1800×1050 pixels (1200×700 at 1.5×), measured in one process with
+  `examples/mem_bench.rs` (numbers in `docs/performance.md`): CPU rendering 105 MB → about 16 MB
+  private memory; GPU rendering 397 MB → about 146 MB, of which about 110 MB is the graphics
+  driver's own (the D3D12 instance, adapter and device before FNG makes anything).
+- `FngEditor::draw_still` and `FngEditor::still_version` (both with defaults, so existing editors
+  are unchanged): what does not move (panels, labels, scales, images) is drawn once and kept;
+  `draw` then only draws the moving part (knobs, meters, values, animations). On the GPU the still
+  part is one layer texture (`fng::LayerId(u32::MAX)` is reserved for it); on the CPU no extra
+  buffer is kept, and each frame draws the still part again only under where the moving part was
+  (about 59 → 23 ms per frame in the measured editor).
+- New `fng::CpuRenderer::render_baked`, `fng::Bake`, `fng::BakeStats` for the same thing without
+  `gpu-view`, and `CpuRenderer::trim` to drop the caches after a full frame.
+- CPU renderer: layers are 8-bit premultiplied (they were 32-bit floats), the window frame is
+  drawn straight into the view's buffer, large fills are drawn in bands, shadow masks are 16-bit
+  and keep the repeated middle rows once, and the glyph and shadow caches are limited to 4 MB each.
+  Pictures in `PixelFormat::Rgba8` may differ from before by up to 3 per byte (8-bit rounding, the
+  same as the GPU).
+- System fonts are memory-mapped on Windows instead of read into memory (most of the 48 MB the
+  fonts took before).
+- GPU renderer: the atlas keeps no copy in memory (it grows by copying the texture on the GPU),
+  masks larger than 256×256 are kept as 128×128 tiles, shelves unused for two frames are reused
+  before the atlas grows, and an image's pixels are dropped once uploaded. `gpu-view` asks wgpu for
+  8 MB memory blocks and only the bind group size FNG needs.
+
+### Less memory outside the editor
+
+- Web editors (Windows): the browser started ahead of time (`[view] preload`, about 230 MB) now
+  ends after 5 minutes with instances but no editor open; the next editor then opens as the first
+  one did (300 ms or more instead of about 60 ms).
+- ARA: the whole audio file kept in memory (4 bytes per sample and channel, about 115 MB for five
+  minutes of 48 kHz stereo) is freed when the host turns sample access off, and read again when it
+  turns it back on. The notes found stay.
+- AI Access (MCP): the capture rings (7.7 MB per instance at 48 kHz, 31 MB at 192 kHz) are freed
+  when AI Access is turned off, and the rings replaced after a sample rate change are freed too
+  (they were kept until the instance was destroyed).
+- Data streams (`[streams]`, not taps): their buffers (16 bytes per value) exist only while an
+  editor is open; only the newest values stay for readers.
+- Process isolation: the instance in the host's process that saves and loads the state is made
+  the first time it is needed, not with every instance.
+- VST3: automation queue buffers (266 KB each) beyond the number of active instances are freed
+  when an instance is deactivated.
+- `dsp::Oversampler` works in chunks of at most 512 input samples (about 1 MB per channel less at
+  4096 × 8; slightly faster). `dsp::DelayLine` longer than 65536 samples is no longer rounded up to
+  a power of two when that would add more than an eighth (`capacity()` is then `max_delay + 2`).
+  `PartitionedConvolver` / `TwoStageConvolver` share the impulse response's spectra between every
+  convolver of the same response and block, and every FFT of one length shares its plan.
+- GPU: the IIR bank's and convolver's input queues hold 4 blocks (or twice the latency) instead of
+  16.
+- WebAssembly isolation: the sandbox for calls without an instance (`to_plain`, `format_param`,
+  ...) is made on demand and freed with the last instance (about 1.2 MB of guest memory).
+- Node graphs: the nodes share one set of input buffers, as wide as the widest node.
+
+### Plugins that host other plugins, Ear Safety, files in and out
+
+- **Instruments can have a sidechain input** (`[audio] sidechain` in an instrument's project
+  file). It is the instrument's only audio input: VST3 audio input bus 0 (aux), CLAP input port
+  0, LV2 sidechain ports before the outputs; `ctx.sidechain()` reads it as for effects. Before,
+  the shims dropped it for instruments; instruments without one keep their buses and ports.
+- **An instance's own parameter names** (`ferritron.param-labels.v1`, C ABI header and both
+  shims): `InstanceHandle::set_param_label(index, name, hidden)`, `param_label`,
+  `set_param_text` (a function for the value texts) and `labels_changed`. For parameters that
+  stand for something only known at run time: declare slots (`[params.slot] repeat = N`) and name
+  them per instance. The host is told on its main thread through the new
+  `REQUEST_LABELS` bit (VST3 `restartComponent(kParamTitlesChanged)`, CLAP
+  `params->rescan(INFO | TEXT)`). The hot-reload proxy forwards it; process isolation and
+  WebAssembly isolation keep the project file's names (`abi::Coverage`). `testing::Harness`'s
+  `host_param` and `text_index` show the labels as a host does.
+- **Ear Safety** (`ferritron::ear_safety`, every plugin, **off by default**): after the plugin
+  and the bypass, each block's output is measured as BS.1770 short-term loudness (K-weighted,
+  3 s, in 10 ms steps). Above 0 LUFS, or on a NaN or infinite sample, the output fades to silence
+  within 5 ms and stays cut until the user resumes it: `InstanceHandle::ear_safety_tripped()`,
+  `resume_ear_safety()`. `InstanceHandle::ear_safety()` / `set_ear_safety(on)` read and set it per
+  plugin (kept in the plugin's settings as `ferritron.ear_safety`, for every instance of it at
+  once). Loudness at the ear (the system volume, headphones) cannot be known by a plugin; 0 LUFS
+  short-term is far above any mastered music. It is off until plugins show that the output was
+  cut and offer to resume it: a cut nobody can resume leaves the plugin silent until the host
+  loads it again. A plugin turns it on with `set_ear_safety(true)` (`ear_safety::DEFAULT_ON` is
+  `false`).
+- `gpu_view::Ui::window()`: the view's native window (`HWND` / `NSView`), for editors that place a
+  native window of their own inside the view.
+- `gpu_view` files in and out (Windows): files dropped on the editor arrive as
+  `Input::FilesDropped` (their paths: `Ui::take_dropped_files`); `Ui::drag_files(paths)` drags
+  files out of the editor as Explorer does (onto a host's track, the desktop), with the shell's own
+  data object (`SHCreateDataObject`, `SHDoDragDrop`). A drop of the editor's own drag on itself is
+  ignored. Nothing happens on macOS yet. Drops are taken through an OLE `IDropTarget` registered
+  on the view's window (`RegisterDragDrop`; `WM_DROPFILES` remains when OLE cannot run on the
+  thread): hosts register their own target on their windows, which took the drop before the
+  view's `WM_DROPFILES` could.
+
+### Fixed
+
+- LV2: `ferritron-lv2` holds definitions written out from LV2 1.18, whose ISC license asks for
+  its notice in all copies: `crates/ferritron-lv2/LICENSE-LV2` is added and the crate's license is
+  `(MIT OR Apache-2.0) AND ISC`.
+- CLAP: the shim did not compile without the ARA SDK (`CLAP_PLUGIN_FEATURE_ARA_SUPPORTED` is
+  defined by the ARA SDK's `ARACLAP.h`).
+- gpu-view: a resize that reached the view while a frame was being drawn (an editor calling
+  `Ui::request_resize` from `draw`, and a host that resizes the window at once) configured the
+  surface while its texture was held: wgpu's validation error replaced the device, and the next
+  frames could crash the host. The resize now waits until the frame is presented (GPU and CPU).
+- macOS: named shared memory (DirectLink, MegaLink, `share`, the runtime counter) could not
+  be opened at all: its `shm_open` names were 32–37 bytes and macOS allows 31 (`ENAMETOOLONG`).
+  A name that is too long is now `/fr-` and a hash of the whole name (`shmem::short_path`, and the
+  same in `ferritron_megalink.h`). Linux and Windows names are unchanged.
+- macOS: `megalink::now_ns` (and every timestamp of DirectLink and MegaLink) was always 0:
+  the clock was asked with Linux's `CLOCK_MONOTONIC` number, which is no clock on macOS. It now
+  uses libc's constant.
+
 ## 2.1.0 Alpha 6 — 2026-12-05
 
 No breaking changes, except that `gpu_view::FileDialog` has a new field (`folder`): code that

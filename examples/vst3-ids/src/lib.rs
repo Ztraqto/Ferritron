@@ -23,10 +23,17 @@ mod tests {
     #[test]
     fn the_class_id_written_in_the_project_is_the_one_the_plugin_has() {
         let info = <Vst3Ids as ferritron::__private::PluginMeta>::INFO;
-        let written = ferritron_manifest::parse(include_str!("../vst3-ids.ferritroject")).unwrap().vst3_class_id.unwrap();
+        let written = ferritron_manifest::parse(include_str!("../vst3-ids.ferritroject"))
+            .unwrap()
+            .vst3_class_id
+            .unwrap();
         assert_eq!(written[..4], [0x3E, 0x6B, 0x2A, 0x90]);
         // On Windows the bytes are in COM order so that hosts show the GUID as written (2.0).
-        let expected = if cfg!(windows) { ferritron_manifest::windows_tuid(&written) } else { written };
+        let expected = if cfg!(windows) {
+            ferritron_manifest::windows_tuid(&written)
+        } else {
+            written
+        };
         assert_eq!(info.class_id, expected);
     }
 
@@ -35,7 +42,11 @@ mod tests {
         // Without `[vst3] class_id` the ID comes from `plugin.id`; moduleinfo.json is written
         // without running the plugin, so the two functions must agree.
         for id in ["dev.ferritron.examples.gain", "com.example.a", "x", ""] {
-            assert_eq!(ferritron::__private::class_id(id), ferritron_manifest::class_id(id), "{id:?}");
+            assert_eq!(
+                ferritron::__private::class_id(id),
+                ferritron_manifest::class_id(id),
+                "{id:?}"
+            );
         }
     }
 
@@ -44,7 +55,11 @@ mod tests {
         use ferritron::__private::{param_id, reserved_id};
         // The pairs IRemapParamID answers (see `ferritron_vst3_options`).
         for key in ["ferritron.bypass", "ferritron.quality", "ferritron.mcp"] {
-            assert_eq!(ferritron_manifest::legacy_reserved_id(key), param_id(key), "1.3.0 hashed the key");
+            assert_eq!(
+                ferritron_manifest::legacy_reserved_id(key),
+                param_id(key),
+                "1.3.0 hashed the key"
+            );
             assert!(reserved_id(key) >= ferritron::__private::RESERVED_BASE);
         }
     }

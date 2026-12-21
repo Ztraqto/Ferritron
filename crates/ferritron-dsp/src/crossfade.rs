@@ -2,7 +2,6 @@
 //! `a * cos(t pi/2) + b * sin(t pi/2)` (equal power). `t` can move to a new value over a
 //! number of samples (the bypass fade of the framework is such a ramp).
 
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FadeLaw {
     Linear,
@@ -36,7 +35,13 @@ impl Crossfade {
     /// `pos` 0 = only `a`, 1 = only `b`.
     pub fn new(law: FadeLaw, pos: f32) -> Self {
         let pos = pos.clamp(0.0, 1.0);
-        Crossfade { law, pos, target: pos, step: 0.0, remaining: 0 }
+        Crossfade {
+            law,
+            pos,
+            target: pos,
+            step: 0.0,
+            remaining: 0,
+        }
     }
 
     pub fn position(&self) -> f32 {
@@ -158,7 +163,11 @@ mod tests {
                 c.process_block(&a, &b, &mut out);
                 let (ga, gb) = law.gains(pos);
                 for i in 0..11 {
-                    let want = if law == FadeLaw::Linear { (b[i] - a[i]) * pos + a[i] } else { a[i] * ga + b[i] * gb };
+                    let want = if law == FadeLaw::Linear {
+                        (b[i] - a[i]) * pos + a[i]
+                    } else {
+                        a[i] * ga + b[i] * gb
+                    };
                     assert!((out[i] - want).abs() < 1e-4, "{law:?} {pos} {i}");
                 }
             }

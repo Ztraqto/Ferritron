@@ -72,7 +72,8 @@ impl SmoothBank {
 
     /// Heap bytes held (one slot per smoothed parameter, and the map to them).
     pub(crate) fn heap_bytes(&self) -> usize {
-        self.st().slots.capacity() * size_of::<Slot>() + self.st().slot_of.capacity() * size_of::<u16>()
+        self.st().slots.capacity() * size_of::<Slot>()
+            + self.st().slot_of.capacity() * size_of::<u16>()
     }
 
     fn st(&self) -> &mut State {
@@ -88,7 +89,11 @@ impl SmoothBank {
     fn slot(&self, index: usize) -> Option<&Slot> {
         let st = self.st();
         let s = *st.slot_of.get(index)?;
-        if s == NONE { None } else { st.slots.get(usize::from(s)) }
+        if s == NONE {
+            None
+        } else {
+            st.slots.get(usize::from(s))
+        }
     }
 
     /// Allocates the state; every parameter starts at its target.
@@ -102,10 +107,23 @@ impl SmoothBank {
                 let s = P::smoothing(i)?;
                 let t = (s.seconds * sample_rate).max(1.0);
                 let v = params.cell(i).get();
-                Some(Slot { index: i as u32, kind: s.kind, time_samples: t, pole: 1.0 - (-1.0 / t).exp(), current: v, target: v, settled: true, ..Slot::default() })
+                Some(Slot {
+                    index: i as u32,
+                    kind: s.kind,
+                    time_samples: t,
+                    pole: 1.0 - (-1.0 / t).exp(),
+                    current: v,
+                    target: v,
+                    settled: true,
+                    ..Slot::default()
+                })
             })
             .collect();
-        st.slot_of = if st.slots.is_empty() { Vec::new() } else { vec![NONE; n] };
+        st.slot_of = if st.slots.is_empty() {
+            Vec::new()
+        } else {
+            vec![NONE; n]
+        };
         for (k, slot) in st.slots.iter_mut().enumerate() {
             st.slot_of[slot.index as usize] = k as u16;
             publish(params, slot);
@@ -147,8 +165,16 @@ impl SmoothBank {
                 slot.settled = false;
                 slot.remaining = slot.time_samples.ceil() as u32;
                 let n = f64::from(slot.remaining);
-                slot.mode = if slot.kind == 1 && !(slot.current > 0.0 && target > 0.0) { 0 } else { slot.kind };
-                slot.step = if slot.mode == 1 { (target / slot.current).powf(1.0 / n) } else { (target - slot.current) / n };
+                slot.mode = if slot.kind == 1 && !(slot.current > 0.0 && target > 0.0) {
+                    0
+                } else {
+                    slot.kind
+                };
+                slot.step = if slot.mode == 1 {
+                    (target / slot.current).powf(1.0 / n)
+                } else {
+                    (target - slot.current) / n
+                };
             }
             if slot.current.to_bits() != slot.published.to_bits() {
                 publish(params, slot);
@@ -176,7 +202,8 @@ impl SmoothBank {
             }
             match slot.mode {
                 2 => {
-                    slot.current = slot.target + (slot.current - slot.target) * (1.0 - slot.pole).powi(n as i32);
+                    slot.current = slot.target
+                        + (slot.current - slot.target) * (1.0 - slot.pole).powi(n as i32);
                     if (slot.current - slot.target).abs() <= 1e-9 * slot.target.abs().max(1.0) {
                         slot.current = slot.target;
                         slot.settled = true;
@@ -189,7 +216,11 @@ impl SmoothBank {
                         slot.settled = true;
                     } else {
                         slot.remaining -= n;
-                        slot.current = if slot.mode == 1 { slot.current * slot.step.powi(n as i32) } else { slot.current + slot.step * f64::from(n) };
+                        slot.current = if slot.mode == 1 {
+                            slot.current * slot.step.powi(n as i32)
+                        } else {
+                            slot.current + slot.step * f64::from(n)
+                        };
                     }
                 }
             }
@@ -247,14 +278,31 @@ mod tests {
 
     impl Default for Three {
         fn default() -> Self {
-            Self([const { SmoothedFloatParam::new(1.0) }; 3], ParamChanges::new(3))
+            Self(
+                [const { SmoothedFloatParam::new(1.0) }; 3],
+                ParamChanges::new(3),
+            )
         }
     }
 
     fn infos() -> &'static [ParamInfo] {
         static INFOS: OnceLock<Vec<ParamInfo>> = OnceLock::new();
         INFOS.get_or_init(|| {
-            (0..3).map(|i| ParamInfo { id: i, key: "p", name: "P", unit: "", kind: ParamKind::Float { min: 1.0, max: 1000.0 }, default: 1.0, scale: ParamScale::Linear, text: None }).collect()
+            (0..3)
+                .map(|i| ParamInfo {
+                    id: i,
+                    key: "p",
+                    name: "P",
+                    unit: "",
+                    kind: ParamKind::Float {
+                        min: 1.0,
+                        max: 1000.0,
+                    },
+                    default: 1.0,
+                    scale: ParamScale::Linear,
+                    text: None,
+                })
+                .collect()
         })
     }
 
@@ -275,7 +323,10 @@ mod tests {
             (id < 3).then_some(id as usize)
         }
         fn smoothing(index: usize) -> Option<Smoothing> {
-            Some(Smoothing { seconds: 0.01, kind: index as u8 })
+            Some(Smoothing {
+                seconds: 0.01,
+                kind: index as u8,
+            })
         }
     }
 
@@ -297,7 +348,10 @@ mod tests {
             bank.begin(&params, &mut moved);
             for (i, l) in last.iter_mut().enumerate() {
                 let v = shown(&params, i);
-                assert!(v >= *l - 1e-4 && v <= 100.0 + 1e-4, "kind {i}: {v} overshoots or turns back");
+                assert!(
+                    v >= *l - 1e-4 && v <= 100.0 + 1e-4,
+                    "kind {i}: {v} overshoots or turns back"
+                );
                 *l = v;
             }
             bank.advance(32);
@@ -305,7 +359,11 @@ mod tests {
         // 4800 samples (10 time constants) later every kind is at its target.
         bank.begin(&params, &mut moved);
         for i in 0..3 {
-            assert!((shown(&params, i) - 100.0).abs() < 1e-3 * 100.0, "kind {i} ended at {}", shown(&params, i));
+            assert!(
+                (shown(&params, i) - 100.0).abs() < 1e-3 * 100.0,
+                "kind {i} ended at {}",
+                shown(&params, i)
+            );
         }
         // Linear arrives exactly at its time; at half way it is half way.
         for i in 0..3 {
@@ -316,9 +374,17 @@ mod tests {
         moved = [0];
         assert!(bank.begin(&params, &mut moved), "the values moved");
         assert_eq!(moved[0], 0b111);
-        assert!((shown(&params, 0) - 50.5).abs() < 0.2, "linear half way: {}", shown(&params, 0));
+        assert!(
+            (shown(&params, 0) - 50.5).abs() < 0.2,
+            "linear half way: {}",
+            shown(&params, 0)
+        );
         // Log is half way in the ratio, exp has covered more than half the distance.
-        assert!((shown(&params, 1) - 10.0).abs() < 0.2, "log half way: {}", shown(&params, 1));
+        assert!(
+            (shown(&params, 1) - 10.0).abs() < 0.2,
+            "log half way: {}",
+            shown(&params, 1)
+        );
         bank.snap(&params);
         assert!(!bank.active());
         assert!((0..3).all(|i| shown(&params, i) == 1.0));

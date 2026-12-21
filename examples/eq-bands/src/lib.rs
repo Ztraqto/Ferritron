@@ -46,7 +46,10 @@ mod tests {
         // B-2: with nothing moving, `any_changed` compares one number; it must still see
         // host changes, values set between blocks, and smoothed values gliding.
         let mut h = Harness::<EqBands>::new(48_000.0, 256);
-        assert!(any_changed_after_a_block(&mut h), "the first block reports everything");
+        assert!(
+            any_changed_after_a_block(&mut h),
+            "the first block reports everything"
+        );
         for _ in 0..3 {
             assert!(!any_changed_after_a_block(&mut h));
         }
@@ -64,7 +67,10 @@ mod tests {
             moving += usize::from(any_changed_after_a_block(&mut h));
         }
         assert!(moving >= 3, "the glide counts as change: {moving} blocks");
-        assert!(!any_changed_after_a_block(&mut h), "quiet once the glide ended");
+        assert!(
+            !any_changed_after_a_block(&mut h),
+            "quiet once the glide ended"
+        );
         // Automation inside a block.
         h.automate(100, "band_5_freq", 2000.0);
         let mut seen = false;
@@ -115,7 +121,12 @@ mod tests {
         assert_eq!(id("pad_2_x"), ferritron::__private::param_id("pad_2_x"));
         // IDs and indexes map both ways
         for (i, info) in infos.iter().enumerate() {
-            assert_eq!(<Params as ParamSet>::index_of(info.id), Some(i), "{}", info.key);
+            assert_eq!(
+                <Params as ParamSet>::index_of(info.id),
+                Some(i),
+                "{}",
+                info.key
+            );
         }
         assert_eq!(<Params as ParamSet>::index_of(3), None);
     }
@@ -149,7 +160,11 @@ mod tests {
         assert_eq!(params.band[23].freq.target(), 8000.0);
         assert!(!params.band[1].on.value());
         assert!(params.band[0].on.value(), "default = true");
-        assert_eq!(params.band[0].freq.target(), 1000.0, "default of every copy");
+        assert_eq!(
+            params.band[0].freq.target(),
+            1000.0,
+            "default of every copy"
+        );
         assert_eq!(params.band[0].q.target(), 1.0);
         assert_eq!(params.pad[5].size.value(), 5);
         assert_eq!(params.pad[0].mode.index(), 0);
@@ -159,8 +174,14 @@ mod tests {
         let index = infos.iter().position(|i| i.key == "band_3_gain").unwrap();
         assert_eq!(params.cell(index).get(), 6.0);
         let index = infos.iter().position(|i| i.key == "band_24_freq").unwrap();
-        assert!((params.cell(index).get() - 8000.0).abs() < 1e-6, "set_param goes through the log scale");
-        assert!(std::ptr::eq(params.cell(index), params.band[23].freq.cell()));
+        assert!(
+            (params.cell(index).get() - 8000.0).abs() < 1e-6,
+            "set_param goes through the log scale"
+        );
+        assert!(std::ptr::eq(
+            params.cell(index),
+            params.band[23].freq.cell()
+        ));
         assert_eq!(h.param("band_3_gain"), 6.0);
     }
 
@@ -195,8 +216,13 @@ mod tests {
     #[test]
     fn host_sees_every_parameter_with_its_own_id_and_text() {
         let h = Harness::<EqBands>::new(48_000.0, 256);
-        let hidden = (0..h.host_param_count()).filter_map(|i| h.host_param(i)).count();
-        assert!(hidden >= 900, "the host lists the expanded parameters ({hidden})");
+        let hidden = (0..h.host_param_count())
+            .filter_map(|i| h.host_param(i))
+            .count();
+        assert!(
+            hidden >= 900,
+            "the host lists the expanded parameters ({hidden})"
+        );
         assert_eq!(h.text("band_1_freq"), "1000.00");
     }
 
@@ -209,11 +235,17 @@ mod tests {
         let infos = <EqBands as ferritron::Process>::Params::infos();
         for (i, info) in infos.iter().enumerate() {
             let v = match info.kind {
-                ferritron::ParamKind::Float { min, max } => min + (max - min) * ((i % 7) as f64 + 1.0) / 9.0,
+                ferritron::ParamKind::Float { min, max } => {
+                    min + (max - min) * ((i % 7) as f64 + 1.0) / 9.0
+                }
                 _ => continue,
             };
             h.set_param(info.key, v);
-            assert!((h.params().cell(i).get() - v).abs() < 1e-9, "{} (index {i})", info.key);
+            assert!(
+                (h.params().cell(i).get() - v).abs() < 1e-9,
+                "{} (index {i})",
+                info.key
+            );
         }
     }
 }

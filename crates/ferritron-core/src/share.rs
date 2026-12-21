@@ -25,10 +25,14 @@ pub fn cached<T: Send + Sync + 'static>(key: &str, build: impl FnOnce() -> T) ->
     let id = (TypeId::of::<T>(), key.to_string());
     {
         let cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(found) = cache.as_ref().and_then(|c| c.get(&id)).and_then(Weak::upgrade)
-            && let Ok(value) = found.downcast::<T>() {
-                return value;
-            }
+        if let Some(found) = cache
+            .as_ref()
+            .and_then(|c| c.get(&id))
+            .and_then(Weak::upgrade)
+            && let Ok(value) = found.downcast::<T>()
+        {
+            return value;
+        }
     }
     // Built outside the lock: building may take long, and may share too.
     let value = Arc::new(build());
@@ -36,9 +40,10 @@ pub fn cached<T: Send + Sync + 'static>(key: &str, build: impl FnOnce() -> T) ->
     let cache = cache.get_or_insert_with(HashMap::new);
     // Another instance may have built it meanwhile: keep the first.
     if let Some(found) = cache.get(&id).and_then(Weak::upgrade)
-        && let Ok(existing) = found.downcast::<T>() {
-            return existing;
-        }
+        && let Ok(existing) = found.downcast::<T>()
+    {
+        return existing;
+    }
     cache.retain(|_, weak| weak.strong_count() > 0);
     let shared: Arc<dyn Any + Send + Sync> = value.clone();
     cache.insert(id, Arc::downgrade(&shared));
@@ -94,12 +99,18 @@ const WAIT: Duration = Duration::from_secs(20);
 pub fn bytes(name: &str, build: impl FnOnce() -> Vec<u8>) -> SharedBytes {
     let meta_name = crate::shmem::name_for("share-meta", name);
     let Ok(meta) = crate::shmem::Mapping::open(&meta_name, size_of::<Meta>()) else {
-        return SharedBytes { _meta: None, data: Data::Private(build()) };
+        return SharedBytes {
+            _meta: None,
+            data: Data::Private(build()),
+        };
     };
     let m = unsafe { &*(meta.data() as *const Meta) };
     let data_name = crate::shmem::name_for("share-data", name);
     // First one: build and publish. Others: wait until ready.
-    if m.state.compare_exchange(EMPTY, BUILDING, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+    if m.state
+        .compare_exchange(EMPTY, BUILDING, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
         let bytes = build();
         match crate::shmem::Mapping::open(&data_name, bytes.len()) {
             Ok(data) => {
@@ -107,11 +118,17 @@ pub fn bytes(name: &str, build: impl FnOnce() -> Vec<u8>) -> SharedBytes {
                 m.len.store(bytes.len() as u64, Ordering::Release);
                 m.state.store(READY, Ordering::Release);
                 let len = bytes.len();
-                return SharedBytes { _meta: Some(meta), data: Data::Mapped(data, len) };
+                return SharedBytes {
+                    _meta: Some(meta),
+                    data: Data::Mapped(data, len),
+                };
             }
             Err(_) => {
                 m.state.store(EMPTY, Ordering::Release);
-                return SharedBytes { _meta: Some(meta), data: Data::Private(bytes) };
+                return SharedBytes {
+                    _meta: Some(meta),
+                    data: Data::Private(bytes),
+                };
             }
         }
     }
@@ -119,14 +136,23 @@ pub fn bytes(name: &str, build: impl FnOnce() -> Vec<u8>) -> SharedBytes {
     while m.state.load(Ordering::Acquire) != READY {
         if start.elapsed() > WAIT {
             // The builder died or hangs: use a private copy.
-            return SharedBytes { _meta: Some(meta), data: Data::Private(build()) };
+            return SharedBytes {
+                _meta: Some(meta),
+                data: Data::Private(build()),
+            };
         }
         std::thread::sleep(Duration::from_millis(1));
     }
     let len = m.len.load(Ordering::Acquire) as usize;
     match crate::shmem::Mapping::open(&data_name, len) {
-        Ok(data) => SharedBytes { _meta: Some(meta), data: Data::Mapped(data, len) },
-        Err(_) => SharedBytes { _meta: Some(meta), data: Data::Private(build()) },
+        Ok(data) => SharedBytes {
+            _meta: Some(meta),
+            data: Data::Mapped(data, len),
+        },
+        Err(_) => SharedBytes {
+            _meta: Some(meta),
+            data: Data::Private(build()),
+        },
     }
 }
 

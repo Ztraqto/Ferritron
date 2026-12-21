@@ -47,8 +47,15 @@ struct Log {
 fn log() -> &'static Mutex<Log> {
     static LOG: OnceLock<Mutex<Log>> = OnceLock::new();
     LOG.get_or_init(|| {
-        let start_unix = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        Mutex::new(Log { start: Instant::now(), start_unix, lines: VecDeque::new(), dropped: 0 })
+        let start_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        Mutex::new(Log {
+            start: Instant::now(),
+            start_unix,
+            lines: VecDeque::new(),
+            dropped: 0,
+        })
     })
 }
 
@@ -70,33 +77,59 @@ fn push(log: &mut Log, source: &str, message: String) {
         log.lines.pop_front();
         log.dropped += 1;
     }
-    log.lines.push_back(Line { at, source: cut(source.to_string()), message: cut(message) });
+    log.lines.push_back(Line {
+        at,
+        source: cut(source.to_string()),
+        message: cut(message),
+    });
 }
 
 /// Records a message from `source` and prints it to stderr (`ferritron-<source>: message`).
 pub fn write(source: &str, message: impl Display) {
     let message = message.to_string();
     eprintln!("ferritron-{source}: {message}");
-    push(&mut log().lock().unwrap_or_else(PoisonError::into_inner), source, message);
+    push(
+        &mut log().lock().unwrap_or_else(PoisonError::into_inner),
+        source,
+        message,
+    );
 }
 
 /// Records a message without printing it (for messages printed elsewhere already).
 pub fn record(source: &str, message: impl Display) {
-    push(&mut log().lock().unwrap_or_else(PoisonError::into_inner), source, message.to_string());
+    push(
+        &mut log().lock().unwrap_or_else(PoisonError::into_inner),
+        source,
+        message.to_string(),
+    );
 }
 
 /// Records a panic caught by Ferritron (its message, when it has one). Never waits for the
 /// lock: on the audio thread a busy log loses the line rather than block.
 pub(crate) fn panic_caught(payload: &(dyn std::any::Any + Send)) {
-    let message = payload.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| payload.downcast_ref::<String>().cloned()).unwrap_or_else(|| "(no message)".into());
+    let message = payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "(no message)".into());
     if let Ok(mut log) = log().try_lock() {
-        push(&mut log, "panic", format!("caught in the plugin's code: {message}"));
+        push(
+            &mut log,
+            "panic",
+            format!("caught in the plugin's code: {message}"),
+        );
     }
 }
 
 /// The lines kept, oldest first.
 pub fn lines() -> Vec<Line> {
-    log().lock().unwrap_or_else(PoisonError::into_inner).lines.iter().cloned().collect()
+    log()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .lines
+        .iter()
+        .cloned()
+        .collect()
 }
 
 /// When the log started (seconds since 1970, UTC) and how many lines it has dropped.
@@ -107,7 +140,11 @@ pub fn started_and_dropped() -> (u64, u64) {
 
 /// The lines as text, one per line (empty when nothing was logged).
 pub fn text() -> String {
-    lines().iter().map(Line::text).collect::<Vec<_>>().join("\n")
+    lines()
+        .iter()
+        .map(Line::text)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Records a message: `ferritron_core::log!("gpu-view", "the GPU is {}", state)`.
@@ -130,7 +167,10 @@ mod tests {
         let lines = lines();
         let mine: Vec<_> = lines.iter().filter(|l| l.source == "test").collect();
         assert!(mine.iter().any(|l| l.message == "first"));
-        assert!(mine.iter().any(|l| l.message.len() <= LINE_MAX + '…'.len_utf8() && l.message.ends_with('…')));
+        assert!(
+            mine.iter()
+                .any(|l| l.message.len() <= LINE_MAX + '…'.len_utf8() && l.message.ends_with('…'))
+        );
         for i in 0..CAPACITY + 5 {
             record("fill", i);
         }
@@ -143,6 +183,10 @@ mod tests {
     fn a_caught_panic_is_recorded() {
         let payload: Box<dyn std::any::Any + Send> = Box::new("boom in the test");
         panic_caught(&*payload);
-        assert!(lines().iter().any(|l| l.source == "panic" && l.message.contains("boom in the test")));
+        assert!(
+            lines()
+                .iter()
+                .any(|l| l.source == "panic" && l.message.contains("boom in the test"))
+        );
     }
 }

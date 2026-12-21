@@ -43,7 +43,8 @@ impl RunStats {
     /// The host activated the instance (call from `activate`).
     pub fn activated(&self, sample_rate: f64, max_block: usize, offline: bool) {
         self.sample_rate.store(sample_rate.to_bits(), Relaxed);
-        self.max_block.store(max_block.min(u32::MAX as usize) as u32, Relaxed);
+        self.max_block
+            .store(max_block.min(u32::MAX as usize) as u32, Relaxed);
         self.offline.store(offline, Relaxed);
         self.activations.fetch_add(1, Relaxed);
     }
@@ -56,7 +57,8 @@ impl RunStats {
         self.blocks.fetch_add(1, Relaxed);
         self.frames.fetch_add(frames as u64, Relaxed);
         self.busy_ns.fetch_add(ns, Relaxed);
-        self.last_frames.store(frames.min(u32::MAX as usize) as u32, Relaxed);
+        self.last_frames
+            .store(frames.min(u32::MAX as usize) as u32, Relaxed);
         if frames >= 16 && sample_rate > 0.0 {
             let budget_ns = frames as f64 / sample_rate * 1e9;
             let ppm = (ns as f64 / budget_ns * 1e6).min(u32::MAX as f64) as u32;
@@ -120,13 +122,21 @@ pub struct RunFacts {
 impl RunFacts {
     /// Seconds of audio processed.
     pub fn audio_seconds(&self) -> f64 {
-        if self.sample_rate > 0.0 { self.frames as f64 / self.sample_rate } else { 0.0 }
+        if self.sample_rate > 0.0 {
+            self.frames as f64 / self.sample_rate
+        } else {
+            0.0
+        }
     }
 
     /// The average share of real time the processing took (0.0 = none, 1.0 = all of one core).
     pub fn avg_load(&self) -> f64 {
         let audio = self.audio_seconds();
-        if audio > 0.0 { self.busy_ns as f64 * 1e-9 / audio } else { 0.0 }
+        if audio > 0.0 {
+            self.busy_ns as f64 * 1e-9 / audio
+        } else {
+            0.0
+        }
     }
 }
 
@@ -143,7 +153,10 @@ mod tests {
         r.output_checked(true);
         r.output_checked(false);
         let f = r.snapshot();
-        assert_eq!((f.blocks, f.frames, f.overruns, f.non_finite, f.activations), (2, 960, 1, 1, 1));
+        assert_eq!(
+            (f.blocks, f.frames, f.overruns, f.non_finite, f.activations),
+            (2, 960, 1, 1, 1)
+        );
         assert!(f.checks_output);
         assert_eq!(f.peak_ppm, 1_200_000);
         assert!((f.avg_load() - 0.65).abs() < 1e-9);

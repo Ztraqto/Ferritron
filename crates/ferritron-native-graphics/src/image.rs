@@ -39,7 +39,11 @@ impl ImageStore {
     /// # Panics
     /// If `rgba` has the wrong length.
     pub fn insert(&mut self, rgba: &[u8], width: u32, height: u32) -> ImageId {
-        assert_eq!(rgba.len(), (width as usize) * (height as usize) * 4, "rgba length does not match width * height * 4");
+        assert_eq!(
+            rgba.len(),
+            (width as usize) * (height as usize) * 4,
+            "rgba length does not match width * height * 4"
+        );
         let img = self.make(rgba, width, height);
         if let Some(i) = self.free.pop() {
             self.items[i as usize] = Some(img);
@@ -52,7 +56,11 @@ impl ImageStore {
 
     /// Replace the pixels of an existing image (the size may change).
     pub fn update(&mut self, id: ImageId, rgba: &[u8], width: u32, height: u32) {
-        assert_eq!(rgba.len(), (width as usize) * (height as usize) * 4, "rgba length does not match width * height * 4");
+        assert_eq!(
+            rgba.len(),
+            (width as usize) * (height as usize) * 4,
+            "rgba length does not match width * height * 4"
+        );
         let img = self.make(rgba, width, height);
         if let Some(slot) = self.items.get_mut(id.0 as usize) {
             *slot = Some(img);
@@ -72,6 +80,19 @@ impl ImageStore {
         self.get(id).map(|i| (i.width, i.height))
     }
 
+    /// Drop the pixels of `id` (its size and generation stay): the GPU backend calls this once
+    /// the image is in a texture, so an image is not kept twice. The CPU backend, which samples
+    /// the pixels, never does.
+    #[allow(dead_code)]
+    pub(crate) fn release_pixels(&mut self, id: ImageId) {
+        if let Some(Some(img)) = self.items.get_mut(id.0 as usize) {
+            img.premul = Vec::new();
+            for level in &mut img.mips {
+                level.2 = Vec::new();
+            }
+        }
+    }
+
     pub(crate) fn get(&self, id: ImageId) -> Option<&StoredImage> {
         self.items.get(id.0 as usize).and_then(|s| s.as_ref())
     }
@@ -87,7 +108,13 @@ impl ImageStore {
             premul.push(px[3]);
         }
         let mips = box_levels(&premul, width, height);
-        StoredImage { width, height, premul, mips, generation: self.gen_counter }
+        StoredImage {
+            width,
+            height,
+            premul,
+            mips,
+            generation: self.gen_counter,
+        }
     }
 }
 
@@ -110,7 +137,12 @@ pub(crate) fn box_levels(base: &[u8], w: u32, h: u32) -> Vec<MipLevel> {
                 for x in 0..nw {
                     let (x0, x1) = ((2 * x).min(cw - 1), (2 * x + 1).min(cw - 1));
                     let o = ((y * nw + x) * 4) as usize;
-                    let i = [((y0 * cw + x0) * 4) as usize, ((y0 * cw + x1) * 4) as usize, ((y1 * cw + x0) * 4) as usize, ((y1 * cw + x1) * 4) as usize];
+                    let i = [
+                        ((y0 * cw + x0) * 4) as usize,
+                        ((y0 * cw + x1) * 4) as usize,
+                        ((y1 * cw + x0) * 4) as usize,
+                        ((y1 * cw + x1) * 4) as usize,
+                    ];
                     for c in 0..4 {
                         let sum: u32 = i.iter().map(|&k| src[k + c] as u32).sum();
                         dst[o + c] = ((sum + 2) / 4) as u8;

@@ -58,7 +58,10 @@ impl Shaper {
                 let big = a > 1.0;
                 let z = if big { 1.0 / a } else { a };
                 let z2 = z * z;
-                let p = z * (0.999_866 + z2 * (-0.330_299_5 + z2 * (0.180_141 + z2 * (-0.085_133 + z2 * 0.020_835_1))));
+                let p = z
+                    * (0.999_866
+                        + z2 * (-0.330_299_5
+                            + z2 * (0.180_141 + z2 * (-0.085_133 + z2 * 0.020_835_1))));
                 let r = (if big { FRAC_PI_2 - p } else { p }) * FRAC_2_PI;
                 if x < 0.0 { -r } else { r }
             }
@@ -81,7 +84,9 @@ impl Shaper {
         let one = F32x4::splat(1.0);
         match self.kind {
             ShaperKind::Tanh => {
-                let x = x.max(F32x4::splat(-TANH_LIMIT)).min(F32x4::splat(TANH_LIMIT));
+                let x = x
+                    .max(F32x4::splat(-TANH_LIMIT))
+                    .min(F32x4::splat(TANH_LIMIT));
                 let x2 = x * x;
                 let num = x * (x2 * (x2 * (x2 + 378.0) + 17325.0) + 135135.0);
                 let den = x2 * (x2 * (x2 * 28.0 + 3150.0) + 62370.0) + 135135.0;
@@ -92,7 +97,11 @@ impl Shaper {
                 let big = a.gt(one);
                 let z = big.select(one / a, a);
                 let z2 = z * z;
-                let p = z * (z2 * (z2 * (z2 * (z2 * 0.020_835_1 + (-0.085_133)) + 0.180_141) + (-0.330_299_5)) + 0.999_866);
+                let p = z
+                    * (z2
+                        * (z2 * (z2 * (z2 * 0.020_835_1 + (-0.085_133)) + 0.180_141)
+                            + (-0.330_299_5))
+                        + 0.999_866);
                 let r = big.select(F32x4::splat(FRAC_PI_2) - p, p) * FRAC_2_PI;
                 x.lt(F32x4::zero()).select(-r, r)
             }
@@ -152,7 +161,10 @@ mod tests {
     ];
 
     fn grid() -> Vec<f32> {
-        (-6000..=6000).map(|i| i as f32 * 0.002).chain([1e6, -1e6, 0.0, 1.0, -1.0]).collect()
+        (-6000..=6000)
+            .map(|i| i as f32 * 0.002)
+            .chain([1e6, -1e6, 0.0, 1.0, -1.0])
+            .collect()
     }
 
     #[test]
@@ -208,7 +220,13 @@ mod tests {
         assert_eq!(Shaper::new(ShaperKind::Rectify).shape(-2.5), 2.5);
         assert_eq!(Shaper::new(ShaperKind::HalfRectify).shape(-2.5), 0.0);
         assert_eq!(Shaper::new(ShaperKind::HalfRectify).shape(2.5), 2.5);
-        for k in [ShaperKind::Tanh, ShaperKind::Atan, ShaperKind::Poly2, ShaperKind::Poly3, ShaperKind::Algebraic] {
+        for k in [
+            ShaperKind::Tanh,
+            ShaperKind::Atan,
+            ShaperKind::Poly2,
+            ShaperKind::Poly3,
+            ShaperKind::Algebraic,
+        ] {
             let s = Shaper::new(k);
             let mut prev = -2.0f32;
             for x in grid().into_iter().take(12001) {

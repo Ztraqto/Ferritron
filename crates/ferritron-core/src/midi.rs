@@ -5,16 +5,28 @@
 /// `-1.0..=1.0`, pressure and velocity `0.0..=1.0`, controller values `0..=127`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MidiKind {
-    NoteOn { key: u8, velocity: f32 },
-    NoteOff { key: u8, velocity: f32 },
+    NoteOn {
+        key: u8,
+        velocity: f32,
+    },
+    NoteOff {
+        key: u8,
+        velocity: f32,
+    },
     /// Controller change. `number` 0 and 32 are the bank select MSB and LSB.
-    Cc { number: u8, value: u8 },
+    Cc {
+        number: u8,
+        value: u8,
+    },
     /// `-1.0..=1.0`, 0 = centre.
     PitchBend(f32),
     /// Channel aftertouch.
     ChannelPressure(f32),
     /// Polyphonic aftertouch (CLAP and VST2 hosts; VST3 hosts do not send it).
-    PolyPressure { key: u8, pressure: f32 },
+    PolyPressure {
+        key: u8,
+        pressure: f32,
+    },
     ProgramChange(u8),
 }
 
@@ -39,10 +51,22 @@ impl MidiKind {
     pub fn from_raw(status: u8, data1: u8, data2: u8) -> Option<Self> {
         let (d1, d2) = (data1 & 0x7F, data2 & 0x7F);
         Some(match status & 0xF0 {
-            0x90 if d2 > 0 => Self::NoteOn { key: d1, velocity: f32::from(d2) / 127.0 },
-            0x90 | 0x80 => Self::NoteOff { key: d1, velocity: f32::from(d2) / 127.0 },
-            MIDI_STATUS_POLY_PRESSURE => Self::PolyPressure { key: d1, pressure: f32::from(d2) / 127.0 },
-            MIDI_STATUS_CC => Self::Cc { number: d1, value: d2 },
+            0x90 if d2 > 0 => Self::NoteOn {
+                key: d1,
+                velocity: f32::from(d2) / 127.0,
+            },
+            0x90 | 0x80 => Self::NoteOff {
+                key: d1,
+                velocity: f32::from(d2) / 127.0,
+            },
+            MIDI_STATUS_POLY_PRESSURE => Self::PolyPressure {
+                key: d1,
+                pressure: f32::from(d2) / 127.0,
+            },
+            MIDI_STATUS_CC => Self::Cc {
+                number: d1,
+                value: d2,
+            },
             MIDI_STATUS_PROGRAM => Self::ProgramChange(d1),
             MIDI_STATUS_CHANNEL_PRESSURE => Self::ChannelPressure(f32::from(d1) / 127.0),
             MIDI_STATUS_PITCH_BEND => {
@@ -134,7 +158,8 @@ impl Speaker {
 const ALL_SPEAKERS: [Speaker; 30] = {
     use Speaker::*;
     [
-        L, R, C, Lfe, Ls, Rs, Lss, Rss, Lsr, Rsr, Lc, Rc, Cs, Tc, Tfl, Tfc, Tfr, Trl, Trc, Trr, Tsl, Tsr, Lw, Rw, Bfl, Bfc, Bfr, Brl, Brr, Lfe2,
+        L, R, C, Lfe, Ls, Rs, Lss, Rss, Lsr, Rsr, Lc, Rc, Cs, Tc, Tfl, Tfc, Tfr, Trl, Trc, Trr,
+        Tsl, Tsr, Lw, Rw, Bfl, Bfc, Bfr, Brl, Brr, Lfe2,
     ]
 };
 
@@ -147,7 +172,10 @@ pub struct SpeakerLayout {
 
 impl Default for SpeakerLayout {
     fn default() -> Self {
-        Self { speakers: [Speaker::C; crate::MAX_CHANNELS], len: 0 }
+        Self {
+            speakers: [Speaker::C; crate::MAX_CHANNELS],
+            len: 0,
+        }
     }
 }
 
@@ -220,13 +248,43 @@ mod tests {
 
     #[test]
     fn raw_midi_becomes_scaled_events() {
-        assert_eq!(MidiKind::from_raw(0x93, 60, 127), Some(MidiKind::NoteOn { key: 60, velocity: 1.0 }));
-        assert_eq!(MidiKind::from_raw(0x90, 60, 0), Some(MidiKind::NoteOff { key: 60, velocity: 0.0 }));
-        assert_eq!(MidiKind::from_raw(0xB0, 1, 64), Some(MidiKind::Cc { number: 1, value: 64 }));
-        assert_eq!(MidiKind::from_raw(0xC0, 5, 0), Some(MidiKind::ProgramChange(5)));
-        assert_eq!(MidiKind::from_raw(0xE0, 0, 64), Some(MidiKind::PitchBend(0.0)));
-        assert_eq!(MidiKind::from_raw(0xE0, 127, 127), Some(MidiKind::PitchBend(8191.0 / 8192.0)));
-        assert_eq!(MidiKind::from_raw(0xE0, 0, 0), Some(MidiKind::PitchBend(-1.0)));
+        assert_eq!(
+            MidiKind::from_raw(0x93, 60, 127),
+            Some(MidiKind::NoteOn {
+                key: 60,
+                velocity: 1.0
+            })
+        );
+        assert_eq!(
+            MidiKind::from_raw(0x90, 60, 0),
+            Some(MidiKind::NoteOff {
+                key: 60,
+                velocity: 0.0
+            })
+        );
+        assert_eq!(
+            MidiKind::from_raw(0xB0, 1, 64),
+            Some(MidiKind::Cc {
+                number: 1,
+                value: 64
+            })
+        );
+        assert_eq!(
+            MidiKind::from_raw(0xC0, 5, 0),
+            Some(MidiKind::ProgramChange(5))
+        );
+        assert_eq!(
+            MidiKind::from_raw(0xE0, 0, 64),
+            Some(MidiKind::PitchBend(0.0))
+        );
+        assert_eq!(
+            MidiKind::from_raw(0xE0, 127, 127),
+            Some(MidiKind::PitchBend(8191.0 / 8192.0))
+        );
+        assert_eq!(
+            MidiKind::from_raw(0xE0, 0, 0),
+            Some(MidiKind::PitchBend(-1.0))
+        );
         assert_eq!(MidiKind::from_raw(0xF0, 0, 0), None);
     }
 
@@ -235,8 +293,21 @@ mod tests {
         for s in ALL_SPEAKERS {
             assert_eq!(Speaker::from_id(s.id()), s);
         }
-        assert_eq!(Speaker::from_id(Speaker::Other(77).id()), Speaker::Other(77));
-        assert_eq!(Speaker::default_layout(6).speakers(), [Speaker::L, Speaker::R, Speaker::C, Speaker::Lfe, Speaker::Ls, Speaker::Rs]);
+        assert_eq!(
+            Speaker::from_id(Speaker::Other(77).id()),
+            Speaker::Other(77)
+        );
+        assert_eq!(
+            Speaker::default_layout(6).speakers(),
+            [
+                Speaker::L,
+                Speaker::R,
+                Speaker::C,
+                Speaker::Lfe,
+                Speaker::Ls,
+                Speaker::Rs
+            ]
+        );
         assert_eq!(Speaker::default_layout(12).len(), 12);
     }
 }

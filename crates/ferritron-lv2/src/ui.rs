@@ -24,6 +24,7 @@ pub(crate) struct Ui {
     view: *mut c_void,
     host: Box<ViewHost>,
     scale: f64,
+    resize: Option<LV2UI_Resize>,
 }
 
 impl Ui {
@@ -60,6 +61,19 @@ impl Ui {
 fn ui_of_instance(ctx: *mut c_void) -> Option<&'static mut Ui> {
     let dsp = unsafe { (ctx as *mut Instance).as_ref() }?;
     unsafe { dsp.ui.load(Ordering::Acquire).as_mut() }
+}
+
+fn request_size(ui: &Ui, w: u32, h: u32) -> bool {
+    let Some(host) = &ui.resize else { return false };
+    unsafe { (host.ui_resize)(host.handle, w as c_int, h as c_int) == 0 }
+}
+
+unsafe extern "C" fn dsp_resize(ctx: *mut c_void, w: u32, h: u32) -> bool {
+    ui_of_instance(ctx).is_some_and(|ui| request_size(ui, w, h))
+}
+
+unsafe extern "C" fn ui_resize(ctx: *mut c_void, w: u32, h: u32) -> bool {
+    request_size(unsafe { &*ctx.cast::<Ui>() }, w, h)
 }
 
 unsafe extern "C" fn dsp_get(ctx: *mut c_void, id: u32) -> f64 {
@@ -145,7 +159,30 @@ mod native {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod native {
+    use std::ffi::{c_char, c_void};
+
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend(receiver: *mut c_void, selector: *mut c_void) -> *mut c_void;
+    }
+
+    pub fn scale(_parent: *mut c_void) -> f64 {
+        1.0
+    }
+
+    pub fn widget(parent: *mut c_void) -> *mut c_void {
+        // Both selectors are parameterless and return objects. addSubview: appends.
+        unsafe {
+            let children = objc_msgSend(parent, sel_registerName(c"subviews".as_ptr()));
+            objc_msgSend(children, sel_registerName(c"lastObject".as_ptr()))
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod native {
     use std::ffi::c_void;
     pub fn scale(_parent: *mut c_void) -> f64 {
@@ -165,13 +202,22 @@ unsafe extern "C" fn instantiate(
     widget: *mut *mut c_void,
     features: *const *const LV2_Feature,
 ) -> LV2UI_Handle {
-    let Some(api) = api() else { return std::ptr::null_mut() };
+    let Some(api) = api() else {
+        return std::ptr::null_mut();
+    };
     let view_api = unsafe { ((api.get_extension)(EXT_VIEW.as_ptr()) as *const ViewApi).as_ref() };
-    let (Some(view_api), Some(parent)) = (view_api, unsafe { feature(features, UI_PARENT) }) else { return std::ptr::null_mut() };
-    let dsp = unsafe { feature(features, INSTANCE_ACCESS) }.unwrap_or(std::ptr::null_mut()) as *mut Instance;
-    let touch = unsafe { feature(features, UI_TOUCH) }.and_then(|t| unsafe { (t as *const LV2UI_Touch).as_ref() }).map(|t| (t.handle, t.touch));
-    let resize = unsafe { feature(features, UI_RESIZE) }.and_then(|r| unsafe { (r as *const LV2UI_Resize).as_ref() });
-    let urid = unsafe { feature(features, URID_MAP) }.and_then(|m| unsafe { (m as *const LV2_URID_Map).as_ref() });
+    let (Some(view_api), Some(parent)) = (view_api, unsafe { feature(features, UI_PARENT) }) else {
+        return std::ptr::null_mut();
+    };
+    let dsp = unsafe { feature(features, INSTANCE_ACCESS) }.unwrap_or(std::ptr::null_mut())
+        as *mut Instance;
+    let touch = unsafe { feature(features, UI_TOUCH) }
+        .and_then(|t| unsafe { (t as *const LV2UI_Touch).as_ref() })
+        .map(|t| (t.handle, t.touch));
+    let resize = unsafe { feature(features, UI_RESIZE) }
+        .and_then(|r| unsafe { (r as *const LV2UI_Resize).as_ref() });
+    let urid = unsafe { feature(features, URID_MAP) }
+        .and_then(|m| unsafe { (m as *const LV2_URID_Map).as_ref() });
     let mut scale = native::scale(parent);
     if let Some(options) = unsafe { feature(features, OPTIONS) } {
         let (key, float) = (map(urid, UI_SCALE_FACTOR), map(urid, ATOM_FLOAT));
@@ -183,8 +229,14 @@ unsafe extern "C" fn instantiate(
             at = unsafe { at.add(1) };
         }
     }
+    if cfg!(target_os = "macos") || !scale.is_finite() || scale <= 0.0 {
+        scale = 1.0;
+    }
     let ids = param_ids(api);
-    let values = ids.iter().map(|&id| unsafe { (api.to_normalized)(id, 0.0) }).collect();
+    let values = ids
+        .iter()
+        .map(|&id| unsafe { (api.to_normalized)(id, 0.0) })
+        .collect();
     let mut ui = Box::new(Ui {
         api,
         dsp,
@@ -195,20 +247,44 @@ unsafe extern "C" fn instantiate(
         values,
         view_api,
         view: std::ptr::null_mut(),
-        host: Box::new(ViewHost { ctx: std::ptr::null_mut(), get_param: ui_get, begin_edit: ui_begin, perform_edit: ui_perform, end_edit: ui_end, request_resize: None }),
+        host: Box::new(ViewHost {
+            ctx: std::ptr::null_mut(),
+            get_param: ui_get,
+            begin_edit: ui_begin,
+            perform_edit: ui_perform,
+            end_edit: ui_end,
+            request_resize: None,
+        }),
         scale,
+        resize: resize.map(|r| LV2UI_Resize { handle: r.handle, ui_resize: r.ui_resize }),
     });
     let ui_ptr: *mut Ui = &raw mut *ui;
     *ui.host = if let Some(dsp) = unsafe { dsp.as_ref() } {
         dsp.ui.store(ui_ptr, Ordering::Release);
-        ViewHost { ctx: dsp as *const Instance as *mut c_void, get_param: dsp_get, begin_edit: dsp_begin, perform_edit: dsp_perform, end_edit: dsp_end, request_resize: None }
+        ViewHost {
+            ctx: dsp as *const Instance as *mut c_void,
+            get_param: dsp_get,
+            begin_edit: dsp_begin,
+            perform_edit: dsp_perform,
+            end_edit: dsp_end,
+            request_resize: Some(dsp_resize),
+        }
     } else {
-        ViewHost { ctx: ui_ptr.cast(), get_param: ui_get, begin_edit: ui_begin, perform_edit: ui_perform, end_edit: ui_end, request_resize: None }
+        ViewHost {
+            ctx: ui_ptr.cast(),
+            get_param: ui_get,
+            begin_edit: ui_begin,
+            perform_edit: ui_perform,
+            end_edit: ui_end,
+            request_resize: Some(ui_resize),
+        }
     };
     // The size the user chose last time (saved with the instance), else the default.
     let (mut width, mut height) = (view_api.width, view_api.height);
     if let Some(dsp) = unsafe { dsp.as_ref() } {
-        let sizes = unsafe { ((api.get_extension)(EXT_EDITOR_SIZE.as_ptr()) as *const EditorSizeApi).as_ref() };
+        let sizes = unsafe {
+            ((api.get_extension)(EXT_EDITOR_SIZE.as_ptr()) as *const EditorSizeApi).as_ref()
+        };
         if let Some(sizes) = sizes {
             let (mut w, mut h) = (0, 0);
             if unsafe { (sizes.get)(dsp.instance, &mut w, &mut h) } {
@@ -216,7 +292,12 @@ unsafe extern "C" fn instantiate(
             }
         }
     }
-    let (pw, ph) = ((width as f64 * scale).round() as u32, (height as f64 * scale).round() as u32);
+    let (pw, ph) = (
+        (width as f64 * scale).round() as u32,
+        (height as f64 * scale).round() as u32,
+    );
+    #[cfg(target_os = "macos")]
+    let previous = native::widget(parent);
     ui.view = unsafe { (view_api.open)(parent, &*ui.host, pw, ph, scale) };
     if ui.view.is_null() {
         if let Some(dsp) = unsafe { dsp.as_ref() } {
@@ -224,11 +305,18 @@ unsafe extern "C" fn instantiate(
         }
         return std::ptr::null_mut();
     }
-    if let Some(resize) = resize {
-        unsafe { (resize.ui_resize)(resize.handle, pw as c_int, ph as c_int) };
+    let child = native::widget(parent);
+    #[cfg(target_os = "macos")]
+    if child.is_null() || child == previous {
+        unsafe { cleanup(Box::into_raw(ui).cast()) };
+        return std::ptr::null_mut();
+    }
+    if resize.is_some() && !request_size(&ui, pw, ph) {
+        // The host keeps its current size and can report it via ui:resize.
+        eprintln!("LV2 host declined the initial editor size");
     }
     if !widget.is_null() {
-        unsafe { *widget = native::widget(parent) };
+        unsafe { *widget = child };
     }
     Box::into_raw(ui).cast()
 }
@@ -236,12 +324,23 @@ unsafe extern "C" fn instantiate(
 unsafe extern "C" fn cleanup(handle: LV2UI_Handle) {
     let ui = unsafe { Box::from_raw(handle as *mut Ui) };
     if let Some(dsp) = unsafe { ui.dsp.as_ref() } {
-        let _ = dsp.ui.compare_exchange(handle.cast(), std::ptr::null_mut(), Ordering::AcqRel, Ordering::Acquire);
+        let _ = dsp.ui.compare_exchange(
+            handle.cast(),
+            std::ptr::null_mut(),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
     }
     unsafe { (ui.view_api.close)(ui.view) };
 }
 
-unsafe extern "C" fn port_event(handle: LV2UI_Handle, port: u32, size: u32, format: u32, buffer: *const c_void) {
+unsafe extern "C" fn port_event(
+    handle: LV2UI_Handle,
+    port: u32,
+    size: u32,
+    format: u32,
+    buffer: *const c_void,
+) {
     let ui = unsafe { &mut *(handle as *mut Ui) };
     if format != 0 || size != 4 || buffer.is_null() {
         return;
@@ -261,7 +360,9 @@ unsafe extern "C" fn resize(handle: *mut c_void, width: c_int, height: c_int) ->
     let ui = unsafe { &*(handle as *const Ui) };
     unsafe { (ui.view_api.set_size)(ui.view, width.max(1) as u32, height.max(1) as u32, ui.scale) };
     if let Some(dsp) = unsafe { ui.dsp.as_ref() } {
-        let sizes = unsafe { ((ui.api.get_extension)(EXT_EDITOR_SIZE.as_ptr()) as *const EditorSizeApi).as_ref() };
+        let sizes = unsafe {
+            ((ui.api.get_extension)(EXT_EDITOR_SIZE.as_ptr()) as *const EditorSizeApi).as_ref()
+        };
         if let Some(sizes) = sizes {
             let logical = |px: c_int| (px.max(1) as f64 / ui.scale).round() as u32;
             unsafe { (sizes.set)(dsp.instance, logical(width), logical(height)) };
@@ -275,7 +376,10 @@ static IDLE: LV2UI_Idle_Interface = LV2UI_Idle_Interface { idle };
 struct Shared<T>(T);
 // SAFETY: a null handle and a function pointer.
 unsafe impl<T> Sync for Shared<T> {}
-static RESIZE: Shared<LV2UI_Resize> = Shared(LV2UI_Resize { handle: std::ptr::null_mut(), ui_resize: resize });
+static RESIZE: Shared<LV2UI_Resize> = Shared(LV2UI_Resize {
+    handle: std::ptr::null_mut(),
+    ui_resize: resize,
+});
 
 unsafe extern "C" fn extension_data(uri: *const c_char) -> *const c_void {
     if uri.is_null() {

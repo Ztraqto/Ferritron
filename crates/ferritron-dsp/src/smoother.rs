@@ -34,7 +34,15 @@ pub struct Smoother {
 impl Smoother {
     pub fn new(kind: SmoothKind, value: f32) -> Self {
         let v = value as f64;
-        Smoother { kind, current: v, target: v, step: 0.0, coef: 1.0, log_now: false, remaining: 0 }
+        Smoother {
+            kind,
+            current: v,
+            target: v,
+            step: 0.0,
+            coef: 1.0,
+            log_now: false,
+            remaining: 0,
+        }
     }
 
     pub fn kind(&self) -> SmoothKind {
@@ -43,7 +51,11 @@ impl Smoother {
 
     /// Exp only: the time constant in samples (`tau`). Does the `exp` once; call it from `activate`.
     pub fn set_time_constant(&mut self, tau_samples: f32) {
-        self.coef = if tau_samples <= 0.0 { 1.0 } else { 1.0 - (-1.0 / tau_samples as f64).exp() };
+        self.coef = if tau_samples <= 0.0 {
+            1.0
+        } else {
+            1.0 - (-1.0 / tau_samples as f64).exp()
+        };
     }
 
     /// Time constant in seconds at a sample rate (see [`Smoother::set_time_constant`]).
@@ -148,7 +160,8 @@ impl Smoother {
             SmoothKind::Log if self.log_now => self.current *= self.step.powi(n as i32),
             SmoothKind::Log => self.current += self.step * n as f64,
             SmoothKind::Exp => {
-                self.current = self.target - (self.target - self.current) * (1.0 - self.coef).powi(n as i32)
+                self.current =
+                    self.target - (self.target - self.current) * (1.0 - self.coef).powi(n as i32)
             }
         }
         self.remaining -= n;
@@ -270,7 +283,11 @@ mod tests {
             assert_eq!(&buf[..], &vals[..]);
             let mut c = mk();
             let v = c.skip(39);
-            assert!((v - vals[38]).abs() <= vals[38].abs() * 1e-5, "{kind:?}: {v} vs {}", vals[38]);
+            assert!(
+                (v - vals[38]).abs() <= vals[38].abs() * 1e-5,
+                "{kind:?}: {v} vs {}",
+                vals[38]
+            );
             let mut rest = mk();
             assert_eq!(rest.skip(1000), 80.0);
         }

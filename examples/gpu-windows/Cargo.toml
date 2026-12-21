@@ -1,0 +1,13 @@
+[package]
+name = "gpu-windows"
+description = "Ferritron example: an editor that opens a framed and a frameless external window, docking to each other"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ferritron = { workspace = true, features = ["vst3", "clap", "standalone", "dsp", "fng"] }

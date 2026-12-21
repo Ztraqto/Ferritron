@@ -24,7 +24,11 @@ unsafe extern "C" {
     fn AAudioStreamBuilder_setFormat(builder: Builder, format: i32);
     fn AAudioStreamBuilder_setPerformanceMode(builder: Builder, mode: i32);
     fn AAudioStreamBuilder_setSharingMode(builder: Builder, mode: i32);
-    fn AAudioStreamBuilder_setDataCallback(builder: Builder, callback: DataCallback, user: *mut c_void);
+    fn AAudioStreamBuilder_setDataCallback(
+        builder: Builder,
+        callback: DataCallback,
+        user: *mut c_void,
+    );
     fn AAudioStreamBuilder_openStream(builder: Builder, stream: *mut Stream) -> aaudio_result_t;
     fn AAudioStreamBuilder_delete(builder: Builder) -> aaudio_result_t;
     fn AAudioStream_getSampleRate(stream: Stream) -> i32;
@@ -51,17 +55,34 @@ struct App {
     input_channels: usize,
 }
 
-unsafe extern "C" fn render(stream: Stream, user: *mut c_void, data: *mut c_void, frames: i32) -> i32 {
+unsafe extern "C" fn render(
+    stream: Stream,
+    user: *mut c_void,
+    data: *mut c_void,
+    frames: i32,
+) -> i32 {
     let app = unsafe { &mut *(user as *mut App) };
     let channels = (unsafe { AAudioStream_getChannelCount(stream) }.max(1)) as usize;
-    let out = unsafe { std::slice::from_raw_parts_mut(data as *mut f32, frames.max(0) as usize * channels) };
+    let out = unsafe {
+        std::slice::from_raw_parts_mut(data as *mut f32, frames.max(0) as usize * channels)
+    };
     app.renderer.render(out, channels);
     CALLBACK_CONTINUE
 }
 
-unsafe extern "C" fn capture(_stream: Stream, user: *mut c_void, data: *mut c_void, frames: i32) -> i32 {
+unsafe extern "C" fn capture(
+    _stream: Stream,
+    user: *mut c_void,
+    data: *mut c_void,
+    frames: i32,
+) -> i32 {
     let app = unsafe { &*(user as *const App) };
-    let input = unsafe { std::slice::from_raw_parts(data as *const f32, frames.max(0) as usize * app.input_channels) };
+    let input = unsafe {
+        std::slice::from_raw_parts(
+            data as *const f32,
+            frames.max(0) as usize * app.input_channels,
+        )
+    };
     app.shared.push_input(input, app.input_channels);
     CALLBACK_CONTINUE
 }
@@ -112,7 +133,9 @@ pub extern "system" fn Java_dev_ferritron_app_FerritronActivity_nativeStart(
         unsafe { std::env::set_var("FERRITRON_LANGUAGE", language) };
     }
     let Some(api) = crate::api() else { return 0 };
-    let Some(shared) = Shared::new(api) else { return 0 };
+    let Some(shared) = Shared::new(api) else {
+        return 0;
+    };
     let shared: &'static Shared = Box::leak(shared);
     let app = Box::into_raw(Box::new(App {
         shared,
@@ -123,7 +146,9 @@ pub extern "system" fn Java_dev_ferritron_app_FerritronActivity_nativeStart(
         input_channels: 2,
     }));
     let me = unsafe { &mut *app };
-    let Some(output) = open(DIRECTION_OUTPUT, 0, render, app.cast()) else { return 0 };
+    let Some(output) = open(DIRECTION_OUTPUT, 0, render, app.cast()) else {
+        return 0;
+    };
     me.output = output;
     me.channels = unsafe { AAudioStream_getChannelCount(output) }.max(1) as usize;
     let rate = unsafe { AAudioStream_getSampleRate(output) };
@@ -143,7 +168,12 @@ pub extern "system" fn Java_dev_ferritron_app_FerritronActivity_nativeStart(
 
 /// Stops the audio (the app goes to the background) or starts it again.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_ferritron_app_FerritronActivity_nativeSuspend(_env: JNIEnv, _class: JClass, handle: jlong, suspend: jboolean) {
+pub extern "system" fn Java_dev_ferritron_app_FerritronActivity_nativeSuspend(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    suspend: jboolean,
+) {
     let Some(app) = app(handle) else { return };
     for stream in [app.output, app.input].into_iter().filter(|s| !s.is_null()) {
         unsafe {
@@ -161,7 +191,11 @@ pub extern "system" fn Java_dev_ferritron_app_FerritronActivity_nativeSuspend(_e
 
 /// Stops everything and saves the plugin's state.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_ferritron_app_FerritronActivity_nativeStop(_env: JNIEnv, _class: JClass, handle: jlong) {
+pub extern "system" fn Java_dev_ferritron_app_FerritronActivity_nativeStop(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
     let Some(app) = app(handle) else { return };
     for stream in [app.output, app.input].into_iter().filter(|s| !s.is_null()) {
         unsafe {
@@ -175,14 +209,23 @@ pub extern "system" fn Java_dev_ferritron_app_FerritronActivity_nativeStop(_env:
 
 /// The plugin described as JSON (`ferritron.describe.v1`), for the editor.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_ferritron_app_FerritronActivity_nativeDescribe(env: JNIEnv, _class: JClass, _handle: jlong) -> jstring {
+pub extern "system" fn Java_dev_ferritron_app_FerritronActivity_nativeDescribe(
+    env: JNIEnv,
+    _class: JClass,
+    _handle: jlong,
+) -> jstring {
     let json = crate::api().map(describe).unwrap_or_else(|| "{}".into());
-    env.new_string(json).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+    env.new_string(json)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 fn describe(api: &ferritron_core::abi::PluginApi) -> String {
-    let ext = unsafe { (api.get_extension)(ferritron_core::abi::EXT_DESCRIBE.as_ptr()) } as *const ferritron_core::abi::DescribeApi;
-    let Some(ext) = (unsafe { ext.as_ref() }) else { return "{}".into() };
+    let ext = unsafe { (api.get_extension)(ferritron_core::abi::EXT_DESCRIBE.as_ptr()) }
+        as *const ferritron_core::abi::DescribeApi;
+    let Some(ext) = (unsafe { ext.as_ref() }) else {
+        return "{}".into();
+    };
     let len = unsafe { (ext.describe)(std::ptr::null_mut(), 0) };
     let mut buf = vec![0u8; len as usize];
     unsafe { (ext.describe)(buf.as_mut_ptr(), len) };
@@ -191,8 +234,14 @@ fn describe(api: &ferritron_core::abi::PluginApi) -> String {
 
 /// Every parameter's current value: `[[id, normalized, plain, "text"], ...]`.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_ferritron_app_FerritronActivity_nativeValues(env: JNIEnv, _class: JClass, handle: jlong) -> jstring {
-    let Some(app) = app(handle) else { return std::ptr::null_mut() };
+pub extern "system" fn Java_dev_ferritron_app_FerritronActivity_nativeValues(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    let Some(app) = app(handle) else {
+        return std::ptr::null_mut();
+    };
     let (api, instance) = (app.shared.api, app.shared.instance);
     let mut out = String::from("[");
     for i in 0..unsafe { (api.param_count)() } {
@@ -204,20 +253,31 @@ pub extern "system" fn Java_dev_ferritron_app_FerritronActivity_nativeValues(env
         let normalized = unsafe { (api.get_param)(instance, id) };
         let plain = unsafe { (api.to_plain)(id, normalized) };
         let mut text = [0u8; 128];
-        let n = unsafe { (api.format_param)(id, normalized, text.as_mut_ptr(), text.len() as u32) }.max(0) as usize;
-        let text = String::from_utf8_lossy(&text[..n]).replace('\\', "\\\\").replace('"', "\\\"");
+        let n = unsafe { (api.format_param)(id, normalized, text.as_mut_ptr(), text.len() as u32) }
+            .max(0) as usize;
+        let text = String::from_utf8_lossy(&text[..n])
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
         if out.len() > 1 {
             out.push(',');
         }
         out.push_str(&format!("[{id},{normalized},{plain},\"{text}\"]"));
     }
     out.push(']');
-    env.new_string(out).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+    env.new_string(out)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// An edit from the editor: a plain value (dB, an index, ...).
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_ferritron_app_FerritronActivity_nativeSet(_env: JNIEnv, _class: JClass, handle: jlong, id: jint, plain: jdouble) {
+pub extern "system" fn Java_dev_ferritron_app_FerritronActivity_nativeSet(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    id: jint,
+    plain: jdouble,
+) {
     let Some(app) = app(handle) else { return };
     let (api, instance) = (app.shared.api, app.shared.instance);
     let normalized = unsafe { (api.to_normalized)(id as u32, plain) };
@@ -226,11 +286,22 @@ pub extern "system" fn Java_dev_ferritron_app_FerritronActivity_nativeSet(_env: 
 
 /// MIDI bytes from a MIDI device or the on-screen keyboard.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_ferritron_app_FerritronActivity_nativeMidi(env: JNIEnv, _class: JClass, handle: jlong, data: JByteArray, offset: jint, count: jint) {
+pub extern "system" fn Java_dev_ferritron_app_FerritronActivity_nativeMidi(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    data: JByteArray,
+    offset: jint,
+    count: jint,
+) {
     let Some(app) = app(handle) else { return };
-    let Ok(bytes) = env.convert_byte_array(&data) else { return };
+    let Ok(bytes) = env.convert_byte_array(&data) else {
+        return;
+    };
     let (start, end) = (offset.max(0) as usize, (offset + count).max(0) as usize);
-    let Some(bytes) = bytes.get(start..end.min(bytes.len())) else { return };
+    let Some(bytes) = bytes.get(start..end.min(bytes.len())) else {
+        return;
+    };
     // A buffer may hold several messages: notes are 3 bytes each.
     let mut i = 0;
     while i < bytes.len() {

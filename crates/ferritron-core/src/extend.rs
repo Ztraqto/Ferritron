@@ -34,9 +34,14 @@ pub(crate) fn admitted(ask: impl FnOnce(&AdmitInfo) -> bool, plugin_id: &'static
     if halted() {
         return false;
     }
-    let mut answer = ADMITTED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut answer = ADMITTED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     *answer.get_or_insert_with(|| {
-        let info = AdmitInfo { plugin_id, module_path: module::path() };
+        let info = AdmitInfo {
+            plugin_id,
+            module_path: module::path(),
+        };
         crate::abi::guarded(|| ask(&info)).unwrap_or(false)
     })
 }
@@ -59,8 +64,20 @@ pub struct BlockInfo<'a> {
 impl<'a> BlockInfo<'a> {
     /// # Safety
     /// Each pointer of `channels` holds `frames` samples for the duration of the call.
-    pub(crate) unsafe fn new(frames: usize, sample_rate: f64, transport: crate::Transport, offline: bool, channels: &'a [*mut f32]) -> Self {
-        Self { frames, sample_rate, transport, offline, channels }
+    pub(crate) unsafe fn new(
+        frames: usize,
+        sample_rate: f64,
+        transport: crate::Transport,
+        offline: bool,
+        channels: &'a [*mut f32],
+    ) -> Self {
+        Self {
+            frames,
+            sample_rate,
+            transport,
+            offline,
+            channels,
+        }
     }
 
     pub fn num_channels(&self) -> usize {
@@ -89,7 +106,10 @@ static BLOCK_HOOK: AtomicPtr<BlockHook> = AtomicPtr::new(std::ptr::null_mut());
 /// Installs the block hook for every instance of this plugin binary (replaces an earlier one).
 /// Call it from `Process::admit` or `init`.
 pub fn set_block_hook(hook: &'static BlockHook) {
-    BLOCK_HOOK.store(hook as *const BlockHook as *mut BlockHook, Ordering::Release);
+    BLOCK_HOOK.store(
+        hook as *const BlockHook as *mut BlockHook,
+        Ordering::Release,
+    );
 }
 
 /// The hook, if one is installed (audio thread; one load).
@@ -132,7 +152,12 @@ impl<const N: usize> Blob<N> {
             padded[i] = bytes[i];
             i += 1;
         }
-        Self { magic: *b"FRBLOB01", name: padded, len: N as u32, data: std::cell::UnsafeCell::new([0; N]) }
+        Self {
+            magic: *b"FRBLOB01",
+            name: padded,
+            len: N as u32,
+            data: std::cell::UnsafeCell::new([0; N]),
+        }
     }
 
     /// The bytes as they are in the loaded binary (as written after linking).
@@ -194,13 +219,19 @@ pub mod module {
     mod imp {
         #[link(name = "kernel32")]
         unsafe extern "system" {
-            fn GetModuleHandleExW(flags: u32, address: *const u16, module: *mut *mut std::ffi::c_void) -> i32;
+            fn GetModuleHandleExW(
+                flags: u32,
+                address: *const u16,
+                module: *mut *mut std::ffi::c_void,
+            ) -> i32;
         }
 
         pub fn sections() -> Vec<(usize, usize)> {
             let mut module = std::ptr::null_mut();
             // FROM_ADDRESS | UNCHANGED_REFCOUNT
-            if unsafe { GetModuleHandleExW(0x4 | 0x2, sections as *const u16, &mut module) } == 0 || module.is_null() {
+            if unsafe { GetModuleHandleExW(0x4 | 0x2, sections as *const u16, &mut module) } == 0
+                || module.is_null()
+            {
                 return Vec::new();
             }
             let base = module as usize;
@@ -223,7 +254,8 @@ pub mod module {
                         let s = table + i * 40;
                         let characteristics = read32(s + 36);
                         // IMAGE_SCN_MEM_EXECUTE
-                        (characteristics & 0x2000_0000 != 0).then(|| (base + read32(s + 12) as usize, read32(s + 8) as usize))
+                        (characteristics & 0x2000_0000 != 0)
+                            .then(|| (base + read32(s + 12) as usize, read32(s + 8) as usize))
                     })
                     .collect()
             }
@@ -234,7 +266,9 @@ pub mod module {
     mod imp {
         pub fn sections() -> Vec<(usize, usize)> {
             let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
-            if unsafe { libc::dladdr(sections as *const std::ffi::c_void, &mut info) } == 0 || info.dli_fbase.is_null() {
+            if unsafe { libc::dladdr(sections as *const std::ffi::c_void, &mut info) } == 0
+                || info.dli_fbase.is_null()
+            {
                 return Vec::new();
             }
             let base = info.dli_fbase as usize;
@@ -245,10 +279,16 @@ pub mod module {
                 let read32 = |at: usize| std::ptr::read_unaligned(at as *const u32);
                 let read64 = |at: usize| std::ptr::read_unaligned(at as *const u64);
                 // "\x7fELF", class ELFCLASS64.
-                if std::slice::from_raw_parts(base as *const u8, 4) != b"\x7fELF" || *((base + 4) as *const u8) != 2 {
+                if std::slice::from_raw_parts(base as *const u8, 4) != b"\x7fELF"
+                    || *((base + 4) as *const u8) != 2
+                {
                     return Vec::new();
                 }
-                let (phoff, phentsize, phnum) = (read64(base + 32) as usize, read16(base + 54) as usize, read16(base + 56) as usize);
+                let (phoff, phentsize, phnum) = (
+                    read64(base + 32) as usize,
+                    read16(base + 54) as usize,
+                    read16(base + 56) as usize,
+                );
                 const PT_LOAD: u32 = 1;
                 const PF_X: u32 = 1;
                 (0..phnum)
@@ -264,7 +304,9 @@ pub mod module {
     mod imp {
         pub fn sections() -> Vec<(usize, usize)> {
             let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
-            if unsafe { libc::dladdr(sections as *const std::ffi::c_void, &mut info) } == 0 || info.dli_fbase.is_null() {
+            if unsafe { libc::dladdr(sections as *const std::ffi::c_void, &mut info) } == 0
+                || info.dli_fbase.is_null()
+            {
                 return Vec::new();
             }
             let base = info.dli_fbase as usize;
@@ -303,7 +345,9 @@ pub mod module {
                     at += size.max(8);
                 }
                 let slide = base.wrapping_sub(text_vmaddr.unwrap_or(0));
-                out.into_iter().map(|(a, s)| (a.wrapping_add(slide), s)).collect()
+                out.into_iter()
+                    .map(|(a, s)| (a.wrapping_add(slide), s))
+                    .collect()
             }
         }
     }
@@ -335,10 +379,21 @@ pub mod background {
     /// Calls `f` again and again, each time after a pause somewhere in `interval` (chosen anew
     /// each time, so the calls do not follow a fixed rhythm), on Ferritron's pump thread, for the
     /// life of the process. `f` must not block for long (it delays notifications and watches).
-    pub fn schedule(interval: std::ops::RangeInclusive<Duration>, f: impl FnMut() + Send + 'static) {
+    pub fn schedule(
+        interval: std::ops::RangeInclusive<Duration>,
+        f: impl FnMut() + Send + 'static,
+    ) {
         let (min, max) = (*interval.start(), (*interval.end()).max(*interval.start()));
         let next = Instant::now() + pick(min, max);
-        TASKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Task { min, max, next, run: Box::new(f) });
+        TASKS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(Task {
+                min,
+                max,
+                next,
+                run: Box::new(f),
+            });
         crate::pump::start();
         crate::pump::wake();
     }
@@ -358,7 +413,9 @@ pub mod background {
     /// The pump's round: runs the tasks that are due; returns when the next one is due.
     pub(crate) fn run_due() -> Option<Instant> {
         let now = Instant::now();
-        let mut tasks = TASKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut tasks = TASKS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for task in tasks.iter_mut().filter(|t| t.next <= now) {
             let _ = crate::abi::guarded(|| (task.run)());
             task.next = Instant::now() + pick(task.min, task.max);
@@ -408,7 +465,10 @@ mod tests {
         let sections = super::module::sections();
         assert!(!sections.is_empty());
         let here = super::module::sections as usize;
-        assert!(sections.iter().any(|&(a, n)| here >= a && here < a + n), "{sections:x?} does not hold {here:x}");
+        assert!(
+            sections.iter().any(|&(a, n)| here >= a && here < a + n),
+            "{sections:x?} does not hold {here:x}"
+        );
         assert!(super::module::path().is_some());
     }
 

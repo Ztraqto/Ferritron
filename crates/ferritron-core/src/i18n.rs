@@ -21,8 +21,14 @@ use std::path::PathBuf;
 /// Strings Ferritron itself shows, used when the plugin has none.
 const BUILTIN: &[(&str, &str)] = &[
     // Message tables (see `PREPARSED`): nothing to parse when a plugin loads.
-    ("en", "\u{1}ferritron-on\u{1f}On\u{1e}ferritron-off\u{1f}Off\u{1e}ferritron-bypass\u{1f}Bypass\u{1e}ferritron-quality\u{1f}Quality\u{1e}ferritron-quality-0\u{1f}Auto\u{1e}ferritron-quality-1\u{1f}Normal\u{1e}ferritron-quality-2\u{1f}Best\u{1e}"),
-    ("ja", "\u{1}ferritron-on\u{1f}オン\u{1e}ferritron-off\u{1f}オフ\u{1e}ferritron-bypass\u{1f}バイパス\u{1e}ferritron-quality\u{1f}音質\u{1e}ferritron-quality-0\u{1f}自動\u{1e}ferritron-quality-1\u{1f}標準\u{1e}ferritron-quality-2\u{1f}最高\u{1e}"),
+    (
+        "en",
+        "\u{1}ferritron-on\u{1f}On\u{1e}ferritron-off\u{1f}Off\u{1e}ferritron-bypass\u{1f}Bypass\u{1e}ferritron-quality\u{1f}Quality\u{1e}ferritron-quality-0\u{1f}Auto\u{1e}ferritron-quality-1\u{1f}Normal\u{1e}ferritron-quality-2\u{1f}Best\u{1e}",
+    ),
+    (
+        "ja",
+        "\u{1}ferritron-on\u{1f}オン\u{1e}ferritron-off\u{1f}オフ\u{1e}ferritron-bypass\u{1f}バイパス\u{1e}ferritron-quality\u{1f}音質\u{1e}ferritron-quality-0\u{1f}自動\u{1e}ferritron-quality-1\u{1f}標準\u{1e}ferritron-quality-2\u{1f}最高\u{1e}",
+    ),
 ];
 
 /// Key of the built-in "Quality" switch (`[quality]`).
@@ -47,23 +53,39 @@ pub struct Localized {
 
 impl Localized {
     /// `embedded` pairs a language code with the concatenated `.ftl` sources for it.
-    pub fn new(plugin_id: &str, infos: &'static [ParamInfo], embedded: &'static [(&'static str, &'static str)]) -> Self {
+    pub fn new(
+        plugin_id: &str,
+        infos: &'static [ParamInfo],
+        embedded: &'static [(&'static str, &'static str)],
+    ) -> Self {
         let language = preferred_language(plugin_id).unwrap_or_else(|| "en".into());
         Self::with_language(&language, plugin_id, infos, embedded)
     }
 
-    fn with_language(language: &str, plugin_id: &str, infos: &'static [ParamInfo], embedded: &'static [(&'static str, &'static str)]) -> Self {
+    fn with_language(
+        language: &str,
+        plugin_id: &str,
+        infos: &'static [ParamInfo],
+        embedded: &'static [(&'static str, &'static str)],
+    ) -> Self {
         let mut table = merged(language, plugin_id, embedded);
         let mut take = |key: String, fallback: &'static str| -> &'static str {
-            table.remove(&key).map_or(fallback, |s| Box::leak(s.into_boxed_str()))
+            table
+                .remove(&key)
+                .map_or(fallback, |s| Box::leak(s.into_boxed_str()))
         };
-        let names = infos.iter().map(|i| take(format!("param-{}", i.key), i.name)).collect();
+        let names = infos
+            .iter()
+            .map(|i| take(format!("param-{}", i.key), i.name))
+            .collect();
         let choices = infos
             .iter()
             .map(|i| match i.kind {
-                ParamKind::Enum { choices } => {
-                    choices.iter().enumerate().map(|(n, c)| take(format!("param-{}-{n}", i.key), c)).collect()
-                }
+                ParamKind::Enum { choices } => choices
+                    .iter()
+                    .enumerate()
+                    .map(|(n, c)| take(format!("param-{}-{n}", i.key), c))
+                    .collect(),
                 _ => Vec::new(),
             })
             .collect();
@@ -76,7 +98,10 @@ impl Localized {
             take("ferritron-quality-1".into(), "Normal"),
             take("ferritron-quality-2".into(), "Best"),
         ];
-        let mut ui: Vec<(String, String)> = table.into_iter().filter(|(k, _)| !k.starts_with("ferritron-")).collect();
+        let mut ui: Vec<(String, String)> = table
+            .into_iter()
+            .filter(|(k, _)| !k.starts_with("ferritron-"))
+            .collect();
         ui.sort();
         Self {
             language: language.to_string(),
@@ -97,8 +122,10 @@ impl Localized {
     /// language chosen at load), sorted by key, so an editor can switch its language
     /// while it runs. Host-visible names keep the language chosen at load.
     pub fn ui_messages_in(&self, language: &str) -> Vec<(String, String)> {
-        let mut ui: Vec<(String, String)> =
-            merged(language, &self.plugin_id, self.embedded).into_iter().filter(|(k, _)| !k.starts_with("ferritron-")).collect();
+        let mut ui: Vec<(String, String)> = merged(language, &self.plugin_id, self.embedded)
+            .into_iter()
+            .filter(|(k, _)| !k.starts_with("ferritron-"))
+            .collect();
         ui.sort();
         ui
     }
@@ -160,7 +187,12 @@ impl Localized {
         let plain = info.sanitize(plain);
         match info.kind {
             ParamKind::Bool => if plain >= 0.5 { self.on } else { self.off }.to_string(),
-            ParamKind::Enum { .. } => self.choices_of(index, info).get(plain as usize).copied().unwrap_or("").to_string(),
+            ParamKind::Enum { .. } => self
+                .choices_of(index, info)
+                .get(plain as usize)
+                .copied()
+                .unwrap_or("")
+                .to_string(),
             _ => info.format(plain),
         }
     }
@@ -172,7 +204,11 @@ impl Localized {
             ParamKind::Bool if trimmed == self.on => return Some(1.0),
             ParamKind::Bool if trimmed == self.off => return Some(0.0),
             ParamKind::Enum { .. } => {
-                if let Some(n) = self.choices_of(index, info).iter().position(|c| *c == trimmed) {
+                if let Some(n) = self
+                    .choices_of(index, info)
+                    .iter()
+                    .position(|c| *c == trimmed)
+                {
                     return Some(n as f64);
                 }
             }
@@ -188,8 +224,14 @@ fn merged(language: &str, plugin_id: &str, embedded: &[(&str, &str)]) -> HashMap
     let mut table: HashMap<String, String> = HashMap::new();
     for lang in fallback_chain(language) {
         let pack = pack_path(plugin_id, &lang).and_then(|p| std::fs::read_to_string(p).ok());
-        let own = embedded.iter().filter(|(l, _)| canonical(l) == lang).map(|(_, s)| s.to_string());
-        let builtin = BUILTIN.iter().filter(|(l, _)| *l == lang).map(|(_, s)| s.to_string());
+        let own = embedded
+            .iter()
+            .filter(|(l, _)| canonical(l) == lang)
+            .map(|(_, s)| s.to_string());
+        let builtin = BUILTIN
+            .iter()
+            .filter(|(l, _)| *l == lang)
+            .map(|(_, s)| s.to_string());
         for source in pack.into_iter().chain(own).chain(builtin) {
             for (key, text) in source_messages(&source) {
                 table.entry(key).or_insert(text);
@@ -223,7 +265,11 @@ pub const PREPARSED: char = '\u{1}';
 /// is Fluent parsed while the plugin runs).
 fn source_messages(source: &str) -> Vec<(String, String)> {
     match source.strip_prefix(PREPARSED) {
-        Some(table) => table.split('\u{1e}').filter_map(|m| m.split_once('\u{1f}')).map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        Some(table) => table
+            .split('\u{1e}')
+            .filter_map(|m| m.split_once('\u{1f}'))
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
         None => messages(source),
     }
 }
@@ -246,10 +292,12 @@ pub fn messages(source: &str) -> Vec<(String, String)> {
                     match element {
                         PatternElement::TextElement { value } => text.push_str(value),
                         PatternElement::Placeable {
-                            expression: Expression::Inline(InlineExpression::StringLiteral { value }),
+                            expression:
+                                Expression::Inline(InlineExpression::StringLiteral { value }),
                         } => text.push_str(value),
                         PatternElement::Placeable {
-                            expression: Expression::Inline(InlineExpression::VariableReference { id }),
+                            expression:
+                                Expression::Inline(InlineExpression::VariableReference { id }),
                         } => {
                             text.push_str("{$");
                             text.push_str(id.name);
@@ -272,7 +320,11 @@ fn canonical(tag: &str) -> String {
     let mut out = parts.next().unwrap_or("").to_ascii_lowercase();
     for part in parts {
         out.push('-');
-        out.push_str(&if part.len() == 2 { part.to_ascii_uppercase() } else { part.to_string() });
+        out.push_str(&if part.len() == 2 {
+            part.to_ascii_uppercase()
+        } else {
+            part.to_string()
+        });
     }
     out
 }
@@ -283,7 +335,10 @@ fn fallback_chain(language: &str) -> Vec<String> {
     let mut tag = canonical(language);
     while !tag.is_empty() {
         chain.push(tag.clone());
-        tag = tag.rsplit_once('-').map(|(head, _)| head.to_string()).unwrap_or_default();
+        tag = tag
+            .rsplit_once('-')
+            .map(|(head, _)| head.to_string())
+            .unwrap_or_default();
     }
     if !chain.iter().any(|t| t == "en") {
         chain.push("en".into());
@@ -298,12 +353,19 @@ pub(crate) fn data_dir() -> Option<PathBuf> {
     } else if cfg!(target_os = "macos") {
         env("HOME").map(|p| p.join("Library/Application Support/Ferritron"))
     } else {
-        env("XDG_DATA_HOME").or_else(|| env("HOME").map(|p| p.join(".local/share"))).map(|p| p.join("ferritron"))
+        env("XDG_DATA_HOME")
+            .or_else(|| env("HOME").map(|p| p.join(".local/share")))
+            .map(|p| p.join("ferritron"))
     }
 }
 
 fn pack_path(plugin_id: &str, language: &str) -> Option<PathBuf> {
-    Some(data_dir()?.join("locales").join(plugin_id).join(format!("{language}.ftl")))
+    Some(
+        data_dir()?
+            .join("locales")
+            .join(plugin_id)
+            .join(format!("{language}.ftl")),
+    )
 }
 
 fn preferred_language(plugin_id: &str) -> Option<String> {
@@ -311,7 +373,9 @@ fn preferred_language(plugin_id: &str) -> Option<String> {
         return Some(lang);
     }
     let settings = data_dir().and_then(|d| std::fs::read_to_string(d.join("settings.toml")).ok());
-    settings.and_then(|s| settings_language(&s, plugin_id)).or_else(os_language)
+    settings
+        .and_then(|s| settings_language(&s, plugin_id))
+        .or_else(os_language)
 }
 
 /// Reads `language` from the (deliberately tiny) settings format:
@@ -326,12 +390,22 @@ fn settings_language(text: &str, plugin_id: &str) -> Option<String> {
     let (mut section, mut global, mut specific) = (String::new(), None, None);
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
-            section = line.trim_start_matches('[').trim_end_matches(']').trim().to_string();
+            section = line
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .trim()
+                .to_string();
         } else if let Some((key, value)) = line.split_once('=') {
             if key.trim() != "language" {
                 continue;
             }
-            let value = value.split('#').next().unwrap_or("").trim().trim_matches('"').to_string();
+            let value = value
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_matches('"')
+                .to_string();
             if section.is_empty() {
                 global = Some(value);
             } else if section == wanted {
@@ -362,7 +436,9 @@ fn os_language() -> Option<String> {
 
 #[cfg(not(windows))]
 fn os_language() -> Option<String> {
-    ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty() && v != "C"))
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty() && v != "C"))
 }
 
 #[cfg(test)]
@@ -370,9 +446,38 @@ mod tests {
     use super::*;
 
     static INFOS: [ParamInfo; 3] = [
-        ParamInfo { id: 1, key: "gain", name: "Gain", unit: "dB", kind: ParamKind::Float { min: 0.0, max: 1.0 }, default: 0.0, scale: crate::ParamScale::Linear, text: None },
-        ParamInfo { id: 2, key: "mode", name: "Mode", unit: "", kind: ParamKind::Enum { choices: &["Clean", "Warm"] }, default: 0.0, scale: crate::ParamScale::Linear, text: None },
-        ParamInfo { id: 3, key: "on", name: "Enabled", unit: "", kind: ParamKind::Bool, default: 1.0, scale: crate::ParamScale::Linear, text: None },
+        ParamInfo {
+            id: 1,
+            key: "gain",
+            name: "Gain",
+            unit: "dB",
+            kind: ParamKind::Float { min: 0.0, max: 1.0 },
+            default: 0.0,
+            scale: crate::ParamScale::Linear,
+            text: None,
+        },
+        ParamInfo {
+            id: 2,
+            key: "mode",
+            name: "Mode",
+            unit: "",
+            kind: ParamKind::Enum {
+                choices: &["Clean", "Warm"],
+            },
+            default: 0.0,
+            scale: crate::ParamScale::Linear,
+            text: None,
+        },
+        ParamInfo {
+            id: 3,
+            key: "on",
+            name: "Enabled",
+            unit: "",
+            kind: ParamKind::Bool,
+            default: 1.0,
+            scale: crate::ParamScale::Linear,
+            text: None,
+        },
     ];
 
     const JA: &str = "param-gain = ゲイン\nparam-mode-1 = ウォーム\n";
@@ -401,7 +506,9 @@ mod tests {
             key: QUALITY_KEY,
             name: "Quality",
             unit: "",
-            kind: ParamKind::Enum { choices: &["Auto", "Normal", "Best"] },
+            kind: ParamKind::Enum {
+                choices: &["Auto", "Normal", "Best"],
+            },
             default: 0.0,
             scale: crate::ParamScale::Linear,
             text: None,
@@ -410,10 +517,30 @@ mod tests {
         assert_eq!(l.format(INFOS.len() + 1, &quality, 2.0), "最高");
         assert_eq!(l.parse(INFOS.len() + 1, &quality, "自動"), Some(0.0));
 
-        let ui = Localized::with_language("ja", "test.none", &INFOS, &[("ja", "ui-hello = こんにちは { $who }\n"), ("en", "ui-hello = Hello { $who }\nui-only-en = English\n")]);
-        assert_eq!(ui.ui_messages(), [("ui-hello".into(), "こんにちは {$who}".into()), ("ui-only-en".into(), "English".into())]);
+        let ui = Localized::with_language(
+            "ja",
+            "test.none",
+            &INFOS,
+            &[
+                ("ja", "ui-hello = こんにちは { $who }\n"),
+                ("en", "ui-hello = Hello { $who }\nui-only-en = English\n"),
+            ],
+        );
+        assert_eq!(
+            ui.ui_messages(),
+            [
+                ("ui-hello".into(), "こんにちは {$who}".into()),
+                ("ui-only-en".into(), "English".into())
+            ]
+        );
         // Another language while running, with the same fallbacks; the languages it has.
-        assert_eq!(ui.ui_messages_in("en-US"), [("ui-hello".into(), "Hello {$who}".into()), ("ui-only-en".into(), "English".into())]);
+        assert_eq!(
+            ui.ui_messages_in("en-US"),
+            [
+                ("ui-hello".into(), "Hello {$who}".into()),
+                ("ui-only-en".into(), "English".into())
+            ]
+        );
         assert_eq!(ui.ui_messages_in("fr")[0].1, "Hello {$who}");
         assert_eq!(ui.languages(), ["en", "ja"]);
 
@@ -424,8 +551,16 @@ mod tests {
 
     #[test]
     fn messages_skip_placeables_and_garbage() {
-        let m = messages("a = Hello\nb = Hi { $name }\n!!! broken\nc = { \"x\" }y\nd = { -term }\n");
-        assert_eq!(m, [("a".into(), "Hello".into()), ("b".into(), "Hi {$name}".into()), ("c".into(), "xy".into())]);
+        let m =
+            messages("a = Hello\nb = Hi { $name }\n!!! broken\nc = { \"x\" }y\nd = { -term }\n");
+        assert_eq!(
+            m,
+            [
+                ("a".into(), "Hello".into()),
+                ("b".into(), "Hi {$name}".into()),
+                ("c".into(), "xy".into())
+            ]
+        );
     }
 
     #[test]

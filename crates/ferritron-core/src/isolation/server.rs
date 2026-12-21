@@ -29,17 +29,26 @@ pub unsafe fn run(api: &'static PluginApi, command_line: *const c_char) {
         unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX) };
     }
     // "group <group id> <host pid>"
-    let line = unsafe { CStr::from_ptr(command_line) }.to_string_lossy().into_owned();
+    let line = unsafe { CStr::from_ptr(command_line) }
+        .to_string_lossy()
+        .into_owned();
     let mut args = line.split_whitespace();
-    let (Some("group"), Some(group), Some(host_pid)) = (args.next(), args.next(), args.next().and_then(|p| p.parse::<u32>().ok())) else {
+    let (Some("group"), Some(group), Some(host_pid)) = (
+        args.next(),
+        args.next(),
+        args.next().and_then(|p| p.parse::<u32>().ok()),
+    ) else {
         return;
     };
     // Development bundles reload the plugin's code here, in the child.
     let api = crate::reload::dev(api);
     let (memory, command, ready) = group_names(group);
-    let (Some(memory), Some(command), Some(ready), Some(host)) =
-        (Memory::open(&memory, size_of::<Control>()), Signal::open(&command), Signal::open(&ready), Process::open(host_pid))
-    else {
+    let (Some(memory), Some(command), Some(ready), Some(host)) = (
+        Memory::open(&memory, size_of::<Control>()),
+        Signal::open(&command),
+        Signal::open(&ready),
+        Process::open(host_pid),
+    ) else {
         return;
     };
     let host = Arc::new(host);
@@ -57,7 +66,9 @@ pub unsafe fn run(api: &'static PluginApi, command_line: *const c_char) {
             let end = bytes.iter().position(|&b| b == 0).unwrap_or(COMMAND_LEN);
             let id = String::from_utf8_lossy(&bytes[..end]).into_owned();
             let host = host.clone();
-            let _ = std::thread::Builder::new().name(format!("ferritron-instance-{id}")).spawn(move || serve_instance(api, &id, &host));
+            let _ = std::thread::Builder::new()
+                .name(format!("ferritron-instance-{id}"))
+                .spawn(move || serve_instance(api, &id, &host));
             tail = tail.wrapping_add(1);
         }
         control.tail.store(tail, SeqCst);
@@ -69,7 +80,12 @@ pub unsafe fn run(api: &'static PluginApi, command_line: *const c_char) {
 ///
 /// # Safety
 /// `core` must be a live instance of the plugin `render` belongs to.
-unsafe fn sync_offline(shared: &Shared, render: Option<&RenderApi>, core: *mut c_void, applied: &mut bool) {
+unsafe fn sync_offline(
+    shared: &Shared,
+    render: Option<&RenderApi>,
+    core: *mut c_void,
+    applied: &mut bool,
+) {
     let offline = shared.offline.load(SeqCst) != 0;
     if offline != *applied {
         *applied = offline;
@@ -84,21 +100,44 @@ fn serve_instance(api: &'static PluginApi, id: &str, host: &Process) {
     // waits for it. Only this thread (not the `poller`) gets the audio priority.
     crate::parallel::raise_audio_priority();
     let (memory, request, done, ready) = names(id);
-    if let (Some(memory), Some(request), Some(done), Some(ready)) =
-        (Memory::open(&memory, size_of::<Shared>()), Signal::open(&request), Signal::open(&done), Signal::open(&ready))
-    {
-        unsafe { serve(api, id, &mut *(memory.ptr() as *mut Shared), &request, &done, &ready, host) };
+    if let (Some(memory), Some(request), Some(done), Some(ready)) = (
+        Memory::open(&memory, size_of::<Shared>()),
+        Signal::open(&request),
+        Signal::open(&done),
+        Signal::open(&ready),
+    ) {
+        unsafe {
+            serve(
+                api,
+                id,
+                &mut *(memory.ptr() as *mut Shared),
+                &request,
+                &done,
+                &ready,
+                host,
+            )
+        };
     }
 }
 
-unsafe fn serve(api: &'static PluginApi, id: &str, shared: &mut Shared, request: &Signal, done: &Signal, ready: &Signal, host: &Process) {
+unsafe fn serve(
+    api: &'static PluginApi,
+    id: &str,
+    shared: &mut Shared,
+    request: &Signal,
+    done: &Signal,
+    ready: &Signal,
+    host: &Process,
+) {
     let core = unsafe { (api.create)() };
     if core.is_null() {
         return;
     }
-    let latency = unsafe { ((api.get_extension)(EXT_LATENCY.as_ptr()) as *const LatencyApi).as_ref() };
+    let latency =
+        unsafe { ((api.get_extension)(EXT_LATENCY.as_ptr()) as *const LatencyApi).as_ref() };
     let ext = |name: &std::ffi::CStr| unsafe { (api.get_extension)(name.as_ptr()) };
-    let layout_api = unsafe { (ext(crate::abi::EXT_LAYOUT) as *const crate::abi::LayoutApi).as_ref() };
+    let layout_api =
+        unsafe { (ext(crate::abi::EXT_LAYOUT) as *const crate::abi::LayoutApi).as_ref() };
     let main_api = unsafe { (ext(crate::abi::EXT_MAIN) as *const crate::abi::MainApi).as_ref() };
     let render_api = unsafe { (ext(crate::abi::EXT_RENDER) as *const RenderApi).as_ref() };
     let mut offline_applied = false;
@@ -123,7 +162,11 @@ unsafe fn serve(api: &'static PluginApi, id: &str, shared: &mut Shared, request:
     // to the host side.
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let poller = main_api.map(|main| {
-        let (stop, core, shared) = (stop.clone(), core as usize, shared as *const Shared as usize);
+        let (stop, core, shared) = (
+            stop.clone(),
+            core as usize,
+            shared as *const Shared as usize,
+        );
         let latency = latency.map(|l| l.get);
         let take = main.take_requests;
         std::thread::spawn(move || {
@@ -132,7 +175,10 @@ unsafe fn serve(api: &'static PluginApi, id: &str, shared: &mut Shared, request:
             while !stop.load(SeqCst) {
                 let bits = unsafe { take(core as *mut c_void) };
                 if bits & crate::abi::REQUEST_LATENCY != 0 {
-                    shared.latency.store(latency.map_or(0, |get| unsafe { get(core as *mut c_void) }), SeqCst);
+                    shared.latency.store(
+                        latency.map_or(0, |get| unsafe { get(core as *mut c_void) }),
+                        SeqCst,
+                    );
                 }
                 if bits != 0 {
                     shared.requests.fetch_or(bits, SeqCst);
@@ -146,7 +192,11 @@ unsafe fn serve(api: &'static PluginApi, id: &str, shared: &mut Shared, request:
 
     loop {
         // Woken for a block, or the host process is gone.
-        if !shared.request_bell.wait(&request, SPIN_REQUEST, None, Some(host)) || shared.quit.load(SeqCst) != 0 {
+        if !shared
+            .request_bell
+            .wait(&request, SPIN_REQUEST, None, Some(host))
+            || shared.quit.load(SeqCst) != 0
+        {
             break;
         }
         let g = shared.setup_generation.load(SeqCst);
@@ -156,8 +206,18 @@ unsafe fn serve(api: &'static PluginApi, id: &str, shared: &mut Shared, request:
             let ag = shared.audio_generation.load(SeqCst);
             if ag != audio_generation {
                 audio_generation = ag;
-                let (frames, channels) = (shared.audio_frames.load(SeqCst) as usize, shared.audio_channels.load(SeqCst) as usize);
-                audio = Memory::open(&audio_name(id, ag), audio_len(frames, channels)).map(|memory| AudioRegion { memory, frames, channels });
+                let (frames, channels) = (
+                    shared.audio_frames.load(SeqCst) as usize,
+                    shared.audio_channels.load(SeqCst) as usize,
+                );
+                audio =
+                    Memory::open(&audio_name(id, ag), audio_len(frames, channels)).map(|memory| {
+                        AudioRegion {
+                            memory,
+                            frames,
+                            channels,
+                        }
+                    });
             }
             let rate = f64::from_bits(shared.sample_rate.load(SeqCst));
             if let Some(layout) = layout_api {
@@ -165,7 +225,9 @@ unsafe fn serve(api: &'static PluginApi, id: &str, shared: &mut Shared, request:
                 unsafe { (layout.set)(core, shared.layout.as_ptr(), n as u32) };
             }
             unsafe { (api.activate)(core, rate, shared.max_block.load(SeqCst)) };
-            shared.latency.store(latency.map_or(0, |l| unsafe { (l.get)(core) }), SeqCst);
+            shared
+                .latency
+                .store(latency.map_or(0, |l| unsafe { (l.get)(core) }), SeqCst);
         }
         unsafe { sync_offline(shared, render_api, core, &mut offline_applied) };
         for i in 0..count {
@@ -192,15 +254,30 @@ unsafe fn serve(api: &'static PluginApi, id: &str, shared: &mut Shared, request:
             let notes = split_queues(&shared.events[..events], &mut points, &mut queues);
             // The plugin's output events go back to the client in the shared region (see `Shared::out`).
             let result = unsafe {
-                let mut d = crate::abi::ProcessData::new(ptrs.as_ptr(), channels as u32, frames as u32, shared.events.as_ptr(), notes as u32, std::ptr::null());
+                let mut d = crate::abi::ProcessData::new(
+                    ptrs.as_ptr(),
+                    channels as u32,
+                    frames as u32,
+                    shared.events.as_ptr(),
+                    notes as u32,
+                    std::ptr::null(),
+                );
                 d.out_events = shared.out.as_mut_ptr();
                 d.out_capacity = MAX_OUT as u32;
                 d.queues = queues.as_ptr();
                 d.num_queues = queues.len() as u32;
-                d.sidechain = if n == 0 { std::ptr::null() } else { sc_ptrs.as_ptr() };
+                d.sidechain = if n == 0 {
+                    std::ptr::null()
+                } else {
+                    sc_ptrs.as_ptr()
+                };
                 d.num_sidechain = n as u32;
                 d.transport = &shared.transport;
-                d.flags = if shared.offline.load(SeqCst) != 0 { crate::abi::PROCESS_OFFLINE } else { 0 };
+                d.flags = if shared.offline.load(SeqCst) != 0 {
+                    crate::abi::PROCESS_OFFLINE
+                } else {
+                    0
+                };
                 (api.process)(core, &d)
             };
             shared.out_count = result.out_count.min(MAX_OUT as u32);
@@ -222,13 +299,21 @@ unsafe fn serve(api: &'static PluginApi, id: &str, shared: &mut Shared, request:
 
 /// Splits the events the client wrote (the notes, then each queue's points as a run of
 /// `EVENT_PARAM` events of one ID) into the number of notes, and queues over `points`.
-fn split_queues(events: &[crate::abi::Event], points: &mut Vec<crate::abi::ParamPoint>, queues: &mut Vec<crate::abi::ParamQueue>) -> usize {
+fn split_queues(
+    events: &[crate::abi::Event],
+    points: &mut Vec<crate::abi::ParamPoint>,
+    queues: &mut Vec<crate::abi::ParamQueue>,
+) -> usize {
     use crate::abi::{EVENT_PARAM, ParamPoint, ParamQueue};
-    let notes = events.iter().position(|e| e.kind == EVENT_PARAM).unwrap_or(events.len());
+    let notes = events
+        .iter()
+        .position(|e| e.kind == EVENT_PARAM)
+        .unwrap_or(events.len());
     points.clear();
     queues.clear();
     // Runs of one ID: (id, first point).
-    let mut runs: [(u32, usize); crate::abi::MAX_PARAM_QUEUES] = [(0, 0); crate::abi::MAX_PARAM_QUEUES];
+    let mut runs: [(u32, usize); crate::abi::MAX_PARAM_QUEUES] =
+        [(0, 0); crate::abi::MAX_PARAM_QUEUES];
     let mut nruns = 0;
     for e in events[notes..].iter().filter(|e| e.kind == EVENT_PARAM) {
         let p = unsafe { e.data.param };
@@ -242,12 +327,24 @@ fn split_queues(events: &[crate::abi::Event], points: &mut Vec<crate::abi::Param
             runs[nruns] = (p.id, points.len());
             nruns += 1;
         }
-        points.push(ParamPoint { offset: e.offset, reserved: 0, normalized: p.normalized });
+        points.push(ParamPoint {
+            offset: e.offset,
+            reserved: 0,
+            normalized: p.normalized,
+        });
     }
     // The points do not move any more: the queues can point into them.
     for (k, &(id, first)) in runs[..nruns].iter().enumerate() {
-        let end = if k + 1 < nruns { runs[k + 1].1 } else { points.len() };
-        queues.push(ParamQueue { id, count: (end - first) as u32, points: points[first..].as_ptr() });
+        let end = if k + 1 < nruns {
+            runs[k + 1].1
+        } else {
+            points.len()
+        };
+        queues.push(ParamQueue {
+            id,
+            count: (end - first) as u32,
+            points: points[first..].as_ptr(),
+        });
     }
     notes
 }
@@ -269,7 +366,9 @@ mod tests {
     #[test]
     fn the_child_passes_the_offline_flag_to_the_plugin_on_change_only() {
         let shared: Box<Shared> = Box::new(unsafe { std::mem::zeroed() });
-        let render = RenderApi { set_offline: record };
+        let render = RenderApi {
+            set_offline: record,
+        };
         let core = std::ptr::null_mut();
         let mut applied = false;
         let calls = || CALLS.load(SeqCst);
@@ -279,7 +378,11 @@ mod tests {
 
         shared.offline.store(1, SeqCst);
         unsafe { sync_offline(&shared, Some(&render), core, &mut applied) };
-        assert_eq!((calls(), LAST.load(SeqCst)), (1, 1), "the plugin now renders offline");
+        assert_eq!(
+            (calls(), LAST.load(SeqCst)),
+            (1, 1),
+            "the plugin now renders offline"
+        );
 
         unsafe { sync_offline(&shared, Some(&render), core, &mut applied) };
         assert_eq!(calls(), 1, "still offline: nothing is passed again");

@@ -49,7 +49,15 @@ fn main() {
         .std("c++17")
         .flag_if_supported("/EHsc")
         .include(ferritron_build::abi_include());
-    for include in ["Interfaces", "Interfaces/ACF", "Libs/AAXLibrary/include", "Extensions/Topology", "Extensions/MIDI", "Extensions/GUI", "Extensions/Platform"] {
+    for include in [
+        "Interfaces",
+        "Interfaces/ACF",
+        "Libs/AAXLibrary/include",
+        "Extensions/Topology",
+        "Extensions/MIDI",
+        "Extensions/GUI",
+        "Extensions/Platform",
+    ] {
         build.include(sdk.join(include));
     }
     let mut files = Vec::new();

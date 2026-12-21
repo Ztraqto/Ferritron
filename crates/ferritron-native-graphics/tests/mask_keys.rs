@@ -43,7 +43,10 @@ fn a_quarter_pixel_offset_is_a_different_mask() {
         scene.pop_transform();
     }
     let st = prep.plan(&scene, &images, &opts);
-    assert_eq!(st.rasterized, 4, "each quarter pixel has its own mask: {st:?}");
+    assert_eq!(
+        st.rasterized, 4,
+        "each quarter pixel has its own mask: {st:?}"
+    );
 }
 
 #[test]
@@ -57,7 +60,10 @@ fn a_resized_target_reuses_the_mask() {
     let first = prep.plan(&scene, &images, &RenderOptions::new((800, 400)));
     assert_eq!(first.rasterized, 1);
     let second = prep.plan(&scene, &images, &RenderOptions::new((1024, 768)));
-    assert_eq!(second.rasterized, 0, "the mask is not drawn again: {second:?}");
+    assert_eq!(
+        second.rasterized, 0,
+        "the mask is not drawn again: {second:?}"
+    );
     assert_eq!(second.instances, 1);
 }
 

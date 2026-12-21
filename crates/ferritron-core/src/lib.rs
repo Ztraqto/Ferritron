@@ -5,44 +5,50 @@
 
 pub mod abi;
 pub mod abi_layout;
+mod audio;
 #[cfg(any(windows, unix))]
 pub mod companion;
-mod audio;
 mod describe;
-pub mod display;
 #[cfg(all(feature = "directlink", any(windows, unix)))]
 pub mod directlink;
+pub mod display;
+pub mod ear_safety;
+pub mod extend;
 pub mod i18n;
+pub mod instance;
+pub mod isolation;
 pub mod log;
+#[cfg(any(windows, unix))]
+pub mod mcp;
 #[cfg(all(feature = "megalink", any(windows, unix)))]
 pub mod megalink;
+pub mod notify;
+#[cfg(any(windows, unix))]
+#[path = "module.rs"]
+mod os_module;
+#[doc(hidden)]
+pub mod param_watch;
 #[cfg(all(feature = "share", any(windows, unix)))]
 pub mod share;
 #[cfg(any(windows, unix))]
 // Used by `directlink`, `megalink` and `share`, and by the Runtime lookup on Unix.
-#[cfg_attr(not(any(feature = "directlink", feature = "megalink", feature = "share", unix)), allow(dead_code))]
+#[cfg_attr(
+    not(any(feature = "directlink", feature = "megalink", feature = "share", unix)),
+    allow(dead_code)
+)]
 mod shmem;
-#[cfg(any(windows, unix))]
-pub mod mcp;
-pub mod instance;
-pub mod notify;
-#[doc(hidden)]
-pub mod param_watch;
 pub mod watch;
-pub mod isolation;
-#[cfg(any(windows, unix))]
-#[path = "module.rs"]
-mod os_module;
-pub mod extend;
-pub use extend::{AdmitInfo, BlockHook, BlockInfo, background, halt, halted, module, set_block_hook};
+pub use extend::{
+    AdmitInfo, BlockHook, BlockInfo, background, halt, halted, module, set_block_hook,
+};
+mod bypass;
 mod parallel;
 mod params;
-pub(crate) mod pump;
 mod plugin;
 pub mod presets;
-pub mod settings;
+pub(crate) mod pump;
 pub mod reload;
-mod bypass;
+pub mod settings;
 mod smooth;
 mod state;
 
@@ -56,10 +62,10 @@ pub mod __fuzz {
         let _ = crate::instance::read_store(data);
     }
 }
-pub mod stream;
-pub mod testing;
 #[cfg(feature = "alloc-check")]
 pub mod alloc_check;
+pub mod stream;
+pub mod testing;
 mod ui;
 pub mod util;
 pub mod voice;
@@ -71,17 +77,31 @@ pub mod __private;
 pub mod midi;
 pub use midi::{MidiEvent, MidiKind, Sidechain, Speaker, SpeakerLayout};
 pub mod transport;
-pub use transport::Transport;
 pub use audio::{AudioIo, ChannelsMut, MAX_CHANNELS};
-pub use instance::{InstanceHandle, InstanceId, PluginLocation, Store, TrackInfo, TrackKind, instances, instances_of, instances_revision};
-pub use watch::{InstanceEvent, SingletonView, Watch, editors, editors_of, instances_watch};
-pub use presets::Preset;
-pub use settings::{Settings, settings, settings_for};
+pub use instance::{
+    InstanceHandle, InstanceId, PluginLocation, Store, TrackInfo, TrackKind, instances,
+    instances_of, instances_revision,
+};
 #[doc(hidden)]
 pub use param_watch::ParamWatch;
+pub use params::{
+    BoolParam, EnumParam, FloatParam, IntParam, Param, ParamCell, ParamChanges, ParamInfo,
+    ParamKind, ParamOptions, ParamReader, ParamRef, ParamScale, ParamSet, ParamText, ParsedText,
+    SmoothedFloatParam,
+};
+pub use plugin::{
+    AudioConfig, Context, ExpressionKind, NoteEvent, NoteKind, ParamEvent, ParamRamp, PluginInfo,
+    PluginKind, Process, Quality, ScratchItem, ScratchSpec, Setup, Tail, VoiceEvent,
+    VoiceEventKind,
+};
+pub use presets::Preset;
+pub use settings::{Settings, settings, settings_for};
 pub use smooth::Smoothing;
+pub use stream::{
+    HasStreams, NoStreams, StreamEntry, StreamHub, StreamKind, StreamReader, StreamWriter,
+    TapReader, TapWriter,
+};
+pub use transport::Transport;
 pub use voice::{Expression, VoiceId, VoiceMods};
-pub use stream::{HasStreams, NoStreams, StreamEntry, StreamHub, StreamKind, StreamReader, StreamWriter, TapReader, TapWriter};
+pub use watch::{InstanceEvent, SingletonView, Watch, editors, editors_of, instances_watch};
 pub use worker::{ChangedParams, Handoff, Worker, WorkerContext};
-pub use params::{ParamChanges, ParamReader, SmoothedFloatParam, Param, BoolParam, EnumParam, FloatParam, IntParam, ParamCell, ParamInfo, ParamKind, ParamOptions, ParamRef, ParamScale, ParamSet, ParamText, ParsedText};
-pub use plugin::{ExpressionKind, VoiceEvent, VoiceEventKind, ScratchItem, ScratchSpec, AudioConfig, Context, NoteEvent, ParamEvent, ParamRamp, NoteKind, PluginInfo, PluginKind, Process, Quality, Setup, Tail};

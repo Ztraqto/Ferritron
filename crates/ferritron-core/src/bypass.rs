@@ -28,7 +28,13 @@ struct Slot {
     len: AtomicUsize,
 }
 
-static POOL: [Slot; POOL_SLOTS] = [const { Slot { busy: AtomicBool::new(false), ptr: AtomicPtr::new(std::ptr::null_mut()), len: AtomicUsize::new(0) } }; POOL_SLOTS];
+static POOL: [Slot; POOL_SLOTS] = [const {
+    Slot {
+        busy: AtomicBool::new(false),
+        ptr: AtomicPtr::new(std::ptr::null_mut()),
+        len: AtomicUsize::new(0),
+    }
+}; POOL_SLOTS];
 /// Serializes `grow` (main threads of several instances).
 static GROW: Mutex<()> = Mutex::new(());
 
@@ -36,16 +42,24 @@ static GROW: Mutex<()> = Mutex::new(());
 /// is grown by a later `prepare`; until then it is too small for this instance, which then
 /// takes another or switches without a fade.
 fn grow(len: usize) {
-    let _guard = GROW.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = GROW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for slot in &POOL {
         if slot.len.load(Ordering::Acquire) >= len {
             continue;
         }
-        if slot.busy.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        if slot
+            .busy
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
             continue;
         }
         let new: Box<[f32]> = vec![0.0; len].into_boxed_slice();
-        let old = slot.ptr.swap(Box::into_raw(new) as *mut f32, Ordering::AcqRel);
+        let old = slot
+            .ptr
+            .swap(Box::into_raw(new) as *mut f32, Ordering::AcqRel);
         let old_len = slot.len.swap(len, Ordering::AcqRel);
         if !old.is_null() {
             // SAFETY: made by `Box::into_raw` above with `old_len` elements; we hold the slot.
@@ -58,14 +72,19 @@ fn grow(len: usize) {
 /// Audio thread: a free pool buffer of at least `len` samples (lock-free), as a slot index.
 fn claim(len: usize) -> Option<usize> {
     POOL.iter().position(|slot| {
-        slot.len.load(Ordering::Acquire) >= len && slot.busy.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed).is_ok() && {
-            // Grown meanwhile to a size we checked before the claim? Re-check under the claim.
-            let ok = slot.len.load(Ordering::Acquire) >= len;
-            if !ok {
-                slot.busy.store(false, Ordering::Release);
+        slot.len.load(Ordering::Acquire) >= len
+            && slot
+                .busy
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+            && {
+                // Grown meanwhile to a size we checked before the claim? Re-check under the claim.
+                let ok = slot.len.load(Ordering::Acquire) >= len;
+                if !ok {
+                    slot.busy.store(false, Ordering::Release);
+                }
+                ok
             }
-            ok
-        }
     })
 }
 
@@ -144,7 +163,13 @@ impl Bypass {
 
     /// Allocates for `channels` channels, blocks up to `max_block` samples and
     /// a delay of `latency` samples. Memory in bytes of this instance is returned.
-    pub(crate) fn prepare(&self, channels: usize, max_block: usize, latency: u32, sample_rate: f64) -> usize {
+    pub(crate) fn prepare(
+        &self,
+        channels: usize,
+        max_block: usize,
+        latency: u32,
+        sample_rate: f64,
+    ) -> usize {
         let st = self.st();
         st.channels = channels;
         st.max_block = max_block;
@@ -255,7 +280,11 @@ impl Bypass {
                     x
                 };
                 if mix != target {
-                    mix = if mix < target { (mix + st.step).min(target) } else { (mix - st.step).max(target) };
+                    mix = if mix < target {
+                        (mix + st.step).min(target)
+                    } else {
+                        (mix - st.step).max(target)
+                    };
                 }
                 // The fully processed or fully bypassed case needs no mixing.
                 if mix >= 1.0 {
@@ -326,9 +355,18 @@ mod tests {
                         let (mut ring_b, mut io_b) = (ring0.clone(), io0.clone());
                         let pos_b = exchange(&mut ring_b, start, &mut io_b, swap);
 
-                        assert_eq!(io_a, io_b, "io: cap {cap} len {len} start {start} swap {swap}");
-                        assert_eq!(ring_a, ring_b, "ring: cap {cap} len {len} start {start} swap {swap}");
-                        assert_eq!(pos_a, pos_b, "pos: cap {cap} len {len} start {start} swap {swap}");
+                        assert_eq!(
+                            io_a, io_b,
+                            "io: cap {cap} len {len} start {start} swap {swap}"
+                        );
+                        assert_eq!(
+                            ring_a, ring_b,
+                            "ring: cap {cap} len {len} start {start} swap {swap}"
+                        );
+                        assert_eq!(
+                            pos_a, pos_b,
+                            "pos: cap {cap} len {len} start {start} swap {swap}"
+                        );
                     }
                 }
             }
@@ -370,7 +408,11 @@ mod tests {
             best_loop = best_loop.min(time(per_sample));
             best_exchange = best_exchange.min(time(exchange));
         }
-        eprintln!("per-sample loop, best of 5: {best_loop:?} ({BLOCKS} blocks, {CHANNELS} ch, cap {CAP}, block {BLOCK})");
-        eprintln!("exchange, best of 5:        {best_exchange:?} ({BLOCKS} blocks, {CHANNELS} ch, cap {CAP}, block {BLOCK})");
+        eprintln!(
+            "per-sample loop, best of 5: {best_loop:?} ({BLOCKS} blocks, {CHANNELS} ch, cap {CAP}, block {BLOCK})"
+        );
+        eprintln!(
+            "exchange, best of 5:        {best_exchange:?} ({BLOCKS} blocks, {CHANNELS} ch, cap {CAP}, block {BLOCK})"
+        );
     }
 }

@@ -12,7 +12,7 @@ use crate::path::Path;
 /// A parsed-on-demand font face: the file's bytes plus the index of the face in the file.
 pub struct FontData {
     pub(crate) uid: u64,
-    data: Arc<[u8]>,
+    data: FontBytes,
     index: u32,
     units_per_em: u16,
     ascender: i16,
@@ -25,7 +25,11 @@ pub struct FontData {
 
 impl fmt::Debug for FontData {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("FontData").field("family", &self.family).field("weight", &self.weight).field("index", &self.index).finish()
+        f.debug_struct("FontData")
+            .field("family", &self.family)
+            .field("weight", &self.weight)
+            .field("index", &self.index)
+            .finish()
     }
 }
 
@@ -34,16 +38,32 @@ static NEXT_UID: AtomicU64 = AtomicU64::new(1);
 impl FontData {
     /// Parse face `index` of the font file `data` (`index` is 0 for plain `.ttf` / `.otf`).
     pub fn new(data: Arc<[u8]>, index: u32) -> Option<FontData> {
+        FontData::from_bytes(FontBytes::Heap(data), index)
+    }
+
+    fn from_bytes(data: FontBytes, index: u32) -> Option<FontData> {
         let (units_per_em, ascender, descender, line_gap, weight, italic, family) = {
-            let face = ttf_parser::Face::parse(&data, index).ok()?;
+            let face = ttf_parser::Face::parse(data.as_slice(), index).ok()?;
             let family = face
                 .names()
                 .into_iter()
                 .filter(|n| n.name_id == ttf_parser::name_id::TYPOGRAPHIC_FAMILY)
-                .chain(face.names().into_iter().filter(|n| n.name_id == ttf_parser::name_id::FAMILY))
+                .chain(
+                    face.names()
+                        .into_iter()
+                        .filter(|n| n.name_id == ttf_parser::name_id::FAMILY),
+                )
                 .find_map(|n| n.to_string())
                 .unwrap_or_default();
-            (face.units_per_em(), face.ascender(), face.descender(), face.line_gap(), face.weight().to_number(), face.is_italic(), family)
+            (
+                face.units_per_em(),
+                face.ascender(),
+                face.descender(),
+                face.line_gap(),
+                face.weight().to_number(),
+                face.is_italic(),
+                family,
+            )
         };
         Some(FontData {
             uid: NEXT_UID.fetch_add(1, Ordering::Relaxed),
@@ -76,14 +96,15 @@ impl FontData {
         self.units_per_em
     }
     pub fn bytes(&self) -> &[u8] {
-        &self.data
+        self.data.as_slice()
     }
     pub fn face_index(&self) -> u32 {
         self.index
     }
     /// The parsed face (cheap to create: tables are read lazily).
     pub fn face(&self) -> ttf_parser::Face<'_> {
-        ttf_parser::Face::parse(&self.data, self.index).expect("validated in FontData::new")
+        ttf_parser::Face::parse(self.data.as_slice(), self.index)
+            .expect("validated in FontData::new")
     }
     /// Ascent above the baseline, in pixels at font size `size` (positive).
     pub fn ascent(&self, size: f32) -> f32 {
@@ -99,10 +120,22 @@ impl FontData {
 
     /// The outline of `glyph` scaled to `size` pixels per em, y down, origin at the glyph's
     /// baseline origin. Returns false for glyphs without an outline (spaces).
-    pub fn outline(&self, face: &ttf_parser::Face<'_>, glyph: u16, size: f32, path: &mut Path) -> bool {
+    pub fn outline(
+        &self,
+        face: &ttf_parser::Face<'_>,
+        glyph: u16,
+        size: f32,
+        path: &mut Path,
+    ) -> bool {
         let scale = size / self.units_per_em as f32;
-        let mut b = OutlineBuilder { path, scale, any: false };
-        face.outline_glyph(ttf_parser::GlyphId(glyph), &mut b).is_some() && b.any
+        let mut b = OutlineBuilder {
+            path,
+            scale,
+            any: false,
+        };
+        face.outline_glyph(ttf_parser::GlyphId(glyph), &mut b)
+            .is_some()
+            && b.any
     }
 }
 
@@ -115,13 +148,18 @@ struct OutlineBuilder<'a> {
 impl ttf_parser::OutlineBuilder for OutlineBuilder<'_> {
     fn move_to(&mut self, x: f32, y: f32) {
         self.any = true;
-        self.path.move_to(Point::new(x * self.scale, -y * self.scale));
+        self.path
+            .move_to(Point::new(x * self.scale, -y * self.scale));
     }
     fn line_to(&mut self, x: f32, y: f32) {
-        self.path.line_to(Point::new(x * self.scale, -y * self.scale));
+        self.path
+            .line_to(Point::new(x * self.scale, -y * self.scale));
     }
     fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-        self.path.quad_to(Point::new(x1 * self.scale, -y1 * self.scale), Point::new(x * self.scale, -y * self.scale));
+        self.path.quad_to(
+            Point::new(x1 * self.scale, -y1 * self.scale),
+            Point::new(x * self.scale, -y * self.scale),
+        );
     }
     fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
         self.path.cubic_to(
@@ -159,7 +197,9 @@ pub enum FontError {
 impl fmt::Display for FontError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            FontError::Invalid => write!(f, "invalid font data / フォントのデータが正しくありません"),
+            FontError::Invalid => {
+                write!(f, "invalid font data / フォントのデータが正しくありません")
+            }
             FontError::Io(e) => write!(f, "{e}"),
         }
     }
@@ -199,7 +239,10 @@ impl Fonts {
 
     /// A registry that never looks at the operating system (only `register`ed fonts).
     pub fn without_system_fonts() -> Fonts {
-        Fonts { system_enabled: false, ..Fonts::new() }
+        Fonts {
+            system_enabled: false,
+            ..Fonts::new()
+        }
     }
 
     /// Register font file bytes (a `.ttf`, `.otf`, or a `.ttc` collection: every face is added).
@@ -215,11 +258,18 @@ impl Fonts {
             self.registered.push(id);
             ids.push(id);
         }
-        if ids.is_empty() { Err(FontError::Invalid) } else { Ok(ids) }
+        if ids.is_empty() {
+            Err(FontError::Invalid)
+        } else {
+            Ok(ids)
+        }
     }
 
     /// Read and register a font file.
-    pub fn register_file(&mut self, path: impl AsRef<std::path::Path>) -> Result<Vec<FontId>, FontError> {
+    pub fn register_file(
+        &mut self,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<Vec<FontId>, FontError> {
         let bytes = std::fs::read(path).map_err(FontError::Io)?;
         self.register(bytes)
     }
@@ -242,7 +292,7 @@ impl Fonts {
             return Some(*id);
         }
         let bytes = shared_file(path)?;
-        let fd = FontData::new(bytes, index)?;
+        let fd = FontData::from_bytes(bytes, index)?;
         let id = FontId(self.faces.len() as u32);
         self.faces.push(Arc::new(fd));
         self.by_file.insert((path.to_string(), index), id);
@@ -267,7 +317,8 @@ impl Fonts {
             for id in &self.registered {
                 let f = &self.faces[id.0 as usize];
                 if f.family.eq_ignore_ascii_case(fam) {
-                    let score = (f.weight as i32 - want_w).abs() + if f.italic != q.italic { 1000 } else { 0 };
+                    let score = (f.weight as i32 - want_w).abs()
+                        + if f.italic != q.italic { 1000 } else { 0 };
                     if best.is_none_or(|(s, _)| score < s) {
                         best = Some((score, *id));
                     }
@@ -283,7 +334,9 @@ impl Fonts {
             let extra = crate::fonts::fallback_families(q.generic, q.language);
             names.extend(extra.iter().copied());
             for name in names {
-                if let Some((path, index)) = crate::fonts::find_system_font(name, q.weight, q.italic) {
+                if let Some((path, index)) =
+                    crate::fonts::find_system_font(name, q.weight, q.italic)
+                {
                     if let Some(id) = self.load_system(&path, index) {
                         push(&mut chain, id);
                     }
@@ -302,20 +355,138 @@ impl Fonts {
         FontChain(self.registered.clone())
     }
 }
-/// The bytes of a system font file, read once per process and shared by every `Fonts`
+/// The bytes of a font file: in the heap (registered by the app) or mapped from a file.
+#[derive(Clone)]
+enum FontBytes {
+    Heap(Arc<[u8]>),
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Mapped(Arc<MappedFile>),
+}
+
+impl FontBytes {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            FontBytes::Heap(b) => b,
+            FontBytes::Mapped(m) => m.as_slice(),
+        }
+    }
+}
+
+/// A read-only view of a whole file in memory (Windows). The pages are the file's own: they are
+/// read from disk when touched, dropped by the system under pressure, shared with every other
+/// process that maps the same file, and count as no private memory. A Japanese system font
+/// (10 to 20 MB each, several in a fallback chain) costs only the pages its glyphs touch.
+struct MappedFile {
+    ptr: *const u8,
+    len: usize,
+}
+
+// SAFETY: the view is read-only and lives until `drop`; reading it from any thread is fine.
+unsafe impl Send for MappedFile {}
+unsafe impl Sync for MappedFile {}
+
+impl MappedFile {
+    fn as_slice(&self) -> &[u8] {
+        // SAFETY: `ptr` is a mapped view of `len` bytes, valid until `drop` (Windows refuses to
+        // truncate a file while a view of it is mapped).
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+    }
+
+    #[cfg(windows)]
+    fn open(path: &str) -> Option<MappedFile> {
+        use std::os::windows::io::AsRawHandle;
+        type Handle = *mut std::ffi::c_void;
+        unsafe extern "system" {
+            fn CreateFileMappingW(
+                file: Handle,
+                attributes: *const std::ffi::c_void,
+                protect: u32,
+                size_high: u32,
+                size_low: u32,
+                name: *const u16,
+            ) -> Handle;
+            fn MapViewOfFile(
+                mapping: Handle,
+                access: u32,
+                offset_high: u32,
+                offset_low: u32,
+                bytes: usize,
+            ) -> *mut std::ffi::c_void;
+            fn CloseHandle(handle: Handle) -> i32;
+        }
+        const PAGE_READONLY: u32 = 0x02;
+        const FILE_MAP_READ: u32 = 0x04;
+        let file = std::fs::File::open(path).ok()?;
+        let len = usize::try_from(file.metadata().ok()?.len()).ok()?;
+        if len == 0 {
+            return None;
+        }
+        // SAFETY: plain Win32 calls on a handle this function owns; the view keeps the file
+        // mapped after both handles are closed.
+        unsafe {
+            let mapping = CreateFileMappingW(
+                file.as_raw_handle() as Handle,
+                std::ptr::null(),
+                PAGE_READONLY,
+                0,
+                0,
+                std::ptr::null(),
+            );
+            if mapping.is_null() {
+                return None;
+            }
+            let view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
+            CloseHandle(mapping);
+            if view.is_null() {
+                return None;
+            }
+            Some(MappedFile {
+                ptr: view as *const u8,
+                len,
+            })
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn open(_path: &str) -> Option<MappedFile> {
+        None
+    }
+}
+
+impl Drop for MappedFile {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        {
+            unsafe extern "system" {
+                fn UnmapViewOfFile(base: *const std::ffi::c_void) -> i32;
+            }
+            // SAFETY: `ptr` came from MapViewOfFile and nothing borrows it any more.
+            unsafe {
+                UnmapViewOfFile(self.ptr as *const std::ffi::c_void);
+            }
+        }
+    }
+}
+
+/// The bytes of a system font file, opened once per process and shared by every `Fonts`
 /// (performance guide D-2: reopening an editor took 30 ms more when it read the files again).
-/// The files an editor used stay in memory until the process ends.
-fn shared_file(path: &str) -> Option<Arc<[u8]>> {
+/// On Windows the file is mapped, not read: it costs no private memory (see [`MappedFile`]);
+/// elsewhere it is read, and the files an editor used stay in memory until the process ends.
+fn shared_file(path: &str) -> Option<FontBytes> {
     use std::collections::HashMap;
     use std::sync::Mutex;
-    static FILES: Mutex<Option<HashMap<String, Arc<[u8]>>>> = Mutex::new(None);
-    let mut files = FILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    static FILES: Mutex<Option<HashMap<String, FontBytes>>> = Mutex::new(None);
+    let mut files = FILES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let files = files.get_or_insert_with(HashMap::new);
     if let Some(bytes) = files.get(path).cloned() {
         return Some(bytes);
     }
-    let bytes: Arc<[u8]> = Arc::from(std::fs::read(path).ok()?);
+    let bytes = match MappedFile::open(path) {
+        Some(m) => FontBytes::Mapped(Arc::new(m)),
+        None => FontBytes::Heap(Arc::from(std::fs::read(path).ok()?)),
+    };
     files.insert(path.to_string(), bytes.clone());
     Some(bytes)
 }
-

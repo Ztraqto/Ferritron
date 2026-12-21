@@ -6,7 +6,8 @@
 //! and use 33 taps. The whole chain is symmetric, so up- followed by down-sampling delays
 //! the signal by exactly [`Oversampler::latency`] host-rate samples, an integer. Report it
 //! to the host (and add it to your own look-ahead). Allocation happens in `new` only;
-//! `upsample` and `downsample` work in chunks of at most `max_block` input samples.
+//! `upsample` and `downsample` work in chunks of at most `max_block` input samples (and at
+//! most 512: longer blocks are processed in pieces, so the buffers stay small).
 
 use core::f64::consts::PI;
 
@@ -14,6 +15,10 @@ use core::f64::consts::PI;
 const K0: usize = 16;
 const K_LATER: usize = 8;
 const BETA: f64 = 7.0;
+/// The longest chunk worked on in one go, in host-rate samples. Its buffers take about
+/// `32 * chunk * factor` bytes per channel (1 MB at 4096 x 8 before), and longer chunks are not
+/// faster.
+const MAX_CHUNK: usize = 512;
 
 fn bessel_i0(x: f64) -> f64 {
     let (mut sum, mut term, q) = (1.0, 1.0, x * x / 4.0);
@@ -31,7 +36,9 @@ fn bessel_i0(x: f64) -> f64 {
 /// normalised so that the DC gain is exactly 1.
 fn halfband_odd_taps(k: usize) -> Vec<f64> {
     let half = 2 * k;
-    let w = |i: f64| bessel_i0(BETA * (1.0 - (i / half as f64).powi(2)).max(0.0).sqrt()) / bessel_i0(BETA);
+    let w = |i: f64| {
+        bessel_i0(BETA * (1.0 - (i / half as f64).powi(2)).max(0.0).sqrt()) / bessel_i0(BETA)
+    };
     let mut h: Vec<f64> = (0..k)
         .map(|j| {
             let i = (2 * j + 1) as f64;
@@ -67,7 +74,14 @@ impl Stage {
     /// takes `2 * max_in` high-rate samples).
     fn new(k: usize, max_in: usize) -> Self {
         let odd: Vec<f32> = halfband_odd_taps(k).iter().map(|&v| v as f32).collect();
-        Stage { k, odd, up: vec![0.0; 2 * k - 1 + max_in], down: vec![0.0; 4 * k - 1 + 2 * max_in], acc: vec![0.0; 2 * max_in], even: vec![0.0; 2 * k + max_in] }
+        Stage {
+            k,
+            odd,
+            up: vec![0.0; 2 * k - 1 + max_in],
+            down: vec![0.0; 4 * k - 1 + 2 * max_in],
+            acc: vec![0.0; 2 * max_in],
+            even: vec![0.0; 2 * k + max_in],
+        }
     }
 
     fn reset(&mut self) {
@@ -104,7 +118,10 @@ impl Stage {
         }
         // Every tap reads an even position: gather those first (a contiguous loop then).
         let evens = (hist + len).div_ceil(2);
-        for (e, v) in self.even[..evens].iter_mut().zip(self.down.iter().step_by(2)) {
+        for (e, v) in self.even[..evens]
+            .iter_mut()
+            .zip(self.down.iter().step_by(2))
+        {
             *e = *v;
         }
         updown::down_taps(&self.odd, &self.even[..evens], k, acc);
@@ -125,8 +142,18 @@ mod updown {
         let mut j = 0;
         while j + 4 <= odd.len() {
             let (h0, h1, h2, h3) = (odd[j], odd[j + 1], odd[j + 2], odd[j + 3]);
-            let ((a0, b0), (a1, b1), (a2, b2), (a3, b3)) = (pair(j), pair(j + 1), pair(j + 2), pair(j + 3));
-            let (a0, b0, a1, b1, a2, b2, a3, b3) = (&a0[..n], &b0[..n], &a1[..n], &b1[..n], &a2[..n], &b2[..n], &a3[..n], &b3[..n]);
+            let ((a0, b0), (a1, b1), (a2, b2), (a3, b3)) =
+                (pair(j), pair(j + 1), pair(j + 2), pair(j + 3));
+            let (a0, b0, a1, b1, a2, b2, a3, b3) = (
+                &a0[..n],
+                &b0[..n],
+                &a1[..n],
+                &b1[..n],
+                &a2[..n],
+                &b2[..n],
+                &a3[..n],
+                &b3[..n],
+            );
             for i in 0..n {
                 let mut s = acc[i];
                 s += h0 * (a0[i] + b0[i]);
@@ -216,11 +243,22 @@ impl Oversampler {
     /// `factor` is 1, 2, 4, 8, 16 or 32 (1 passes the signal through). `max_block` is the longest
     /// chunk of input samples handled in one go (longer inputs are processed in pieces).
     pub fn new(factor: usize, max_block: usize) -> Self {
-        assert!(matches!(factor, 1 | 2 | 4 | 8 | 16 | 32), "factor must be 1, 2, 4, 8, 16 or 32");
-        let max_block = max_block.max(1);
+        assert!(
+            matches!(factor, 1 | 2 | 4 | 8 | 16 | 32),
+            "factor must be 1, 2, 4, 8, 16 or 32"
+        );
+        let max_block = max_block.clamp(1, MAX_CHUNK);
         let n = factor.trailing_zeros() as usize;
-        let stages = (0..n).map(|i| Stage::new(if i == 0 { K0 } else { K_LATER }, max_block << i)).collect();
-        Oversampler { factor, max_block, stages, a: vec![0.0; max_block * factor], b: vec![0.0; max_block * factor] }
+        let stages = (0..n)
+            .map(|i| Stage::new(if i == 0 { K0 } else { K_LATER }, max_block << i))
+            .collect();
+        Oversampler {
+            factor,
+            max_block,
+            stages,
+            a: vec![0.0; max_block * factor],
+            b: vec![0.0; max_block * factor],
+        }
     }
 
     pub fn factor(&self) -> usize {
@@ -229,7 +267,11 @@ impl Oversampler {
 
     /// Delay of `upsample` followed by `downsample`, in samples at the host rate.
     pub fn latency(&self) -> usize {
-        self.stages.iter().enumerate().map(|(i, s)| 4 * s.k / (2usize << i)).sum()
+        self.stages
+            .iter()
+            .enumerate()
+            .map(|(i, s)| 4 * s.k / (2usize << i))
+            .sum()
     }
 
     pub fn reset(&mut self) {
@@ -240,13 +282,20 @@ impl Oversampler {
 
     /// `out.len()` must be `input.len() * factor`.
     pub fn upsample(&mut self, input: &[f32], out: &mut [f32]) {
-        assert_eq!(out.len(), input.len() * self.factor, "output must be factor times longer");
+        assert_eq!(
+            out.len(),
+            input.len() * self.factor,
+            "output must be factor times longer"
+        );
         if self.factor == 1 {
             out.copy_from_slice(input);
             return;
         }
         let f = self.factor;
-        for (inp, o) in input.chunks(self.max_block).zip(out.chunks_mut(self.max_block * f)) {
+        for (inp, o) in input
+            .chunks(self.max_block)
+            .zip(out.chunks_mut(self.max_block * f))
+        {
             let mut len = inp.len();
             self.a[..len].copy_from_slice(inp);
             for stage in self.stages.iter_mut() {
@@ -260,13 +309,20 @@ impl Oversampler {
 
     /// `input.len()` must be `out.len() * factor`.
     pub fn downsample(&mut self, input: &[f32], out: &mut [f32]) {
-        assert_eq!(input.len(), out.len() * self.factor, "input must be factor times longer");
+        assert_eq!(
+            input.len(),
+            out.len() * self.factor,
+            "input must be factor times longer"
+        );
         if self.factor == 1 {
             out.copy_from_slice(input);
             return;
         }
         let f = self.factor;
-        for (inp, o) in input.chunks(self.max_block * f).zip(out.chunks_mut(self.max_block)) {
+        for (inp, o) in input
+            .chunks(self.max_block * f)
+            .zip(out.chunks_mut(self.max_block))
+        {
             let mut len = inp.len();
             self.a[..len].copy_from_slice(inp);
             for stage in self.stages.iter_mut().rev() {
@@ -285,7 +341,7 @@ mod tests {
 
     /// The ring-buffer stage of 2.0.0, kept as the reference for E-2.
     #[allow(dead_code)]
-#[derive(Clone, Debug)]
+    #[derive(Clone, Debug)]
     struct OldStage {
         k: usize,
         /// `h[2j + 1]` for j in 0..k.
@@ -297,20 +353,27 @@ mod tests {
         down: Vec<f32>,
         down_pos: usize,
     }
-    
+
     impl OldStage {
         fn new(k: usize) -> Self {
             let odd: Vec<f32> = halfband_odd_taps(k).iter().map(|&v| v as f32).collect();
             let up_len = (2 * k + 1).next_power_of_two();
             let down_len = (4 * k + 1).next_power_of_two();
-            OldStage { k, odd, up: vec![0.0; up_len], up_pos: 0, down: vec![0.0; down_len], down_pos: 0 }
+            OldStage {
+                k,
+                odd,
+                up: vec![0.0; up_len],
+                up_pos: 0,
+                down: vec![0.0; down_len],
+                down_pos: 0,
+            }
         }
-    
+
         fn reset(&mut self) {
             self.up.fill(0.0);
             self.down.fill(0.0);
         }
-    
+
         /// One input sample in, two out. `y[2n] = x[n-K]`, `y[2n+1] = sum_q g[q] x[n-q]`, `g[q] = 2 h[2q-2K+1]`.
         #[inline]
         fn up(&mut self, x: f32) -> (f32, f32) {
@@ -328,7 +391,7 @@ mod tests {
             }
             (even, 2.0 * acc)
         }
-    
+
         /// Two high-rate samples in (`a` at the even phase, `b` after it), one low-rate sample out.
         #[inline]
         fn down(&mut self, a: f32, b: f32) -> f32 {
@@ -355,22 +418,43 @@ mod tests {
             let mut new = Stage::new(k, 256);
             let mut seed = 7u32;
             for _ in 0..6 {
-                let x: Vec<f32> = (0..len).map(|_| { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); (seed >> 8) as f32 / (1 << 24) as f32 - 0.5 }).collect();
-                let want: Vec<f32> = x.iter().flat_map(|&v| { let (a, b) = old.up(v); [a, b] }).collect();
+                let x: Vec<f32> = (0..len)
+                    .map(|_| {
+                        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        (seed >> 8) as f32 / (1 << 24) as f32 - 0.5
+                    })
+                    .collect();
+                let want: Vec<f32> = x
+                    .iter()
+                    .flat_map(|&v| {
+                        let (a, b) = old.up(v);
+                        [a, b]
+                    })
+                    .collect();
                 let mut got = vec![0.0f32; 2 * len];
                 new.up_block(&x, &mut got);
-                assert_eq!(got.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), want.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), "up k={k} len={len}");
+                assert_eq!(
+                    got.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                    want.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                    "up k={k} len={len}"
+                );
                 let want_down: Vec<f32> = want.chunks(2).map(|p| old.down(p[0], p[1])).collect();
                 let mut got_down = vec![0.0f32; len];
                 new.down_block(&want, &mut got_down);
-                assert_eq!(got_down.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), want_down.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), "down k={k} len={len}");
+                assert_eq!(
+                    got_down.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                    want_down.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                    "down k={k} len={len}"
+                );
             }
         }
     }
     use crate::fft::Fft;
 
     fn tone(bin: usize, n: usize) -> Vec<f32> {
-        (0..n).map(|t| (2.0 * PI * bin as f64 * t as f64 / n as f64).sin() as f32 * 0.5).collect()
+        (0..n)
+            .map(|t| (2.0 * PI * bin as f64 * t as f64 / n as f64).sin() as f32 * 0.5)
+            .collect()
     }
 
     /// Magnitude spectrum in dB relative to a full-scale-0.5 tone bin.
@@ -379,7 +463,13 @@ mod tests {
         let mut f = Fft::new(n);
         let (mut re, mut im) = (vec![0.0; n / 2 + 1], vec![0.0; n / 2 + 1]);
         f.forward(x, &mut re, &mut im);
-        (0..=n / 2).map(|k| 20.0 * ((re[k] * re[k] + im[k] * im[k]).sqrt() / (n as f32 / 4.0)).max(1e-12).log10()).collect()
+        (0..=n / 2)
+            .map(|k| {
+                20.0 * ((re[k] * re[k] + im[k] * im[k]).sqrt() / (n as f32 / 4.0))
+                    .max(1e-12)
+                    .log10()
+            })
+            .collect()
     }
 
     #[test]
@@ -387,9 +477,14 @@ mod tests {
         for k in [K0, K_LATER] {
             let h = halfband_odd_taps(k);
             assert!((0.5 + 2.0 * h.iter().sum::<f64>() - 1.0).abs() < 1e-12);
-            assert!((h[0] - 1.0 / PI).abs() < 0.02 && h.windows(2).all(|w| w[0].abs() > w[1].abs()));
+            assert!(
+                (h[0] - 1.0 / PI).abs() < 0.02 && h.windows(2).all(|w| w[0].abs() > w[1].abs())
+            );
         }
-        let lat: Vec<usize> = [1usize, 2, 4, 8, 16].iter().map(|&f| Oversampler::new(f, 64).latency()).collect();
+        let lat: Vec<usize> = [1usize, 2, 4, 8, 16]
+            .iter()
+            .map(|&f| Oversampler::new(f, 64).latency())
+            .collect();
         assert_eq!(lat, [0, 32, 40, 44, 46]);
     }
 
@@ -404,13 +499,21 @@ mod tests {
             // feed in uneven pieces: the chunking must not change anything
             let mut at = 0;
             for piece in [1usize, 99, 100, 1000, 2896] {
-                os.upsample(&x[at..at + piece], &mut hi[at * factor..(at + piece) * factor]);
-                os.downsample(&hi[at * factor..(at + piece) * factor], &mut y[at..at + piece]);
+                os.upsample(
+                    &x[at..at + piece],
+                    &mut hi[at * factor..(at + piece) * factor],
+                );
+                os.downsample(
+                    &hi[at * factor..(at + piece) * factor],
+                    &mut y[at..at + piece],
+                );
                 at += piece;
             }
             assert_eq!(at, n);
             let l = os.latency();
-            let worst = (n / 2..n).map(|t| (y[t] - x[t - l]).abs()).fold(0.0f32, f32::max);
+            let worst = (n / 2..n)
+                .map(|t| (y[t] - x[t - l]).abs())
+                .fold(0.0f32, f32::max);
             assert!(worst < 2e-3, "factor {factor}: {worst}");
         }
     }
@@ -427,16 +530,24 @@ mod tests {
             os.upsample(&x, &mut hi); // start-up
             os.upsample(&x, &mut hi); // the signal is periodic: this block is steady state
             let spec = spectrum_db(&hi);
-            let tone_db = spec[tone_bin - 1..=tone_bin + 1].iter().cloned().fold(f32::MIN, f32::max);
+            let tone_db = spec[tone_bin - 1..=tone_bin + 1]
+                .iter()
+                .cloned()
+                .fold(f32::MIN, f32::max);
             let loudest_other = spec
                 .iter()
                 .enumerate()
                 .filter(|(k, _)| (*k as i64 - tone_bin as i64).abs() > 4)
                 .map(|(_, v)| *v)
                 .fold(f32::MIN, f32::max);
-            println!("factor {factor}: tone {tone_db:.1} dB, strongest other bin {loudest_other:.1} dB");
+            println!(
+                "factor {factor}: tone {tone_db:.1} dB, strongest other bin {loudest_other:.1} dB"
+            );
             assert!((tone_db - 0.0).abs() < 0.1, "unit gain: {tone_db}");
-            assert!(tone_db - loudest_other > 55.0, "factor {factor}: {tone_db} vs {loudest_other}");
+            assert!(
+                tone_db - loudest_other > 55.0,
+                "factor {factor}: {tone_db} vs {loudest_other}"
+            );
         }
     }
 
@@ -451,7 +562,8 @@ mod tests {
         os.downsample(&x, &mut y);
         os.downsample(&x, &mut y);
         let rms_in = (x.iter().map(|v| (v * v) as f64).sum::<f64>() / x.len() as f64).sqrt();
-        let rms_out = (y[512..].iter().map(|v| (v * v) as f64).sum::<f64>() / (y.len() - 512) as f64).sqrt();
+        let rms_out =
+            (y[512..].iter().map(|v| (v * v) as f64).sum::<f64>() / (y.len() - 512) as f64).sqrt();
         let db = 20.0 * (rms_out / rms_in).log10();
         println!("alias attenuation {db:.1} dB");
         assert!(db < -60.0, "{db}");
@@ -459,8 +571,13 @@ mod tests {
         let x = tone(400, n);
         os.downsample(&x, &mut y);
         os.downsample(&x, &mut y);
-        let rms_out = (y[512..].iter().map(|v| (v * v) as f64).sum::<f64>() / (y.len() - 512) as f64).sqrt();
-        assert!((rms_out / rms_in - 1.0).abs() < 0.01, "{}", rms_out / rms_in);
+        let rms_out =
+            (y[512..].iter().map(|v| (v * v) as f64).sum::<f64>() / (y.len() - 512) as f64).sqrt();
+        assert!(
+            (rms_out / rms_in - 1.0).abs() < 0.01,
+            "{}",
+            rms_out / rms_in
+        );
     }
 
     #[test]

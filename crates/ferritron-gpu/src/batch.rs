@@ -79,7 +79,10 @@ impl<S> Batcher<S> {
 
     /// The slots registered now.
     pub fn slots(&self) -> Vec<Arc<S>> {
-        self.slots.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.slots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// True if the thread ended by panic.
@@ -101,7 +104,12 @@ impl<S: Send + Sync + 'static> Registry<S> {
 
     /// Registers `slot`, starting the thread `name` (running `run`) if none
     /// is running (or the running one ended by panic).
-    pub fn register(&self, name: &str, run: fn(&Batcher<S>), slot: Arc<S>) -> Result<Arc<Batcher<S>>, String> {
+    pub fn register(
+        &self,
+        name: &str,
+        run: fn(&Batcher<S>),
+        slot: Arc<S>,
+    ) -> Result<Arc<Batcher<S>>, String> {
         let mut running = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let batcher = match running.as_ref() {
             Some((batcher, _)) if !batcher.is_dead() => batcher.clone(),
@@ -132,7 +140,11 @@ impl<S: Send + Sync + 'static> Registry<S> {
                 batcher
             }
         };
-        batcher.slots.lock().unwrap_or_else(PoisonError::into_inner).push(slot);
+        batcher
+            .slots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(slot);
         Ok(batcher)
     }
 
@@ -149,22 +161,33 @@ impl<S: Send + Sync + 'static> Registry<S> {
             return;
         }
         let mut running = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let is_running = running.as_ref().is_some_and(|(b, _)| Arc::ptr_eq(b, batcher));
+        let is_running = running
+            .as_ref()
+            .is_some_and(|(b, _)| Arc::ptr_eq(b, batcher));
         if !is_running {
             return;
         }
-        let Some((batcher, thread)) = running.take() else { return };
+        let Some((batcher, thread)) = running.take() else {
+            return;
+        };
         batcher.stop.store(true, Relaxed);
         batcher.wake.notify_one();
         let Some(thread) = thread else { return };
         let started = Instant::now();
-        let mut exited = batcher.exited.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut exited = batcher
+            .exited
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         while !*exited {
             let left = EXIT_WAIT.saturating_sub(started.elapsed());
             if left.is_zero() {
                 return; // detached: the thread stays behind
             }
-            exited = batcher.exit_signal.wait_timeout(exited, left).unwrap_or_else(PoisonError::into_inner).0;
+            exited = batcher
+                .exit_signal
+                .wait_timeout(exited, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
         }
         drop(exited);
         let _ = thread.join();
@@ -172,6 +195,12 @@ impl<S: Send + Sync + 'static> Registry<S> {
 
     /// Number of slots registered (for tests and diagnostics).
     pub fn len(&self) -> usize {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).as_ref().map_or(0, |(b, _)| b.slots.lock().unwrap_or_else(PoisonError::into_inner).len())
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map_or(0, |(b, _)| {
+                b.slots.lock().unwrap_or_else(PoisonError::into_inner).len()
+            })
     }
 }

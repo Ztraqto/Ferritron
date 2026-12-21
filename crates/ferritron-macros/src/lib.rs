@@ -20,7 +20,9 @@ use proc_macro::{Delimiter, Group, TokenStream, TokenTree};
 pub fn plugin(attr: TokenStream, item: TokenStream) -> TokenStream {
     match parse_attr(attr).and_then(|worker| expand(item, worker)) {
         Ok(tokens) => tokens,
-        Err(message) => format!("::core::compile_error!({message:?});").parse().unwrap(),
+        Err(message) => format!("::core::compile_error!({message:?});")
+            .parse()
+            .unwrap(),
     }
 }
 
@@ -32,8 +34,16 @@ fn parse_attr(attr: TokenStream) -> Result<Option<String>, String> {
         return Ok(None);
     }
     match (tokens.first(), tokens.get(1)) {
-        (Some(TokenTree::Ident(name)), Some(TokenTree::Punct(eq))) if name.to_string() == "worker" && eq.as_char() == '=' && tokens.len() > 2 => {
-            Ok(Some(tokens[2..].iter().map(|t| t.to_string()).collect::<Vec<_>>().join("")))
+        (Some(TokenTree::Ident(name)), Some(TokenTree::Punct(eq)))
+            if name.to_string() == "worker" && eq.as_char() == '=' && tokens.len() > 2 =>
+        {
+            Ok(Some(
+                tokens[2..]
+                    .iter()
+                    .map(|t| t.to_string())
+                    .collect::<Vec<_>>()
+                    .join(""),
+            ))
         }
         _ => Err(USAGE.into()),
     }
@@ -41,13 +51,21 @@ fn parse_attr(attr: TokenStream) -> Result<Option<String>, String> {
 
 fn expand(item: TokenStream, worker: Option<String>) -> Result<TokenStream, String> {
     let (impl_block, self_ty) = add_params_type(item)?;
-    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").map_err(|_| "CARGO_MANIFEST_DIR is not set")?;
+    let manifest_dir =
+        std::env::var("CARGO_MANIFEST_DIR").map_err(|_| "CARGO_MANIFEST_DIR is not set")?;
     let path = ferritron_manifest::locate(std::path::Path::new(&manifest_dir))?;
-    let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let file = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let manifest = manifest::parse(&text).map_err(|e| format!("{file}: {e}"))?;
-    let root: toml::Table = text.parse().map_err(|e: toml::de::Error| format!("{file}: {e}"))?;
-    let view = view::parse(&root, std::path::Path::new(&manifest_dir)).map_err(|e| format!("{file}: {e}"))?;
+    let root: toml::Table = text
+        .parse()
+        .map_err(|e: toml::de::Error| format!("{file}: {e}"))?;
+    let view = view::parse(&root, std::path::Path::new(&manifest_dir))
+        .map_err(|e| format!("{file}: {e}"))?;
     let locales = locales::collect(std::path::Path::new(&manifest_dir), &manifest)?;
     // PX-5: `[build] shuffle_layout`: the order of the parameters in memory follows the build
     // seed of a shipping build (`FERRITRON_BUILD_SEED`); other builds keep the written order.
@@ -57,23 +75,44 @@ fn expand(item: TokenStream, worker: Option<String>) -> Result<TokenStream, Stri
         .then(|| std::env::var("FERRITRON_BUILD_SEED").ok())
         .flatten()
         .map(|seed| manifest::seed_of(&seed));
-    let mut generated = manifest::generate_with(&manifest, &self_ty, &path.display().to_string(), shuffle);
-    let (view_items, view_method) = view.as_ref().map(|v| view::generate(v, &self_ty)).unwrap_or_default();
+    let mut generated =
+        manifest::generate_with(&manifest, &self_ty, &path.display().to_string(), shuffle);
+    let (view_items, view_method) = view
+        .as_ref()
+        .map(|v| view::generate(v, &self_ty))
+        .unwrap_or_default();
     generated.push_str(&view_items);
-    let parallel = if manifest.parallel { "const PARALLEL: bool = true;" } else { "" };
-    let process = format!("const AUTOMATION: u8 = {}; const CONTROL_BLOCK: u32 = {};", manifest.automation, manifest.control_block);
-    let mcp = if manifest.mcp { "const MCP: bool = true;" } else { "" };
+    let parallel = if manifest.parallel {
+        "const PARALLEL: bool = true;"
+    } else {
+        ""
+    };
+    let process = format!(
+        "const AUTOMATION: u8 = {}; const CONTROL_BLOCK: u32 = {};",
+        manifest.automation, manifest.control_block
+    );
+    let mcp = if manifest.mcp {
+        "const MCP: bool = true;"
+    } else {
+        ""
+    };
     // (2.1) Parts of the core that are features: the build says what to do when one is off.
     if manifest.mcp {
         generated.push_str("::ferritron::__require_mcp!();\n");
     }
     if manifest.isolate {
-        generated.push_str("::ferritron::__require_isolation!(\"[isolation] mode = \\\"process\\\"\");\n");
+        generated.push_str(
+            "::ferritron::__require_isolation!(\"[isolation] mode = \\\"process\\\"\");\n",
+        );
     }
     if view.as_ref().is_some_and(|v| v.process) {
         generated.push_str("::ferritron::__require_isolation!(\"[view] process = true\");\n");
     }
-    let quality = if manifest.quality { "const QUALITY: bool = true;" } else { "" };
+    let quality = if manifest.quality {
+        "const QUALITY: bool = true;"
+    } else {
+        ""
+    };
     let worker = match &worker {
         Some(w) => {
             generated.push_str(&format!(
@@ -98,10 +137,18 @@ fn expand(item: TokenStream, worker: Option<String>) -> Result<TokenStream, Stri
     } else {
         ""
     };
-    generated.push_str(&locales::generate(&locales, &self_ty, &format!("{view_method}\n    {parallel}\n    {process}\n    {mcp}\n    {quality}\n    {ara}
+    generated.push_str(&locales::generate(
+        &locales,
+        &self_ty,
+        &format!(
+            "{view_method}\n    {parallel}\n    {process}\n    {mcp}\n    {quality}\n    {ara}
     {worker}
-    {presets}")));
-    let generated: TokenStream = generated.parse().map_err(|e| format!("internal codegen error: {e}"))?;
+    {presets}"
+        ),
+    ));
+    let generated: TokenStream = generated
+        .parse()
+        .map_err(|e| format!("internal codegen error: {e}"))?;
     let mut out = impl_block;
     out.extend(generated);
     Ok(out)
@@ -110,18 +157,24 @@ fn expand(item: TokenStream, worker: Option<String>) -> Result<TokenStream, Stri
 /// Inserts `type Params = Params;` into the impl block unless already present,
 /// and returns the implementing type as source text.
 fn add_params_type(item: TokenStream) -> Result<(TokenStream, String), String> {
-    const USAGE: &str = "#[ferritron::plugin] must be placed on `impl Process for YourPlugin { ... }`";
+    const USAGE: &str =
+        "#[ferritron::plugin] must be placed on `impl Process for YourPlugin { ... }`";
     let mut tokens: Vec<TokenTree> = item.into_iter().collect();
 
     let for_pos = tokens
         .iter()
         .position(|t| matches!(t, TokenTree::Ident(i) if i.to_string() == "for"))
         .ok_or(USAGE)?;
-    let Some(TokenTree::Group(body)) = tokens.last() else { return Err(USAGE.into()) };
+    let Some(TokenTree::Group(body)) = tokens.last() else {
+        return Err(USAGE.into());
+    };
     if body.delimiter() != Delimiter::Brace {
         return Err(USAGE.into());
     }
-    let self_ty: String = tokens[for_pos + 1..tokens.len() - 1].iter().map(|t| t.to_string()).collect();
+    let self_ty: String = tokens[for_pos + 1..tokens.len() - 1]
+        .iter()
+        .map(|t| t.to_string())
+        .collect();
     if self_ty.is_empty() {
         return Err(USAGE.into());
     }

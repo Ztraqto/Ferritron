@@ -119,10 +119,30 @@ QueuePoolSlot gQueuePool[kQueuePoolSlots];
 std::atomic<uint32_t> gQueueActive{0};
 std::mutex gQueueGrow;
 
-// Main thread: one buffer for each active instance (activated: +1, deactivated: -1).
+// Main thread: one buffer for each active instance (activated: +1, deactivated: -1). Buffers
+// beyond that are freed again (266 KB each), so a session that once had many instances active
+// does not keep them all.
 void queuePoolActive(bool active) {
 	if (!active) {
-		gQueueActive.fetch_sub(1, std::memory_order_relaxed);
+		const uint32_t want = std::min(gQueueActive.fetch_sub(1, std::memory_order_relaxed) - 1, kQueuePoolSlots);
+		std::lock_guard<std::mutex> guard(gQueueGrow);
+		uint32_t have = 0;
+		for (auto& slot : gQueuePool)
+			have += slot.buffers.load(std::memory_order_acquire) != nullptr;
+		for (auto& slot : gQueuePool) {
+			if (have <= want)
+				break;
+			if (!slot.buffers.load(std::memory_order_acquire))
+				continue;
+			// Taken like an audio thread would take it, so none is using it meanwhile; one that
+			// takes the slot after this finds no buffer and applies the values untimed.
+			bool expected = false;
+			if (!slot.busy.compare_exchange_strong(expected, true, std::memory_order_acquire, std::memory_order_relaxed))
+				continue;
+			delete slot.buffers.exchange(nullptr, std::memory_order_acq_rel);
+			slot.busy.store(false, std::memory_order_release);
+			--have;
+		}
 		return;
 	}
 	const uint32_t want = std::min(gQueueActive.fetch_add(1, std::memory_order_relaxed) + 1, kQueuePoolSlots);
@@ -246,8 +266,13 @@ bool readAll(IBStream* stream, std::vector<uint8_t>& out) {
 	uint8_t chunk[4096];
 	for (;;) {
 		int32 read = 0;
-		if (stream->read(chunk, sizeof(chunk), &read) != kResultOk || read <= 0)
-			return true;
+		const auto result = stream->read(chunk, sizeof(chunk), &read);
+		if (read < 0 || read > static_cast<int32>(sizeof(chunk)))
+			return false;
+		if (read == 0)
+			return result == kResultOk || result == kResultFalse;
+		if (result != kResultOk && result != kResultFalse)
+			return false;
 		out.insert(out.end(), chunk, chunk + read);
 	}
 }
@@ -389,6 +414,8 @@ int plugins = 0;
 #ifdef _WIN32
 UINT_PTR timer = 0;
 void CALLBACK tick(HWND, UINT, UINT_PTR, DWORD);
+#elif defined(__APPLE__)
+dispatch_source_t timer = nullptr;
 #endif
 #if defined(_WIN32) || defined(__APPLE__)
 void drain(void*);
@@ -432,12 +459,15 @@ public:
 		link = static_cast<const ferritron_host_api*>(api->get_extension(FERRITRON_EXT_HOST));
 		track = static_cast<const ferritron_track_api*>(api->get_extension(FERRITRON_EXT_TRACK));
 		mainApi = static_cast<const ferritron_main_api*>(api->get_extension(FERRITRON_EXT_MAIN));
+		labels = static_cast<const ferritron_param_labels_api*>(api->get_extension(FERRITRON_EXT_PARAM_LABELS));
+		if (labels && labels->struct_size < sizeof(ferritron_param_labels_api))
+			labels = nullptr;
 		findProgramParam();
 		if (const auto* v = static_cast<const ferritron_voices_api*>(api->get_extension(FERRITRON_EXT_VOICES)))
 			voices = v->capacity(core);
 		layoutApi = static_cast<const ferritron_layout_api*>(api->get_extension(FERRITRON_EXT_LAYOUT));
 		const ferritron_plugin_info& pi = *api->info;
-		hasSidechain = (pi.audio_flags & FERRITRON_AUDIO_SIDECHAIN) != 0 && !instrument;
+		hasSidechain = (pi.audio_flags & FERRITRON_AUDIO_SIDECHAIN) != 0;
 		midiIn = (pi.audio_flags & FERRITRON_AUDIO_MIDI_INPUT) != 0;
 		midiMap = midiIn && (pi.audio_flags & FERRITRON_AUDIO_HOST_CC) == 0;
 		minCh = static_cast<int32>(pi.min_channels);
@@ -471,6 +501,16 @@ public:
 #ifdef _WIN32
 		if (host_edits::plugins++ == 0) // created on the host's main thread
 			host_edits::timer = SetTimer(nullptr, 0, 30, host_edits::tick);
+#elif defined(__APPLE__)
+		if (host_edits::plugins++ == 0) {
+			auto& timer = host_edits::timer;
+			timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+			if (timer) {
+				dispatch_source_set_event_handler_f(timer, host_edits::drain);
+				dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, 30 * NSEC_PER_MSEC, 3 * NSEC_PER_MSEC);
+				dispatch_resume(timer);
+			}
+		}
 #else
 		++host_edits::plugins;
 #endif
@@ -490,6 +530,12 @@ public:
 			if (--host_edits::plugins == 0 && host_edits::timer) {
 				KillTimer(nullptr, host_edits::timer);
 				host_edits::timer = 0;
+			}
+#elif defined(__APPLE__)
+			if (--host_edits::plugins == 0 && host_edits::timer) {
+				dispatch_source_cancel(host_edits::timer);
+				dispatch_release(host_edits::timer);
+				host_edits::timer = nullptr;
 			}
 #else
 			--host_edits::plugins;
@@ -665,7 +711,10 @@ public:
 	tresult PLUGIN_API setIoMode(IoMode) override { return kResultOk; }
 
 	// Effects: one stereo audio input and output. Instruments: one note input
-	// (event bus) and one stereo audio output.
+	// (event bus) and one stereo audio output. The sidechain is the audio input after the main
+	// one (an instrument's only audio input).
+	int32 scBus() const { return instrument ? 0 : 1; }
+
 	int32 PLUGIN_API getBusCount(MediaType type, BusDirection dir) override {
 		if (type == kAudio) {
 			if (dir == kOutput)
@@ -686,7 +735,7 @@ public:
 			return kInvalidArgument;
 		bus.mediaType = type;
 		bus.direction = dir;
-		const bool side = type == kAudio && dir == kInput && index == 1;
+		const bool side = type == kAudio && dir == kInput && index == scBus();
 		bus.channelCount = type == kAudio ? (side ? scChannels : busChannels) : 16;
 		const char* name = type == kEvent ? "Notes" : side ? "Sidechain" : dir == kInput ? "Input" : "Output";
 		copyUtf16(bus.name, 128, name, std::strlen(name));
@@ -700,7 +749,7 @@ public:
 	tresult PLUGIN_API activateBus(MediaType type, BusDirection dir, int32 index, TBool state) override {
 		if (!isBus(type, dir, index))
 			return kInvalidArgument;
-		if (type == kAudio && dir == kInput && index == 1)
+		if (type == kAudio && dir == kInput && index == scBus())
 			scActive = state != 0;
 		return kResultOk;
 	}
@@ -781,6 +830,8 @@ public:
 			}
 		}
 		IComponentHandler* h = hostHandler();
+		if ((bits & FERRITRON_REQUEST_LABELS) && h)
+			h->restartComponent(kParamTitlesChanged);
 		if ((bits & FERRITRON_REQUEST_VALUES) && h) {
 			h->restartComponent(kParamValuesChanged);
 			// Not an automation edit, but the project has changed: mark it dirty.
@@ -810,9 +861,9 @@ public:
 			uint32 now = ext ? ext->get(core) : 0;
 			if (now != latency) {
 				latency = now;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 				// Some hosts do not like restartComponent inside setActive: the main-thread timer
-				// reports it on its next poll (pollMain). Other platforms have no such poll yet.
+				// reports it on its next poll (pollMain).
 				latencyPending = true;
 #else
 				if (handler)
@@ -895,7 +946,7 @@ public:
 	tresult PLUGIN_API getBusArrangement(BusDirection dir, int32 index, SpeakerArrangement& arr) override {
 		if (!isBus(kAudio, dir, index))
 			return kInvalidArgument;
-		arr = dir == kInput && index == 1 ? scArr : mainArr;
+		arr = dir == kInput && index == scBus() ? scArr : mainArr;
 		return kResultOk;
 	}
 
@@ -920,9 +971,8 @@ public:
 		// Gather notes and MIDI, sorted by sample offset, and the parameter queues, without allocating.
 		ferritron_event events[kMaxEvents];
 		uint32_t numEvents = 0;
-		// Parameter points that did not fit in the queues: applied after the block, in order.
-		constexpr uint32_t kMaxLate = 256;
-		ferritron_event late[kMaxLate];
+		// VST3 supplies one queue per parameter. Only the last overflow point matters.
+		ferritron_event late[FERRITRON_MAX_PARAM_QUEUES];
 		uint32_t numLate = 0;
 		// Collected in the order the host gives them, sorted once below (O(n log n)).
 		auto insert = [&](const ferritron_event& ev) { events[numEvents++] = ev; };
@@ -1055,22 +1105,24 @@ public:
 				q.points = queuePoints + used;
 				q.count = 0;
 				uint32_t last = 0;
+				bool overflow = false;
 				for (int32 p = 0, points = queue->getPointCount(); p < points; ++p) {
 					int32 offset = 0;
 					ParamValue value = 0;
 					if (queue->getPoint(p, offset, value) != kResultOk)
 						continue;
 					if (used == kMaxQueuePoints) {
-						// Overflow: applied after the block, as with events.
-						if (numLate < kMaxLate) {
-							ferritron_event& ev = late[numLate++];
-							ev = ferritron_event{};
-							ev.type = FERRITRON_EVENT_PARAM;
-							ev.data.param.id = id;
-							ev.data.param.normalized = value;
-						} else {
+						if (q.count == 0) {
 							api->set_param(core, id, value);
+							continue;
 						}
+						if (!overflow) {
+							late[numLate++] = ferritron_event{};
+							overflow = true;
+						}
+						auto& ev = late[numLate - 1];
+						ev.data.param.id = id;
+						ev.data.param.normalized = value;
 						continue;
 					}
 					// Points are by offset (VST3); one out of order keeps the previous offset.
@@ -1165,7 +1217,7 @@ public:
 			flushEvents();
 			return kResultOk;
 		}
-		const AudioBusBuffers* in = data.numInputs > 0 && data.inputs ? &data.inputs[0] : nullptr;
+		const AudioBusBuffers* in = !instrument && data.numInputs > 0 && data.inputs ? &data.inputs[0] : nullptr;
 		const int32 channels = std::min(out.numChannels, kChannels);
 		const auto frames = static_cast<size_t>(data.numSamples);
 
@@ -1200,7 +1252,8 @@ public:
 		}
 
 		// The sidechain input, if the host connected it (read-only; the plugin treats a missing one as silence).
-		const bool scOn = hasSidechain && scActive && data.numInputs > 1 && data.inputs && data.inputs[1].channelBuffers32 && data.inputs[1].numChannels > 0;
+		const int32 sc = scBus();
+		const bool scOn = hasSidechain && scActive && data.numInputs > sc && data.inputs && data.inputs[sc].channelBuffers32 && data.inputs[sc].numChannels > 0;
 
 		// The host's transport (tempo, time signature, play state, position) for this block.
 		ferritron_transport t{};
@@ -1265,8 +1318,8 @@ public:
 		pd.out_capacity = kMaxOut;
 		pd.num_queues = numQueues;
 		pd.queues = numQueues ? queues : nullptr;
-		pd.sidechain = scOn ? data.inputs[1].channelBuffers32 : nullptr;
-		pd.num_sidechain = scOn ? static_cast<uint32_t>(std::min(data.inputs[1].numChannels, kChannels)) : 0;
+		pd.sidechain = scOn ? data.inputs[sc].channelBuffers32 : nullptr;
+		pd.num_sidechain = scOn ? static_cast<uint32_t>(std::min(data.inputs[sc].numChannels, kChannels)) : 0;
 		pd.transport = data.processContext ? &t : nullptr;
 		pd.silent_inputs = silentInputs;
 		pd.flags = FERRITRON_PROCESS_SILENCE_KNOWN | (data.processMode == kOffline ? FERRITRON_PROCESS_OFFLINE : 0);
@@ -1402,8 +1455,17 @@ public:
 		if (index < 0 || !api->param_info(static_cast<uint32_t>(index), &info))
 			return kInvalidArgument;
 		out.id = info.id;
-		copyUtf16(out.title, 128, info.name);
-		copyUtf16(out.shortTitle, 128, info.name);
+		char label[256];
+		const int32_t labelLen = labels ? labels->name(core, info.id, label, sizeof(label)) : -1;
+		if (labelLen >= 0) {
+			copyUtf16(out.title, 128, label, static_cast<size_t>(labelLen));
+			copyUtf16(out.shortTitle, 128, label, static_cast<size_t>(labelLen));
+		} else {
+			copyUtf16(out.title, 128, info.name);
+			copyUtf16(out.shortTitle, 128, info.name);
+		}
+		if (labels)
+			info.flags |= labels->flags(core, info.id);
 		copyUtf16(out.units, 128, info.unit);
 		out.stepCount = static_cast<int32>(info.step_count);
 		out.defaultNormalizedValue = info.default_normalized;
@@ -1543,7 +1605,9 @@ public:
 
 	tresult PLUGIN_API getParamStringByValue(ParamID id, ParamValue value, String128 string) override {
 		char buf[256];
-		int32_t len = api->format_param(id, value, buf, sizeof(buf));
+		int32_t len = labels ? labels->format(core, id, value, buf, sizeof(buf)) : -1;
+		if (len < 0)
+			len = api->format_param(id, value, buf, sizeof(buf));
 		if (len < 0)
 			return kInvalidArgument;
 		copyUtf16(string, 128, buf, static_cast<size_t>(len));
@@ -1693,6 +1757,7 @@ private:
 	const ferritron_host_api* link = nullptr;
 	const ferritron_track_api* track = nullptr;
 	const ferritron_main_api* mainApi = nullptr;
+	const ferritron_param_labels_api* labels = nullptr; // (2.2) the instance's own names and texts
 	bool queuePoolCounted = false; // counted in gQueueActive (between setActive(true) and setActive(false))
 	const ferritron_layout_api* layoutApi = nullptr;
 	bool hasSidechain = false;
@@ -1806,13 +1871,16 @@ public:
 	}
 
 	// State with another size was loaded while the editor is open.
-	void restored() {
-		if (!view)
+	void restored(uint32_t w, uint32_t h) {
+		if (!view || !frame) {
+			plugin->saveEditorSize();
 			return;
-		ViewRect size = physicalSize();
-		if (frame)
-			frame->resizeView(this, &size); // the host answers with onSize
-		viewApi->set_size(view, static_cast<uint32_t>(size.getWidth()), static_cast<uint32_t>(size.getHeight()), scale());
+		}
+		const double s = scale();
+		ViewRect size(0, 0, static_cast<int32>(std::lround(w * s)), static_cast<int32>(std::lround(h * s)));
+		// onSize commits the dimensions the host actually granted.
+		if (frame->resizeView(this, &size) != kResultOk)
+			plugin->saveEditorSize();
 	}
 
 	tresult PLUGIN_API queryInterface(const TUID requested, void** obj) override {
@@ -2012,10 +2080,12 @@ void Plugin::restoreEditorSize() {
 	h = std::clamp(h, view->min_height, view->max_height);
 	if (w == editorWidth && h == editorHeight)
 		return;
+	if (openEditor) {
+		openEditor->restored(w, h);
+		return;
+	}
 	editorWidth = w;
 	editorHeight = h;
-	if (openEditor)
-		openEditor->restored();
 }
 
 IPlugView* PLUGIN_API Plugin::createView(FIDString name) {

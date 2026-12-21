@@ -7,7 +7,11 @@ fn render(scene: &Scene, scale: f32) -> RgbaImage {
     let mut cpu = CpuRenderer::new();
     let (px, w, h) = test_image();
     cpu.images().insert(&px, w, h);
-    cpu.render(scene, ((W as f32 * scale) as u32, (H as f32 * scale) as u32), scale)
+    cpu.render(
+        scene,
+        ((W as f32 * scale) as u32, (H as f32 * scale) as u32),
+        scale,
+    )
 }
 
 #[test]
@@ -53,8 +57,16 @@ fn a_layer_under_a_zoom_is_drawn_sharp() {
     layered.pop_transform();
     let a = RenderCheck::render(&direct, (40, 30), 1.0);
     let b = RenderCheck::render(&layered, (40, 30), 1.0);
-    let bad = a.data.iter().zip(&b.data).filter(|(p, q)| p.abs_diff(**q) > 2).count();
-    assert!(bad < 10, "{bad} channel values differ by more than 2: the layer is blurred");
+    let bad = a
+        .data
+        .iter()
+        .zip(&b.data)
+        .filter(|(p, q)| p.abs_diff(**q) > 2)
+        .count();
+    assert!(
+        bad < 10,
+        "{bad} channel values differ by more than 2: the layer is blurred"
+    );
 }
 
 #[test]
@@ -63,7 +75,15 @@ fn a_shadow_moved_by_whole_pixels_is_the_same_picture() {
     // whole-pixel position: the second picture comes from the cached map of the first
     let shadow = |x: f32, y: f32| {
         let mut s = Scene::new();
-        s.shadow(Rect::new(x, y, 50.0, 30.0), 6.0, ShadowStyle { blur: 14.0, offset: Point::new(1.0, 2.0), color: Color::BLACK });
+        s.shadow(
+            Rect::new(x, y, 50.0, 30.0),
+            6.0,
+            ShadowStyle {
+                blur: 14.0,
+                offset: Point::new(1.0, 2.0),
+                color: Color::BLACK,
+            },
+        );
         s
     };
     let a = RenderCheck::render(&shadow(20.25, 30.5), (120, 100), 1.0);
@@ -163,7 +183,11 @@ fn linear_gradient_endpoints_and_middle() {
     let mut s = Scene::new();
     s.fill_rect(
         Rect::new(0.0, 0.0, 100.0, 4.0),
-        Paint::Linear { start: Point::new(0.0, 0.0), end: Point::new(100.0, 0.0), stops: Stops::two(Color::BLACK, Color::WHITE) },
+        Paint::Linear {
+            start: Point::new(0.0, 0.0),
+            end: Point::new(100.0, 0.0),
+            stops: Stops::two(Color::BLACK, Color::WHITE),
+        },
     );
     let img = RenderCheck::render(&s, (100, 4), 1.0);
     assert!(img.pixel(0, 1)[0] <= 3);
@@ -204,7 +228,12 @@ fn layer_is_reused_when_the_version_is_unchanged() {
 #[test]
 fn stroke_widths_are_exact() {
     let mut s = Scene::new();
-    s.stroke_line(Point::new(0.0, 4.0), Point::new(16.0, 4.0), &Stroke::width(4.0), Color::BLACK);
+    s.stroke_line(
+        Point::new(0.0, 4.0),
+        Point::new(16.0, 4.0),
+        &Stroke::width(4.0),
+        Color::BLACK,
+    );
     let img = RenderCheck::render(&s, (16, 8), 1.0);
     assert_eq!(img.pixel(8, 1)[3], 0);
     assert_eq!(img.pixel(8, 2)[3], 255);
@@ -215,7 +244,12 @@ fn stroke_widths_are_exact() {
 #[test]
 fn dashes_leave_gaps() {
     let mut s = Scene::new();
-    s.stroke_line(Point::new(0.0, 2.0), Point::new(16.0, 2.0), &Stroke::width(2.0).with_dash(Dash::new(4.0, 4.0)), Color::BLACK);
+    s.stroke_line(
+        Point::new(0.0, 2.0),
+        Point::new(16.0, 2.0),
+        &Stroke::width(2.0).with_dash(Dash::new(4.0, 4.0)),
+        Color::BLACK,
+    );
     let img = RenderCheck::render(&s, (16, 4), 1.0);
     assert_eq!(img.pixel(2, 2)[3], 255);
     assert_eq!(img.pixel(6, 2)[3], 0);
@@ -226,7 +260,15 @@ fn dashes_leave_gaps() {
 fn an_inner_shadow_darkens_the_lit_side_inside_the_shape_only() {
     let mut s = Scene::new();
     s.fill_round_rect(Rect::new(20.0, 20.0, 80.0, 60.0), 10.0, Color::WHITE);
-    s.inner_shadow(Rect::new(20.0, 20.0, 80.0, 60.0), 10.0, ShadowStyle { blur: 8.0, offset: Point::new(3.0, 3.0), color: Color::BLACK });
+    s.inner_shadow(
+        Rect::new(20.0, 20.0, 80.0, 60.0),
+        10.0,
+        ShadowStyle {
+            blur: 8.0,
+            offset: Point::new(3.0, 3.0),
+            color: Color::BLACK,
+        },
+    );
     let img = CpuRenderer::new().render(&s, (120, 100), 1.0);
     let lum = |x: u32, y: u32| img.pixel(x, y)[0] as i32;
     // along the top and left edges (offset down-right) it is dark, along the bottom and right light
@@ -244,7 +286,12 @@ fn an_inner_shadow_darkens_the_lit_side_inside_the_shape_only() {
 fn a_picture_draws_like_the_same_commands_in_place() {
     let draw = |s: &mut Scene| {
         s.fill_round_rect(Rect::new(4.0, 4.0, 30.0, 20.0), 6.0, Color::hex(0x4f9dff));
-        s.stroke_circle(Point::new(20.0, 14.0), 8.0, &Stroke::width(2.0), Color::WHITE);
+        s.stroke_circle(
+            Point::new(20.0, 14.0),
+            8.0,
+            &Stroke::width(2.0),
+            Color::WHITE,
+        );
     };
     let picture = Picture::record(draw);
     let mut direct = Scene::new();
@@ -253,7 +300,11 @@ fn a_picture_draws_like_the_same_commands_in_place() {
         for (s, via) in [(&mut direct, false), (&mut placed, true)] {
             s.push_transform(Affine::translate(dx, dy));
             s.push_opacity(o);
-            if via { s.draw_picture(&picture) } else { draw(s) }
+            if via {
+                s.draw_picture(&picture)
+            } else {
+                draw(s)
+            }
             s.pop_opacity();
             s.pop_transform();
         }
@@ -274,7 +325,10 @@ fn a_backdrop_blur_softens_only_under_its_rectangle() {
     // the edge at x = 100 is soft inside the rectangle
     let mid = blurred.pixel(100, 80)[0];
     assert!((90..170).contains(&mid), "edge pixel blurred: {mid}");
-    assert!(blurred.pixel(94, 80)[0] < 250 && blurred.pixel(106, 80)[0] > 5, "a gradient around the edge");
+    assert!(
+        blurred.pixel(94, 80)[0] < 250 && blurred.pixel(106, 80)[0] > 5,
+        "a gradient around the edge"
+    );
     // and sharp outside it (above the rectangle and beside it)
     assert_eq!(blurred.pixel(99, 20), sharp.pixel(99, 20));
     assert_eq!(blurred.pixel(100, 20), sharp.pixel(100, 20));
@@ -294,7 +348,10 @@ fn a_backdrop_blur_in_a_group_sees_only_the_group() {
     let mut s = Scene::new();
     s.fill_rect(Rect::new(0.0, 0.0, W as f32, H as f32), Color::WHITE);
     s.push_opacity(0.5);
-    s.fill_rect(Rect::new(0.0, 0.0, W as f32, H as f32), Color::BLACK.with_alpha(0.0));
+    s.fill_rect(
+        Rect::new(0.0, 0.0, W as f32, H as f32),
+        Color::BLACK.with_alpha(0.0),
+    );
     s.backdrop_blur(Rect::new(0.0, 0.0, W as f32, H as f32), 0.0, 10.0);
     s.pop_opacity();
     let img = render(&s, 1.0);

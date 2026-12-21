@@ -46,16 +46,39 @@ pub fn parse(rest: &str) -> Option<Request> {
         "save" => true,
         _ => return None,
     };
-    let (title, dir, filters, name) = (percent_decode(parts.next()?), percent_decode(parts.next()?), percent_decode(parts.next()?), percent_decode(parts.next()?));
+    let (title, dir, filters, name) = (
+        percent_decode(parts.next()?),
+        percent_decode(parts.next()?),
+        percent_decode(parts.next()?),
+        percent_decode(parts.next()?),
+    );
     let filters = filters
         .split('~')
         .filter(|f| !f.is_empty())
         .map(|f| {
             let (label, exts) = f.split_once('|').unwrap_or((f, ""));
-            (label.to_string(), exts.split(';').map(|e| e.trim().trim_start_matches("*.").trim_start_matches('.').to_string()).filter(|e| !e.is_empty()).collect())
+            (
+                label.to_string(),
+                exts.split(';')
+                    .map(|e| {
+                        e.trim()
+                            .trim_start_matches("*.")
+                            .trim_start_matches('.')
+                            .to_string()
+                    })
+                    .filter(|e| !e.is_empty())
+                    .collect(),
+            )
         })
         .collect();
-    Some(Request { id, save, title, dir, filters, name })
+    Some(Request {
+        id,
+        save,
+        title,
+        dir,
+        filters,
+        name,
+    })
 }
 
 /// The double-null-terminated filter list of the Windows dialogs: `Name (*.a;*.b)\0*.a;*.b\0...\0\0`.
@@ -63,7 +86,14 @@ pub fn parse(rest: &str) -> Option<Request> {
 pub fn filter_list(filters: &[(String, Vec<String>)]) -> Vec<u16> {
     let mut text = String::new();
     for (label, exts) in filters {
-        let pattern = if exts.is_empty() { "*.*".to_string() } else { exts.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";") };
+        let pattern = if exts.is_empty() {
+            "*.*".to_string()
+        } else {
+            exts.iter()
+                .map(|e| format!("*.{e}"))
+                .collect::<Vec<_>>()
+                .join(";")
+        };
         text.push_str(&format!("{label} ({pattern})\0{pattern}\0"));
     }
     if filters.is_empty() {
@@ -92,7 +122,8 @@ mod platform {
     use super::{Request, filter_list};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Controls::Dialogs::{
-        GetOpenFileNameW, GetSaveFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+        GetOpenFileNameW, GetSaveFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR,
+        OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
     };
     use windows::core::{PCWSTR, PWSTR};
 
@@ -114,12 +145,33 @@ mod platform {
             nFilterIndex: 1,
             lpstrFile: PWSTR(file.as_mut_ptr()),
             nMaxFile: file.len() as u32,
-            lpstrInitialDir: if request.dir.is_empty() { PCWSTR::null() } else { PCWSTR(dir.as_ptr()) },
-            lpstrTitle: if request.title.is_empty() { PCWSTR::null() } else { PCWSTR(title.as_ptr()) },
-            Flags: OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | if request.save { OFN_OVERWRITEPROMPT } else { OFN_FILEMUSTEXIST },
+            lpstrInitialDir: if request.dir.is_empty() {
+                PCWSTR::null()
+            } else {
+                PCWSTR(dir.as_ptr())
+            },
+            lpstrTitle: if request.title.is_empty() {
+                PCWSTR::null()
+            } else {
+                PCWSTR(title.as_ptr())
+            },
+            Flags: OFN_EXPLORER
+                | OFN_PATHMUSTEXIST
+                | OFN_NOCHANGEDIR
+                | if request.save {
+                    OFN_OVERWRITEPROMPT
+                } else {
+                    OFN_FILEMUSTEXIST
+                },
             ..Default::default()
         };
-        let ok = unsafe { if request.save { GetSaveFileNameW(&mut ofn) } else { GetOpenFileNameW(&mut ofn) } };
+        let ok = unsafe {
+            if request.save {
+                GetSaveFileNameW(&mut ofn)
+            } else {
+                GetOpenFileNameW(&mut ofn)
+            }
+        };
         if !ok.as_bool() {
             return None;
         }
@@ -145,7 +197,10 @@ mod tests {
     #[test]
     fn decodes_percent_escapes_and_utf8() {
         assert_eq!(percent_decode("a%20b%3Ac"), "a b:c");
-        assert_eq!(percent_decode("%E3%83%97%E3%83%AA%E3%82%BB%E3%83%83%E3%83%88"), "プリセット");
+        assert_eq!(
+            percent_decode("%E3%83%97%E3%83%AA%E3%82%BB%E3%83%83%E3%83%88"),
+            "プリセット"
+        );
         assert_eq!(percent_decode("100%"), "100%", "a stray percent stays");
         assert_eq!(percent_decode("%zz"), "%zz");
     }
@@ -153,11 +208,21 @@ mod tests {
     #[test]
     fn reads_the_pages_message() {
         // encodeURIComponent("Audio|wav;aif~All|*") is what the bridge sends
-        let r = parse("7:save:Save%20preset:C%3A%5CPresets:Preset%7Cjson~All%7C*:my%20preset.json").unwrap();
+        let r = parse("7:save:Save%20preset:C%3A%5CPresets:Preset%7Cjson~All%7C*:my%20preset.json")
+            .unwrap();
         assert_eq!(r.id, 7);
         assert!(r.save);
-        assert_eq!((r.title.as_str(), r.dir.as_str(), r.name.as_str()), ("Save preset", "C:\\Presets", "my preset.json"));
-        assert_eq!(r.filters, vec![("Preset".to_string(), vec!["json".to_string()]), ("All".to_string(), vec!["*".to_string()])]);
+        assert_eq!(
+            (r.title.as_str(), r.dir.as_str(), r.name.as_str()),
+            ("Save preset", "C:\\Presets", "my preset.json")
+        );
+        assert_eq!(
+            r.filters,
+            vec![
+                ("Preset".to_string(), vec!["json".to_string()]),
+                ("All".to_string(), vec!["*".to_string()])
+            ]
+        );
         let open = parse("1:open::::").unwrap();
         assert!(!open.save && open.filters.is_empty() && open.title.is_empty());
         assert!(parse("x:open::::").is_none());
@@ -168,20 +233,35 @@ mod tests {
     #[test]
     fn extensions_may_be_written_with_dots_and_stars() {
         let r = parse("2:open:::A%7C.wav%3B*.aif%3B%20flac:").unwrap();
-        assert_eq!(r.filters, vec![("A".to_string(), vec!["wav".to_string(), "aif".to_string(), "flac".to_string()])]);
+        assert_eq!(
+            r.filters,
+            vec![(
+                "A".to_string(),
+                vec!["wav".to_string(), "aif".to_string(), "flac".to_string()]
+            )]
+        );
     }
 
     #[test]
     fn the_windows_filter_list_ends_with_two_nulls() {
-        let list = filter_list(&[("Audio".into(), vec!["wav".into(), "aif".into()]), ("All".into(), vec![])]);
+        let list = filter_list(&[
+            ("Audio".into(), vec!["wav".into(), "aif".into()]),
+            ("All".into(), vec![]),
+        ]);
         let text = String::from_utf16(&list).unwrap();
         assert_eq!(text, "Audio (*.wav;*.aif)\0*.wav;*.aif\0All (*.*)\0*.*\0\0");
-        assert_eq!(String::from_utf16(&filter_list(&[])).unwrap(), "All files (*.*)\0*.*\0\0");
+        assert_eq!(
+            String::from_utf16(&filter_list(&[])).unwrap(),
+            "All files (*.*)\0*.*\0\0"
+        );
     }
 
     #[test]
     fn answers_become_a_script() {
-        assert_eq!(answer_script(3, Some("C:\\a\\b.wav")), "ferritron._dialog(3,\"C:\\\\a\\\\b.wav\");");
+        assert_eq!(
+            answer_script(3, Some("C:\\a\\b.wav")),
+            "ferritron._dialog(3,\"C:\\\\a\\\\b.wav\");"
+        );
         assert_eq!(answer_script(4, None), "ferritron._dialog(4,null);");
     }
 }

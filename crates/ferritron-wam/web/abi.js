@@ -12,6 +12,7 @@ export const LAYOUT = {
   event: { sizeof: 24, "offset": 0, "type": 4, "data": 8, "data.param.id": 8, "data.param.normalized": 16, "data.note.note_id": 8, "data.note.channel": 12, "data.note.key": 14, "data.note.velocity": 16, "data.midi.status": 8, "data.midi.channel": 9, "data.midi.data1": 10, "data.midi.data2": 11, "data.voice.note_id": 8, "data.voice.target": 12, "data.voice.value": 16, "data.voice.key": 20, "data.voice.channel": 21, "data.voice.reserved": 22 },
   voices_api: { sizeof: 4, "capacity": 0 },
   role_api: { sizeof: 8, "struct_size": 0, "set_role": 4 },
+  param_labels_api: { sizeof: 16, "struct_size": 0, "name": 4, "flags": 8, "format": 12 },
   param_point: { sizeof: 16, "offset": 0, "reserved": 4, "normalized": 8 },
   param_queue: { sizeof: 12, "id": 0, "count": 4, "points": 8 },
   describe_api: { sizeof: 4, "describe": 0 },

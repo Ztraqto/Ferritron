@@ -31,5 +31,10 @@ fn main() {
     }
     build.compile("ferritron_ara_bridge");
     // ARADebug.c is C.
-    cc::Build::new().include(&sdk).define("NDEBUG", None).warnings(false).file(library.join("Debug/ARADebug.c")).compile("ferritron_ara_debug");
+    cc::Build::new()
+        .include(&sdk)
+        .define("NDEBUG", None)
+        .warnings(false)
+        .file(library.join("Debug/ARADebug.c"))
+        .compile("ferritron_ara_debug");
 }

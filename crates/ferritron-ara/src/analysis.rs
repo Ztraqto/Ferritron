@@ -49,7 +49,9 @@ pub fn detect_notes(source: &Source<'_>) -> Vec<Note> {
         .map(|i| {
             let mut sum = 0.0;
             for c in 0..source.channels() {
-                sum += source.channel(c)[i * factor..(i + 1) * factor].iter().sum::<f32>();
+                sum += source.channel(c)[i * factor..(i + 1) * factor]
+                    .iter()
+                    .sum::<f32>();
             }
             sum * scale
         })
@@ -67,7 +69,8 @@ pub fn detect_notes(source: &Source<'_>) -> Vec<Note> {
     let mut track: Vec<(f64, f32)> = Vec::with_capacity(frames);
     for f in 0..frames {
         let frame = &x[f * HOP..f * HOP + WINDOW];
-        let rms = (frame[..INTEGRATION].iter().map(|s| s * s).sum::<f32>() / INTEGRATION as f32).sqrt();
+        let rms =
+            (frame[..INTEGRATION].iter().map(|s| s * s).sum::<f32>() / INTEGRATION as f32).sqrt();
         if rms < SILENCE {
             track.push((0.0, rms));
             continue;
@@ -84,7 +87,11 @@ pub fn detect_notes(source: &Source<'_>) -> Vec<Note> {
         normalized[0] = 1.0;
         for tau in 1..=tau_max {
             running += difference[tau];
-            normalized[tau] = if running > 0.0 { difference[tau] * tau as f32 / running } else { 1.0 };
+            normalized[tau] = if running > 0.0 {
+                difference[tau] * tau as f32 / running
+            } else {
+                1.0
+            };
         }
         // First dip below the threshold, followed down to its minimum.
         let mut found = None;
@@ -104,14 +111,23 @@ pub fn detect_notes(source: &Source<'_>) -> Vec<Note> {
             continue;
         };
         // Parabolic interpolation around the minimum.
-        let (a, b, c) = (normalized[tau - 1], normalized[tau], normalized[(tau + 1).min(tau_max)]);
+        let (a, b, c) = (
+            normalized[tau - 1],
+            normalized[tau],
+            normalized[(tau + 1).min(tau_max)],
+        );
         let denominator = a - 2.0 * b + c;
-        let shift = if denominator.abs() > 1e-9 { 0.5 * (a - c) / denominator } else { 0.0 };
+        let shift = if denominator.abs() > 1e-9 {
+            0.5 * (a - c) / denominator
+        } else {
+            0.0
+        };
         track.push((rate / (tau as f64 + shift as f64), rms));
     }
 
     let midi = |hz: f64| 69.0 + 12.0 * (hz / 440.0).log2();
-    let seconds = |frame: usize| (frame * HOP + WINDOW / 2) as f64 * factor as f64 / source.sample_rate();
+    let seconds =
+        |frame: usize| (frame * HOP + WINDOW / 2) as f64 * factor as f64 / source.sample_rate();
     let frame_time = HOP as f64 * factor as f64 / source.sample_rate();
     let mut notes = Vec::new();
     let mut run: Vec<(f64, f32)> = Vec::new();
@@ -171,7 +187,9 @@ mod tests {
     fn tone(out: &mut Vec<f32>, freq: f64, rate: f64, seconds: f64) {
         let n = (seconds * rate) as usize;
         let start = out.len();
-        out.extend((0..n).map(|i| 0.5 * (2.0 * std::f64::consts::PI * freq * (start + i) as f64 / rate).sin() as f32));
+        out.extend((0..n).map(|i| {
+            0.5 * (2.0 * std::f64::consts::PI * freq * (start + i) as f64 / rate).sin() as f32
+        }));
     }
 
     #[test]
@@ -183,7 +201,11 @@ mod tests {
         tone(&mut x, 659.26, rate, 0.5);
         tone(&mut x, 261.63, rate, 0.5); // follows without a gap
         let ptrs = [x.as_ptr()];
-        let source = Source { channels: &ptrs, len: x.len(), sample_rate: rate };
+        let source = Source {
+            channels: &ptrs,
+            len: x.len(),
+            sample_rate: rate,
+        };
         let notes = detect_notes(&source);
         let pitches: Vec<_> = notes.iter().map(|n| n.pitch).collect();
         assert_eq!(pitches, [Some(69), Some(76), Some(60)], "{notes:?}");
@@ -198,7 +220,11 @@ mod tests {
     fn silence_has_no_notes() {
         let x = vec![0.0f32; 50_000];
         let ptrs = [x.as_ptr()];
-        let source = Source { channels: &ptrs, len: x.len(), sample_rate: 44_100.0 };
+        let source = Source {
+            channels: &ptrs,
+            len: x.len(),
+            sample_rate: 44_100.0,
+        };
         assert!(detect_notes(&source).is_empty());
     }
 }

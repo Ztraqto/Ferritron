@@ -118,7 +118,13 @@ impl Bell {
     /// Waits until the bell rings (true), `timeout` ms pass or `process` exits (false), watching
     /// the counter for `spin` first. A signal left set by a ring the waiter took while watching
     /// wakes the next sleep early; that wait then sleeps again.
-    pub fn wait(&self, signal: &super::os::Signal, spin: Duration, timeout: Option<u32>, process: Option<&super::os::Process>) -> bool {
+    pub fn wait(
+        &self,
+        signal: &super::os::Signal,
+        spin: Duration,
+        timeout: Option<u32>,
+        process: Option<&super::os::Process>,
+    ) -> bool {
         if self.take() {
             return true;
         }
@@ -247,7 +253,14 @@ mod tests {
         let audio = audio_len(512, 2);
         assert_eq!(audio, 8 * 1024);
         let old = control + 2 * MAX_FRAMES * MAX_CHANNELS * size_of::<f32>();
-        assert!((control + audio) * 4 <= old, "{} bytes now, {old} before", control + audio);
-        println!("isolation memory per instance: {} bytes now (control {control} + audio {audio}), {old} in 1.4.0", control + audio);
+        assert!(
+            (control + audio) * 4 <= old,
+            "{} bytes now, {old} before",
+            control + audio
+        );
+        println!(
+            "isolation memory per instance: {} bytes now (control {control} + audio {audio}), {old} in 1.4.0",
+            control + audio
+        );
     }
 }

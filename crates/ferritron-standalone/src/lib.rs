@@ -30,14 +30,14 @@
 
 pub mod engine;
 
-#[cfg(any(windows, target_os = "linux"))]
-mod desktop;
-#[cfg(windows)]
-mod win;
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple;
+#[cfg(any(windows, target_os = "linux"))]
+mod desktop;
+#[cfg(windows)]
+mod win;
 
 use ferritron_core::abi::PluginApi;
 
@@ -54,13 +54,17 @@ pub(crate) fn api() -> Option<&'static PluginApi> {
 
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub(crate) fn plugin_name(api: &PluginApi) -> String {
-    unsafe { (*api.info).name.to_str() }.unwrap_or("Ferritron").to_string()
+    unsafe { (*api.info).name.to_str() }
+        .unwrap_or("Ferritron")
+        .to_string()
 }
 
 /// Whether the user reads Japanese (the app's own few words).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn japanese() -> bool {
-    let lang = std::env::var("FERRITRON_LANGUAGE").or_else(|_| std::env::var("LANG")).unwrap_or_default();
+    let lang = std::env::var("FERRITRON_LANGUAGE")
+        .or_else(|_| std::env::var("LANG"))
+        .unwrap_or_default();
     if lang.starts_with("ja") {
         return true;
     }
@@ -100,7 +104,8 @@ fn report(message: &str) {
 #[cfg(any(windows, target_os = "linux"))]
 fn run(api: &'static PluginApi) -> Result<(), String> {
     // The app owns the instance until it exits.
-    let shared: &'static engine::Shared = Box::leak(engine::Shared::new(api).ok_or("the plugin could not create an instance")?);
+    let shared: &'static engine::Shared =
+        Box::leak(engine::Shared::new(api).ok_or("the plugin could not create an instance")?);
     let devices = desktop::start(shared)?;
     #[cfg(windows)]
     win::run(shared, &plugin_name(api));

@@ -53,7 +53,14 @@ struct AudioBufferList2 {
     buffers: [AudioBuffer; 2],
 }
 
-type RenderProc = unsafe extern "C" fn(*mut c_void, *mut u32, *const c_void, u32, u32, *mut AudioBufferList2) -> OSStatus;
+type RenderProc = unsafe extern "C" fn(
+    *mut c_void,
+    *mut u32,
+    *const c_void,
+    u32,
+    u32,
+    *mut AudioBufferList2,
+) -> OSStatus;
 
 #[repr(C)]
 struct AURenderCallbackStruct {
@@ -63,30 +70,76 @@ struct AURenderCallbackStruct {
 
 #[link(name = "AudioToolbox", kind = "framework")]
 unsafe extern "C" {
-    fn AudioComponentFindNext(after: AudioComponent, desc: *const AudioComponentDescription) -> AudioComponent;
+    fn AudioComponentFindNext(
+        after: AudioComponent,
+        desc: *const AudioComponentDescription,
+    ) -> AudioComponent;
     fn AudioComponentInstanceNew(component: AudioComponent, unit: *mut AudioUnit) -> OSStatus;
-    fn AudioUnitSetProperty(unit: AudioUnit, id: u32, scope: u32, element: u32, data: *const c_void, size: u32) -> OSStatus;
-    fn AudioUnitGetProperty(unit: AudioUnit, id: u32, scope: u32, element: u32, data: *mut c_void, size: *mut u32) -> OSStatus;
+    fn AudioUnitSetProperty(
+        unit: AudioUnit,
+        id: u32,
+        scope: u32,
+        element: u32,
+        data: *const c_void,
+        size: u32,
+    ) -> OSStatus;
+    fn AudioUnitGetProperty(
+        unit: AudioUnit,
+        id: u32,
+        scope: u32,
+        element: u32,
+        data: *mut c_void,
+        size: *mut u32,
+    ) -> OSStatus;
     fn AudioUnitInitialize(unit: AudioUnit) -> OSStatus;
-    fn AudioUnitRender(unit: AudioUnit, flags: *mut u32, time: *const c_void, bus: u32, frames: u32, data: *mut AudioBufferList2) -> OSStatus;
+    fn AudioUnitRender(
+        unit: AudioUnit,
+        flags: *mut u32,
+        time: *const c_void,
+        bus: u32,
+        frames: u32,
+        data: *mut AudioBufferList2,
+    ) -> OSStatus;
     fn AudioOutputUnitStart(unit: AudioUnit) -> OSStatus;
 }
 
 #[cfg(target_os = "macos")]
 #[link(name = "CoreAudio", kind = "framework")]
 unsafe extern "C" {
-    fn AudioObjectGetPropertyData(object: u32, address: *const [u32; 3], qualifier_size: u32, qualifier: *const c_void, size: *mut u32, data: *mut c_void) -> OSStatus;
+    fn AudioObjectGetPropertyData(
+        object: u32,
+        address: *const [u32; 3],
+        qualifier_size: u32,
+        qualifier: *const c_void,
+        size: *mut u32,
+        data: *mut c_void,
+    ) -> OSStatus;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
-    fn CFStringCreateWithCString(allocator: *const c_void, text: *const c_char, encoding: u32) -> *const c_void;
+    fn CFStringCreateWithCString(
+        allocator: *const c_void,
+        text: *const c_char,
+        encoding: u32,
+    ) -> *const c_void;
 }
 
 #[link(name = "CoreMIDI", kind = "framework")]
 unsafe extern "C" {
-    fn MIDIClientCreate(name: *const c_void, notify: *const c_void, refcon: *mut c_void, client: *mut u32) -> OSStatus;
-    fn MIDIInputPortCreate(client: u32, name: *const c_void, read: unsafe extern "C" fn(*const c_void, *mut c_void, *mut c_void), refcon: *mut c_void, port: *mut u32) -> OSStatus;
+    fn MIDIClientCreate(
+        name: *const c_void,
+        notify: *const c_void,
+        refcon: *mut c_void,
+        client: *mut u32,
+    ) -> OSStatus;
+    fn MIDIInputPortCreate(
+        client: u32,
+        name: *const c_void,
+        read: unsafe extern "C" fn(*const c_void, *mut c_void, *mut c_void),
+        refcon: *mut c_void,
+        port: *mut u32,
+    ) -> OSStatus;
     fn MIDIGetNumberOfSources() -> usize;
     fn MIDIGetSource(index: usize) -> u32;
     fn MIDIPortConnectSource(port: u32, source: u32, refcon: *mut c_void) -> OSStatus;
@@ -154,8 +207,16 @@ unsafe fn pull_input(audio: &mut Audio, flags: *mut u32, time: *const c_void, fr
     let mut list = AudioBufferList2 {
         count: 2,
         buffers: [
-            AudioBuffer { channels: 1, size: n as u32 * 4, data: left.as_mut_ptr().cast() },
-            AudioBuffer { channels: 1, size: n as u32 * 4, data: right.as_mut_ptr().cast() },
+            AudioBuffer {
+                channels: 1,
+                size: n as u32 * 4,
+                data: left.as_mut_ptr().cast(),
+            },
+            AudioBuffer {
+                channels: 1,
+                size: n as u32 * 4,
+                data: right.as_mut_ptr().cast(),
+            },
         ],
     };
     if unsafe { AudioUnitRender(audio.input, flags, time, 1, n as u32, &mut list) } == 0 {
@@ -165,7 +226,14 @@ unsafe fn pull_input(audio: &mut Audio, flags: *mut u32, time: *const c_void, fr
     }
 }
 
-unsafe extern "C" fn render(refcon: *mut c_void, flags: *mut u32, time: *const c_void, _bus: u32, frames: u32, data: *mut AudioBufferList2) -> OSStatus {
+unsafe extern "C" fn render(
+    refcon: *mut c_void,
+    flags: *mut u32,
+    time: *const c_void,
+    _bus: u32,
+    frames: u32,
+    data: *mut AudioBufferList2,
+) -> OSStatus {
     let audio = unsafe { &mut *(refcon as *mut Audio) };
     if cfg!(target_os = "ios") && !audio.input.is_null() {
         unsafe { pull_input(audio, flags, time, frames) };
@@ -182,21 +250,44 @@ unsafe extern "C" fn render(refcon: *mut c_void, flags: *mut u32, time: *const c
 }
 
 #[cfg(target_os = "macos")]
-unsafe extern "C" fn capture(refcon: *mut c_void, flags: *mut u32, time: *const c_void, _bus: u32, frames: u32, _data: *mut AudioBufferList2) -> OSStatus {
+unsafe extern "C" fn capture(
+    refcon: *mut c_void,
+    flags: *mut u32,
+    time: *const c_void,
+    _bus: u32,
+    frames: u32,
+    _data: *mut AudioBufferList2,
+) -> OSStatus {
     let audio = unsafe { &mut *(refcon as *mut Audio) };
     unsafe { pull_input(audio, flags, time, frames) };
     0
 }
 
 fn unit(subtype: u32) -> Option<AudioUnit> {
-    let desc = AudioComponentDescription { kind: kAudioUnitType_Output, subtype, manufacturer: kAudioUnitManufacturer_Apple, flags: 0, mask: 0 };
+    let desc = AudioComponentDescription {
+        kind: kAudioUnitType_Output,
+        subtype,
+        manufacturer: kAudioUnitManufacturer_Apple,
+        flags: 0,
+        mask: 0,
+    };
     let component = unsafe { AudioComponentFindNext(std::ptr::null_mut(), &desc) };
     let mut unit: AudioUnit = std::ptr::null_mut();
-    (!component.is_null() && unsafe { AudioComponentInstanceNew(component, &mut unit) } == 0).then_some(unit)
+    (!component.is_null() && unsafe { AudioComponentInstanceNew(component, &mut unit) } == 0)
+        .then_some(unit)
 }
 
 fn set<T>(unit: AudioUnit, id: u32, scope: u32, element: u32, value: &T) -> bool {
-    unsafe { AudioUnitSetProperty(unit, id, scope, element, (value as *const T).cast(), size_of::<T>() as u32) == 0 }
+    unsafe {
+        AudioUnitSetProperty(
+            unit,
+            id,
+            scope,
+            element,
+            (value as *const T).cast(),
+            size_of::<T>() as u32,
+        ) == 0
+    }
 }
 
 /// Opens the output (and input, for effects) and starts processing.
@@ -207,23 +298,66 @@ fn start_audio(shared: &'static Shared) -> Result<(), String> {
     let output = unit(kAudioUnitSubType_RemoteIO).ok_or("no audio output")?;
     let mut device_format = AudioStreamBasicDescription::default();
     let mut size = size_of::<AudioStreamBasicDescription>() as u32;
-    unsafe { AudioUnitGetProperty(output, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, (&raw mut device_format).cast(), &mut size) };
-    let sample_rate = if device_format.sample_rate > 0.0 { device_format.sample_rate } else { 48_000.0 };
+    unsafe {
+        AudioUnitGetProperty(
+            output,
+            kAudioUnitProperty_StreamFormat,
+            kAudioUnitScope_Output,
+            0,
+            (&raw mut device_format).cast(),
+            &mut size,
+        )
+    };
+    let sample_rate = if device_format.sample_rate > 0.0 {
+        device_format.sample_rate
+    } else {
+        48_000.0
+    };
     if !shared.activate(sample_rate) {
         return Err("the plugin could not be activated".into());
     }
     let format = float_format(sample_rate);
-    set(output, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &format);
-    set(output, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &4096u32);
-    let audio: &'static mut Audio =
-        Box::leak(Box::new(Audio { shared, renderer: Renderer::new(shared), input: std::ptr::null_mut(), scratch: [vec![0.0; 4096], vec![0.0; 4096]] }));
+    set(
+        output,
+        kAudioUnitProperty_StreamFormat,
+        kAudioUnitScope_Input,
+        0,
+        &format,
+    );
+    set(
+        output,
+        kAudioUnitProperty_MaximumFramesPerSlice,
+        kAudioUnitScope_Global,
+        0,
+        &4096u32,
+    );
+    let audio: &'static mut Audio = Box::leak(Box::new(Audio {
+        shared,
+        renderer: Renderer::new(shared),
+        input: std::ptr::null_mut(),
+        scratch: [vec![0.0; 4096], vec![0.0; 4096]],
+    }));
     let refcon: *mut c_void = (&raw mut *audio).cast();
-    if !shared.instrument {
+    // A plugin that opens its own capture devices gets none from the host.
+    let owns_input = unsafe { (*shared.api.info).audio_flags } & ferritron_core::abi::AUDIO_OWNS_INPUT != 0;
+    if !shared.instrument && !owns_input {
         #[cfg(target_os = "ios")]
         {
             // RemoteIO's bus 1 is the microphone.
-            if set(output, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &1u32) {
-                set(output, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &format);
+            if set(
+                output,
+                kAudioOutputUnitProperty_EnableIO,
+                kAudioUnitScope_Input,
+                1,
+                &1u32,
+            ) {
+                set(
+                    output,
+                    kAudioUnitProperty_StreamFormat,
+                    kAudioUnitScope_Output,
+                    1,
+                    &format,
+                );
                 audio.input = output;
             }
         }
@@ -232,22 +366,68 @@ fn start_audio(shared: &'static Shared) -> Result<(), String> {
             let mut device = 0u32;
             let mut size = 4u32;
             let address = [fourcc(b"dIn "), fourcc(b"glob"), 0];
-            unsafe { AudioObjectGetPropertyData(1, &address, 0, std::ptr::null(), &mut size, (&raw mut device).cast()) };
-            let callback = AURenderCallbackStruct { proc_: capture, refcon };
-            if set(input, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &1u32)
-                && set(input, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0, &0u32)
-                && set(input, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device)
-                && set(input, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &format)
-                && set(input, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 0, &callback)
-                && unsafe { AudioUnitInitialize(input) } == 0
+            unsafe {
+                AudioObjectGetPropertyData(
+                    1,
+                    &address,
+                    0,
+                    std::ptr::null(),
+                    &mut size,
+                    (&raw mut device).cast(),
+                )
+            };
+            let callback = AURenderCallbackStruct {
+                proc_: capture,
+                refcon,
+            };
+            if set(
+                input,
+                kAudioOutputUnitProperty_EnableIO,
+                kAudioUnitScope_Input,
+                1,
+                &1u32,
+            ) && set(
+                input,
+                kAudioOutputUnitProperty_EnableIO,
+                kAudioUnitScope_Output,
+                0,
+                &0u32,
+            ) && set(
+                input,
+                kAudioOutputUnitProperty_CurrentDevice,
+                kAudioUnitScope_Global,
+                0,
+                &device,
+            ) && set(
+                input,
+                kAudioUnitProperty_StreamFormat,
+                kAudioUnitScope_Output,
+                1,
+                &format,
+            ) && set(
+                input,
+                kAudioOutputUnitProperty_SetInputCallback,
+                kAudioUnitScope_Global,
+                0,
+                &callback,
+            ) && unsafe { AudioUnitInitialize(input) } == 0
             {
                 audio.input = input;
                 unsafe { AudioOutputUnitStart(input) };
             }
         }
     }
-    let callback = AURenderCallbackStruct { proc_: render, refcon };
-    set(output, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &callback);
+    let callback = AURenderCallbackStruct {
+        proc_: render,
+        refcon,
+    };
+    set(
+        output,
+        kAudioUnitProperty_SetRenderCallback,
+        kAudioUnitScope_Input,
+        0,
+        &callback,
+    );
     if unsafe { AudioUnitInitialize(output) } != 0 || unsafe { AudioOutputUnitStart(output) } != 0 {
         return Err("the audio output could not be started".into());
     }
@@ -268,15 +448,32 @@ fn start_midi(shared: &'static Shared) {
                 shared.midi(message);
             }
             let next = at as usize + 10 + length;
-            at = (if cfg!(target_arch = "aarch64") { (next + 3) & !3 } else { next }) as *const u8;
+            at = (if cfg!(target_arch = "aarch64") {
+                (next + 3) & !3
+            } else {
+                next
+            }) as *const u8;
         }
     }
     let (mut client, mut port) = (0u32, 0u32);
     unsafe {
-        if MIDIClientCreate(cf_string("Ferritron"), std::ptr::null(), std::ptr::null_mut(), &mut client) != 0 {
+        if MIDIClientCreate(
+            cf_string("Ferritron"),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            &mut client,
+        ) != 0
+        {
             return;
         }
-        if MIDIInputPortCreate(client, cf_string("in"), read, shared as *const Shared as *mut c_void, &mut port) != 0 {
+        if MIDIInputPortCreate(
+            client,
+            cf_string("in"),
+            read,
+            shared as *const Shared as *mut c_void,
+            &mut port,
+        ) != 0
+        {
             return;
         }
         for i in 0..MIDIGetNumberOfSources() {
@@ -289,7 +486,11 @@ static SHARED: OnceLock<&'static Shared> = OnceLock::new();
 
 /// Opens the plugin's editor in `parent` (NSView / UIView) of `width` x `height` points.
 fn open_editor(shared: &'static Shared, parent: *mut c_void, width: u32, height: u32) {
-    let Some(api) = (unsafe { ((shared.api.get_extension)(EXT_VIEW.as_ptr()) as *const ViewApi).as_ref() }) else { return };
+    let Some(api) =
+        (unsafe { ((shared.api.get_extension)(EXT_VIEW.as_ptr()) as *const ViewApi).as_ref() })
+    else {
+        return;
+    };
     let host: &'static ViewHost = Box::leak(Box::new(view_host::for_shared(shared)));
     // Editors take points on Apple platforms (the scale is the screen's).
     unsafe { (api.open)(parent, host, width, height, 1.0) };
@@ -300,7 +501,8 @@ fn class(name: &std::ffi::CStr) -> &'static AnyClass {
 }
 
 pub fn run(api: &'static PluginApi) -> Result<(), String> {
-    let shared: &'static Shared = Box::leak(Shared::new(api).ok_or("the plugin could not create an instance")?);
+    let shared: &'static Shared =
+        Box::leak(Shared::new(api).ok_or("the plugin could not create an instance")?);
     let _ = SHARED.set(shared);
     #[cfg(target_os = "ios")]
     return ios::run();
@@ -313,7 +515,11 @@ mod mac {
     use super::*;
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 
-    unsafe extern "C" fn should_quit(_this: *mut AnyObject, _cmd: Sel, _app: *mut AnyObject) -> Bool {
+    unsafe extern "C" fn should_quit(
+        _this: *mut AnyObject,
+        _cmd: Sel,
+        _app: *mut AnyObject,
+    ) -> Bool {
         Bool::YES
     }
 
@@ -325,10 +531,17 @@ mod mac {
 
     fn delegate() -> *mut AnyObject {
         let class = AnyClass::get(c"FerritronAppDelegate").unwrap_or_else(|| {
-            let mut builder = ClassBuilder::new(c"FerritronAppDelegate", class(c"NSObject")).expect("class");
+            let mut builder =
+                ClassBuilder::new(c"FerritronAppDelegate", class(c"NSObject")).expect("class");
             unsafe {
-                builder.add_method(sel!(applicationShouldTerminateAfterLastWindowClosed:), should_quit as unsafe extern "C" fn(_, _, _) -> _);
-                builder.add_method(sel!(applicationWillTerminate:), will_terminate as unsafe extern "C" fn(_, _, _));
+                builder.add_method(
+                    sel!(applicationShouldTerminateAfterLastWindowClosed:),
+                    should_quit as unsafe extern "C" fn(_, _, _) -> _,
+                );
+                builder.add_method(
+                    sel!(applicationWillTerminate:),
+                    will_terminate as unsafe extern "C" fn(_, _, _),
+                );
             }
             builder.register()
         });
@@ -342,8 +555,15 @@ mod mac {
             let _: () = msg_send![app, setDelegate: delegate()];
             let view = ((api.get_extension)(EXT_VIEW.as_ptr()) as *const ViewApi).as_ref();
             let (w, h) = view.map_or((420, 160), |v| (v.width, v.height));
-            let resizable = view.is_some_and(|v| v.min_width != v.max_width || v.min_height != v.max_height);
-            let rect = CGRect { origin: CGPoint { x: 200.0, y: 200.0 }, size: CGSize { width: w as f64, height: h as f64 } };
+            let resizable =
+                view.is_some_and(|v| v.min_width != v.max_width || v.min_height != v.max_height);
+            let rect = CGRect {
+                origin: CGPoint { x: 200.0, y: 200.0 },
+                size: CGSize {
+                    width: w as f64,
+                    height: h as f64,
+                },
+            };
             let style: usize = 1 | 2 | 4 | if resizable { 8 } else { 0 }; // titled, closable, miniaturizable, resizable
             let window: *mut AnyObject = msg_send![class(c"NSWindow"), alloc];
             let window: *mut AnyObject = msg_send![window, initWithContentRect: rect, styleMask: style, backing: 2usize, defer: Bool::NO];
@@ -370,7 +590,12 @@ mod ios {
 
     #[link(name = "UIKit", kind = "framework")]
     unsafe extern "C" {
-        fn UIApplicationMain(argc: i32, argv: *mut *mut c_char, principal: *const c_void, delegate: *const c_void) -> i32;
+        fn UIApplicationMain(
+            argc: i32,
+            argv: *mut *mut c_char,
+            principal: *const c_void,
+            delegate: *const c_void,
+        ) -> i32;
     }
 
     #[link(name = "AVFAudio", kind = "framework")]
@@ -398,11 +623,22 @@ mod ios {
         );
     }
 
-    unsafe extern "C" fn did_finish(_this: *mut AnyObject, _cmd: Sel, _app: *mut AnyObject, _options: *mut AnyObject) -> Bool {
-        let Some(&shared) = SHARED.get() else { return Bool::NO };
+    unsafe extern "C" fn did_finish(
+        _this: *mut AnyObject,
+        _cmd: Sel,
+        _app: *mut AnyObject,
+        _options: *mut AnyObject,
+    ) -> Bool {
+        let Some(&shared) = SHARED.get() else {
+            return Bool::NO;
+        };
         unsafe {
             let session: *mut AnyObject = msg_send![class(c"AVAudioSession"), sharedInstance];
-            let category = if shared.instrument { AVAudioSessionCategoryPlayback } else { AVAudioSessionCategoryPlayAndRecord };
+            let category = if shared.instrument {
+                AVAudioSessionCategoryPlayback
+            } else {
+                AVAudioSessionCategoryPlayAndRecord
+            };
             let _: Bool = msg_send![session, setCategory: category, error: std::ptr::null_mut::<*mut AnyObject>()];
             let _: Bool = msg_send![session, setActive: Bool::YES, error: std::ptr::null_mut::<*mut AnyObject>()];
             let screen: *mut AnyObject = msg_send![class(c"UIScreen"), mainScreen];
@@ -430,14 +666,31 @@ mod ios {
     }
 
     pub fn run() -> Result<(), String> {
-        let mut builder = ClassBuilder::new(c"FerritronAppDelegate", class(c"UIResponder")).ok_or("cannot define the app delegate")?;
+        let mut builder = ClassBuilder::new(c"FerritronAppDelegate", class(c"UIResponder"))
+            .ok_or("cannot define the app delegate")?;
         unsafe {
-            builder.add_method(sel!(application:didFinishLaunchingWithOptions:), did_finish as unsafe extern "C" fn(_, _, _, _) -> _);
-            builder.add_method(sel!(applicationDidEnterBackground:), background as unsafe extern "C" fn(_, _, _));
-            builder.add_method(sel!(applicationWillTerminate:), background as unsafe extern "C" fn(_, _, _));
+            builder.add_method(
+                sel!(application:didFinishLaunchingWithOptions:),
+                did_finish as unsafe extern "C" fn(_, _, _, _) -> _,
+            );
+            builder.add_method(
+                sel!(applicationDidEnterBackground:),
+                background as unsafe extern "C" fn(_, _, _),
+            );
+            builder.add_method(
+                sel!(applicationWillTerminate:),
+                background as unsafe extern "C" fn(_, _, _),
+            );
         }
         builder.register();
-        unsafe { UIApplicationMain(0, std::ptr::null_mut(), std::ptr::null(), cf_string("FerritronAppDelegate")) };
+        unsafe {
+            UIApplicationMain(
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                cf_string("FerritronAppDelegate"),
+            )
+        };
         Ok(())
     }
 }

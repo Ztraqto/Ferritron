@@ -35,7 +35,10 @@ pub enum InstanceEvent {
     /// An instance was created.
     Added(InstanceHandle),
     /// An instance was destroyed.
-    Removed { id: InstanceId, plugin_id: &'static str },
+    Removed {
+        id: InstanceId,
+        plugin_id: &'static str,
+    },
     /// The instance's identity, track or store changed.
     Changed(InstanceHandle),
     /// Parameter values of the instance moved (the host, automation, the editor, the plugin).
@@ -54,7 +57,12 @@ impl InstanceEvent {
     fn hidden(&self) -> bool {
         match self {
             Self::Removed { .. } => false,
-            Self::Added(h) | Self::Changed(h) | Self::Params(h) | Self::EditorOpened(h) | Self::EditorClosed(h) | Self::EditorFocused(h) => h.is_hidden(),
+            Self::Added(h)
+            | Self::Changed(h)
+            | Self::Params(h)
+            | Self::EditorOpened(h)
+            | Self::EditorClosed(h)
+            | Self::EditorFocused(h) => h.is_hidden(),
         }
     }
 
@@ -62,7 +70,12 @@ impl InstanceEvent {
     pub fn plugin_id(&self) -> &'static str {
         match self {
             Self::Removed { plugin_id, .. } => plugin_id,
-            Self::Added(h) | Self::Changed(h) | Self::Params(h) | Self::EditorOpened(h) | Self::EditorClosed(h) | Self::EditorFocused(h) => h.plugin_id(),
+            Self::Added(h)
+            | Self::Changed(h)
+            | Self::Params(h)
+            | Self::EditorOpened(h)
+            | Self::EditorClosed(h)
+            | Self::EditorFocused(h) => h.plugin_id(),
         }
     }
 
@@ -70,7 +83,12 @@ impl InstanceEvent {
     pub fn id(&self) -> InstanceId {
         match self {
             Self::Removed { id, .. } => *id,
-            Self::Added(h) | Self::Changed(h) | Self::Params(h) | Self::EditorOpened(h) | Self::EditorClosed(h) | Self::EditorFocused(h) => h.id(),
+            Self::Added(h)
+            | Self::Changed(h)
+            | Self::Params(h)
+            | Self::EditorOpened(h)
+            | Self::EditorClosed(h)
+            | Self::EditorFocused(h) => h.id(),
         }
     }
 }
@@ -82,7 +100,10 @@ struct Hub {
     queue: Mutex<VecDeque<InstanceEvent>>,
 }
 
-static HUB: Hub = Hub { watchers: Mutex::new(Vec::new()), queue: Mutex::new(VecDeque::new()) };
+static HUB: Hub = Hub {
+    watchers: Mutex::new(Vec::new()),
+    queue: Mutex::new(VecDeque::new()),
+};
 /// Watches alive; events are queued only while there is one.
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -201,7 +222,13 @@ pub(crate) fn editor_open_changed(handle: &InstanceHandle, open: bool) {
     }
     drop(list);
     let h = handle.clone();
-    emit(move || if open { InstanceEvent::EditorOpened(h) } else { InstanceEvent::EditorClosed(h) });
+    emit(move || {
+        if open {
+            InstanceEvent::EditorOpened(h)
+        } else {
+            InstanceEvent::EditorClosed(h)
+        }
+    });
 }
 
 pub(crate) fn editor_focused(handle: &InstanceHandle) {
@@ -216,7 +243,11 @@ pub fn editors<P: crate::__private::PluginMeta>() -> Vec<InstanceHandle> {
 
 /// Like [`editors`], by the plugin's project-file `id`.
 pub fn editors_of(plugin_id: &str) -> Vec<InstanceHandle> {
-    lock(&OPEN).iter().filter(|h| h.is_alive() && h.plugin_id() == plugin_id && h.is_editor_open()).cloned().collect()
+    lock(&OPEN)
+        .iter()
+        .filter(|h| h.is_alive() && h.plugin_id() == plugin_id && h.is_editor_open())
+        .cloned()
+        .collect()
 }
 
 /// One editor of a plugin does the shared work ("singleton view"): the editor that opened first,
@@ -233,7 +264,10 @@ impl SingletonView {
     /// The editor that does the work for plugin `plugin_id` now (`None`: no editor is open).
     pub fn owner_of(plugin_id: &str) -> Option<InstanceHandle> {
         let open = editors_of(plugin_id);
-        let claimed = lock(&CLAIMED).iter().find(|(p, _)| *p == plugin_id).map(|(_, h)| h.clone());
+        let claimed = lock(&CLAIMED)
+            .iter()
+            .find(|(p, _)| *p == plugin_id)
+            .map(|(_, h)| h.clone());
         match claimed {
             Some(h) if open.contains(&h) => Some(h),
             _ => open.into_iter().next(),

@@ -23,7 +23,8 @@ impl Process for Crusher {
             }
         }
         let steps = 2f32.powf(ctx.params().bits.value() - 1.0);
-        ctx.io().for_each_sample(|s| *s = (*s * steps).round() / steps);
+        ctx.io()
+            .for_each_sample(|s| *s = (*s * steps).round() / steps);
     }
 }
 
@@ -31,6 +32,9 @@ impl Process for Crusher {
 #[cfg(test)]
 #[test]
 fn loads_state_saved_by_1_4_0() {
-    let n = ferritron::testing::check_fixture::<Crusher>(include_str!("../../../tests/fixtures/1.4.0/wasm-crusher.json")).unwrap_or_else(|e| panic!("{e}"));
+    let n = ferritron::testing::check_fixture::<Crusher>(include_str!(
+        "../../../tests/fixtures/1.4.0/wasm-crusher.json"
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
     assert!(n > 0);
 }

@@ -99,7 +99,11 @@ impl Inner {
         // memory that readers validate after copying (see `Reader::read`).
         unsafe {
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), self.ring.data().add(at), first);
-            std::ptr::copy_nonoverlapping(bytes.as_ptr().add(first), self.ring.data(), bytes.len() - first);
+            std::ptr::copy_nonoverlapping(
+                bytes.as_ptr().add(first),
+                self.ring.data(),
+                bytes.len() - first,
+            );
         }
     }
 
@@ -111,7 +115,11 @@ impl Inner {
         // SAFETY: as in `copy_in`.
         unsafe {
             std::ptr::copy_nonoverlapping(self.ring.data().add(at), out.as_mut_ptr(), first);
-            std::ptr::copy_nonoverlapping(self.ring.data(), out.as_mut_ptr().add(first), out.len() - first);
+            std::ptr::copy_nonoverlapping(
+                self.ring.data(),
+                out.as_mut_ptr().add(first),
+                out.len() - first,
+            );
         }
     }
 }
@@ -135,7 +143,8 @@ pub struct Writer {
 pub struct Reader {
     inner: Arc<Inner>,
     cursor: u64,
-    next_seq: Option<u64>,
+    next_seq: u64,
+    pending_loss: u64,
     lost_records: u64,
     lost_bytes: u64,
 }
@@ -166,7 +175,10 @@ pub enum ReadError {
 impl std::fmt::Display for ReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ReadError::TooSmall { needed } => write!(f, "the record has {needed} bytes, more than the buffer holds"),
+            ReadError::TooSmall { needed } => write!(
+                f,
+                "the record has {needed} bytes, more than the buffer holds"
+            ),
         }
     }
 }
@@ -181,9 +193,22 @@ impl MegaLink {
     /// Call off the audio thread.
     pub fn open(namespace: &str, channel: &str, capacity: usize) -> std::io::Result<MegaLink> {
         if capacity > MAX_CAPACITY {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "a MegaLink ring holds at most 1 GiB"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "a MegaLink ring holds at most 1 GiB",
+            ));
         }
-        Self::connect(namespace, channel, capacity.max(MIN_CAPACITY).next_power_of_two())
+        let capacity = capacity.max(MIN_CAPACITY).next_power_of_two();
+        for delay in [1, 4, 16] {
+            match Self::connect(namespace, channel, capacity) {
+                Err(error) if matches!(error.kind(), std::io::ErrorKind::Interrupted
+                    | std::io::ErrorKind::WouldBlock | std::io::ErrorKind::NotFound) => {
+                    std::thread::sleep(Duration::from_millis(delay));
+                }
+                result => return result,
+            }
+        }
+        Self::connect(namespace, channel, capacity)
     }
 
     /// Joins a channel someone else made, with the capacity they chose.
@@ -194,27 +219,49 @@ impl MegaLink {
 
     fn connect(namespace: &str, channel: &str, wanted: usize) -> std::io::Result<MegaLink> {
         let key = format!("{namespace}\u{1f}{channel}");
-        let control = crate::shmem::Mapping::open(&crate::shmem::name_for("mega", &key), size_of::<Control>())?;
+        let control = crate::shmem::Mapping::open(
+            &crate::shmem::name_for("mega", &key),
+            size_of::<Control>(),
+        )?;
         let c = unsafe { &*(control.data() as *const Control) };
-        if c.magic.compare_exchange(0, MAGIC, Ordering::AcqRel, Ordering::Acquire).is_ok() {
-            c.version.store(VERSION, Ordering::Release);
-        } else if c.magic.load(Ordering::Acquire) != MAGIC || c.version.load(Ordering::Acquire) != VERSION {
-            return Err(std::io::Error::other("the channel was created by an incompatible MegaLink version"));
+        if !crate::shmem::compatible(&c.magic, &c.version, MAGIC, VERSION) {
+            return Err(std::io::Error::other(
+                "the channel was created by an incompatible MegaLink version",
+            ));
         }
         // The first user sets the size; everyone else takes it.
-        let capacity = match c.capacity.compare_exchange(0, wanted as u64, Ordering::AcqRel, Ordering::Acquire) {
-            Ok(_) => wanted,
-            Err(existing) => existing as usize,
-        };
+        let capacity =
+            match c
+                .capacity
+                .compare_exchange(0, wanted as u64, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => wanted,
+                Err(existing) => existing as usize,
+            };
         if capacity == 0 {
-            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no MegaLink channel with this name yet"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "no MegaLink channel with this name yet",
+            ));
         }
         if !capacity.is_power_of_two() || !(MIN_CAPACITY..=MAX_CAPACITY).contains(&capacity) {
-            return Err(std::io::Error::other("the channel has a damaged MegaLink header"));
+            return Err(std::io::Error::other(
+                "the channel has a damaged MegaLink header",
+            ));
         }
         // The ring's name carries its size, so every mapping of it has the same length.
-        let ring = crate::shmem::Mapping::open(&crate::shmem::name_for("mega-ring", &format!("{key}\u{1f}{capacity}")), capacity)?;
-        Ok(MegaLink { inner: Arc::new(Inner { control, ring, capacity }), channel: channel.to_string() })
+        let ring = crate::shmem::Mapping::open(
+            &crate::shmem::name_for("mega-ring", &format!("{key}\u{1f}{capacity}")),
+            capacity,
+        )?;
+        Ok(MegaLink {
+            inner: Arc::new(Inner {
+                control,
+                ring,
+                capacity,
+            }),
+            channel: channel.to_string(),
+        })
     }
 
     pub fn channel(&self) -> &str {
@@ -243,12 +290,19 @@ impl MegaLink {
             if current != 0 && process_alive((current >> 32) as u32) {
                 return None;
             }
-            if c.writer.compare_exchange(current, token, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            if c.writer
+                .compare_exchange(current, token, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
                 // A writer that died mid-record left `reserve` past `head`: start at the last
                 // complete record.
-                c.reserve.store(c.head.load(Ordering::Acquire), Ordering::Release);
+                c.reserve
+                    .store(c.head.load(Ordering::Acquire), Ordering::Release);
                 c.writer_beat_ns.store(now_ns(), Ordering::Release);
-                return Some(Writer { inner: self.inner.clone(), token });
+                return Some(Writer {
+                    inner: self.inner.clone(),
+                    token,
+                });
             }
         }
     }
@@ -258,14 +312,28 @@ impl MegaLink {
     pub fn reader(&self) -> Reader {
         let c = self.inner.control();
         c.reader_beat_ns.store(now_ns(), Ordering::Relaxed);
-        Reader { inner: self.inner.clone(), cursor: c.head.load(Ordering::Acquire), next_seq: None, lost_records: 0, lost_bytes: 0 }
+        // The writer publishes the record count before the head. A write in flight
+        // may make the count one ahead, so a byte overrun also sets a lower bound.
+        let cursor = c.head.load(Ordering::Acquire);
+        let next_seq = c.records.load(Ordering::Acquire);
+        Reader {
+            inner: self.inner.clone(),
+            cursor,
+            next_seq,
+            pending_loss: 0,
+            lost_records: 0,
+            lost_bytes: 0,
+        }
     }
 
     /// Whether a writer holds the channel and wrote (or [touched](Writer::touch))
-    /// within `within`.
+    /// within `within`. `Duration::MAX` also checks the owning process and must
+    /// only be used off the audio thread.
     pub fn has_writer(&self, within: Duration) -> bool {
         let c = self.inner.control();
-        c.writer.load(Ordering::Acquire) != 0 && age(c.writer_beat_ns.load(Ordering::Acquire)) <= within
+        let token = c.writer.load(Ordering::Acquire);
+        token != 0 && age(c.writer_beat_ns.load(Ordering::Acquire)) <= within
+            && (within != Duration::MAX || process_alive((token >> 32) as u32))
     }
 }
 
@@ -318,7 +386,10 @@ impl Writer {
     /// Tells readers the writer is still there without writing (for example
     /// while the host is stopped).
     pub fn touch(&self) {
-        self.inner.control().writer_beat_ns.store(now_ns(), Ordering::Relaxed);
+        self.inner
+            .control()
+            .writer_beat_ns
+            .store(now_ns(), Ordering::Relaxed);
     }
 
     /// Whether a reader looked within `within`. A writer can skip work when
@@ -335,7 +406,12 @@ impl Writer {
 
 impl Drop for Writer {
     fn drop(&mut self) {
-        let _ = self.inner.control().writer.compare_exchange(self.token, 0, Ordering::AcqRel, Ordering::Acquire);
+        let _ = self.inner.control().writer.compare_exchange(
+            self.token,
+            0,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
     }
 }
 
@@ -351,17 +427,17 @@ impl Reader {
     /// the reader skips to the newest data and counts what it lost
     /// ([`lost_records`](Self::lost_records)); it never returns a torn record.
     pub fn read(&mut self, out: &mut [u8]) -> Result<Option<Record>, ReadError> {
-        let inner = &*self.inner;
-        let c = inner.control();
-        let capacity = inner.capacity as u64;
-        c.reader_beat_ns.store(now_ns(), Ordering::Relaxed);
+        self.inner.control().reader_beat_ns.store(now_ns(), Ordering::Relaxed);
         loop {
+            let inner = &*self.inner;
+            let c = inner.control();
+            let capacity = inner.capacity as u64;
             let head = c.head.load(Ordering::Acquire);
             if self.cursor == head {
                 return Ok(None);
             }
             if head.wrapping_sub(self.cursor) > capacity || self.cursor > head {
-                skip(&mut self.cursor, &mut self.lost_bytes, head);
+                self.skip_overrun(head);
                 continue;
             }
             let mut header = [0u8; RECORD_HEADER];
@@ -371,27 +447,32 @@ impl Reader {
             let time_ns = u64::from_le_bytes(header[8..16].try_into().unwrap());
             let seq = u64::from_le_bytes(header[16..24].try_into().unwrap());
             let fits = len <= out.len();
-            let plausible = len <= max_record(inner.capacity) && self.cursor + record_size(len) as u64 <= head;
+            let plausible =
+                len <= max_record(inner.capacity) && self.cursor + record_size(len) as u64 <= head;
             if fits && plausible {
                 inner.copy_out(self.cursor + RECORD_HEADER as u64, &mut out[..len]);
             }
             // Were the bytes overwritten while they were copied?
             fence(Ordering::Acquire);
-            if c.reserve.load(Ordering::Relaxed).wrapping_sub(self.cursor) > capacity || !plausible {
-                skip(&mut self.cursor, &mut self.lost_bytes, c.head.load(Ordering::Acquire));
+            if c.reserve.load(Ordering::Relaxed).wrapping_sub(self.cursor) > capacity || !plausible
+            {
+                let committed = c.head.load(Ordering::Acquire);
+                self.skip_overrun(committed);
                 continue;
             }
             if !fits {
                 return Err(ReadError::TooSmall { needed: len });
             }
-            if let Some(expected) = self.next_seq
-                && seq > expected
-            {
-                self.lost_records += seq - expected;
-            }
-            self.next_seq = Some(seq + 1);
+            self.lost_records += seq.saturating_sub(self.next_seq);
+            self.pending_loss = 0;
+            self.next_seq = seq + 1;
             self.cursor += record_size(len) as u64;
-            return Ok(Some(Record { tag, len, time_ns, seq }));
+            return Ok(Some(Record {
+                tag,
+                len,
+                time_ns,
+                seq,
+            }));
         }
     }
 
@@ -412,10 +493,25 @@ impl Reader {
         }
     }
 
-    /// Records lost because the writer got a full ring ahead, as far as the
-    /// reader could count them (the records after the last one it read).
+    fn skip_overrun(&mut self, head: u64) {
+        if head == self.cursor {
+            return;
+        }
+        self.lost_bytes += head.saturating_sub(self.cursor);
+        self.cursor = head;
+        let c = self.inner.control();
+        let next = c.records.load(Ordering::Acquire);
+        self.pending_loss = if c.reserve.load(Ordering::Acquire) == head {
+            next.saturating_sub(self.next_seq).max(1)
+        } else {
+            1
+        };
+    }
+
+    /// Records skipped, including overruns before the first or after the last read.
+    /// While publication is in flight, count at least one until the next sequence arrives.
     pub fn lost_records(&self) -> u64 {
-        self.lost_records
+        self.lost_records + self.pending_loss
     }
 
     /// Ring bytes skipped because the writer got a full ring ahead.
@@ -425,16 +521,12 @@ impl Reader {
 
     /// Bytes written that this reader has not read yet.
     pub fn pending(&self) -> usize {
-        self.inner.control().head.load(Ordering::Acquire).saturating_sub(self.cursor) as usize
+        self.inner
+            .control()
+            .head
+            .load(Ordering::Acquire)
+            .saturating_sub(self.cursor) as usize
     }
-
-}
-
-/// Moves a reader that fell a full ring behind to `head`. The sequence
-/// numbers after the skip tell how many records were lost.
-fn skip(cursor: &mut u64, lost_bytes: &mut u64, head: u64) {
-    *lost_bytes += head.saturating_sub(*cursor);
-    *cursor = head;
 }
 
 /// Plain values whose bytes can be sent as they are.
@@ -452,13 +544,20 @@ plain!(u8, i8, u16, i16, u32, i32, u64, i64, f32, f64);
 /// The bytes of `values` (for example a channel of samples), without copying.
 pub fn as_bytes<T: Plain>(values: &[T]) -> &[u8] {
     // SAFETY: `Plain` types have no padding and every bit pattern is valid.
-    unsafe { std::slice::from_raw_parts(values.as_ptr() as *const u8, std::mem::size_of_val(values)) }
+    unsafe {
+        std::slice::from_raw_parts(values.as_ptr() as *const u8, std::mem::size_of_val(values))
+    }
 }
 
 /// The bytes of `values`, to read a record into (for example samples).
 pub fn as_bytes_mut<T: Plain>(values: &mut [T]) -> &mut [u8] {
     // SAFETY: as in `as_bytes`; any bytes written are a valid `T`.
-    unsafe { std::slice::from_raw_parts_mut(values.as_mut_ptr() as *mut u8, std::mem::size_of_val(values)) }
+    unsafe {
+        std::slice::from_raw_parts_mut(
+            values.as_mut_ptr() as *mut u8,
+            std::mem::size_of_val(values),
+        )
+    }
 }
 
 /// The clock of the records' time stamps, in nanoseconds: monotonic and the
@@ -469,7 +568,11 @@ pub fn now_ns() -> u64 {
 }
 
 fn age(time_ns: u64) -> Duration {
-    if time_ns == 0 { Duration::MAX } else { Duration::from_nanos(now_ns().saturating_sub(time_ns)) }
+    if time_ns == 0 {
+        Duration::MAX
+    } else {
+        Duration::from_nanos(now_ns().saturating_sub(time_ns))
+    }
 }
 
 fn record_size(len: usize) -> usize {
@@ -486,7 +589,7 @@ fn new_token() -> u64 {
 }
 
 /// Whether process `pid` runs. When it cannot be told, it counts as running.
-fn process_alive(pid: u32) -> bool {
+pub(crate) fn process_alive(pid: u32) -> bool {
     if pid == std::process::id() {
         return true;
     }
@@ -531,7 +634,9 @@ mod tests {
     /// A record whose every byte follows from its sequence number, so a torn
     /// record shows.
     fn pattern(seq: u64, len: usize) -> Vec<u8> {
-        (0..len).map(|i| (seq as usize * 31 + i * 7) as u8).collect()
+        (0..len)
+            .map(|i| (seq as usize * 31 + i * 7) as u8)
+            .collect()
     }
 
     #[test]
@@ -554,7 +659,10 @@ mod tests {
         as_bytes_mut(&mut samples).copy_from_slice(&buf[..24]);
         assert_eq!(samples, [0.5, -0.25, 1.0, 0.0, 0.75, -1.0]);
         let r = reader.read(&mut buf).unwrap().unwrap();
-        assert_eq!((r.tag, r.time_ns, r.seq, &buf[..r.len]), (8, 123, 1, &b"hello"[..]));
+        assert_eq!(
+            (r.tag, r.time_ns, r.seq, &buf[..r.len]),
+            (8, 123, 1, &b"hello"[..])
+        );
         assert_eq!(reader.read(&mut buf), Ok(None));
         assert_eq!((reader.lost_records(), reader.lost_bytes()), (0, 0));
     }
@@ -587,8 +695,13 @@ mod tests {
         for seq in 1..200u64 {
             assert!(writer.write(0, &[&pattern(seq, 100)]));
         }
-        assert_eq!(reader.read(&mut buf), Ok(None), "skipped to the newest data");
+        assert_eq!(
+            reader.read(&mut buf),
+            Ok(None),
+            "skipped to the newest data"
+        );
         assert!(reader.lost_bytes() > 4096);
+        assert_eq!(reader.lost_records(), 199);
         assert!(writer.write(0, &[&pattern(200, 100)]));
         let r = reader.read(&mut buf).unwrap().unwrap();
         assert_eq!(r.seq, 200);
@@ -617,7 +730,12 @@ mod tests {
         while !done.load(Ordering::Acquire) || reader.pending() > 0 {
             if let Ok(Some(r)) = reader.read(&mut buf) {
                 assert_eq!(r.tag as u64, r.seq);
-                assert_eq!(&buf[..r.len], &pattern(r.seq, r.len)[..], "record {} was torn", r.seq);
+                assert_eq!(
+                    &buf[..r.len],
+                    &pattern(r.seq, r.len)[..],
+                    "record {} was torn",
+                    r.seq
+                );
                 read += 1;
             }
         }
@@ -633,7 +751,10 @@ mod tests {
         let mut reader = link.reader();
         assert!(writer.write(3, &[&[9u8; 40]]));
         let mut small = [0u8; 8];
-        assert_eq!(reader.read(&mut small), Err(ReadError::TooSmall { needed: 40 }));
+        assert_eq!(
+            reader.read(&mut small),
+            Err(ReadError::TooSmall { needed: 40 })
+        );
         let mut big = [0u8; 64];
         let r = reader.read(&mut big).unwrap().unwrap();
         assert_eq!((r.tag, r.len, big[39]), (3, 40, 9));
@@ -658,8 +779,10 @@ mod tests {
         assert!(second.is_current());
         // A writer whose process is gone (pid 0x7fff_fff1 does not run).
         let c = link.inner.control();
-        c.writer.store((0x7fff_fff1u64 << 32) | 1, Ordering::Release);
-        c.reserve.store(c.head.load(Ordering::Acquire) + 64, Ordering::Release); // died mid-record
+        c.writer
+            .store((0x7fff_fff1u64 << 32) | 1, Ordering::Release);
+        c.reserve
+            .store(c.head.load(Ordering::Acquire) + 64, Ordering::Release); // died mid-record
         assert!(!second.is_current());
         assert!(!second.write(0, &[b"x"]), "a replaced writer cannot write");
         let third = link.writer().expect("a dead writer is replaced");
@@ -675,13 +798,19 @@ mod tests {
     #[test]
     fn the_first_user_sets_the_capacity() {
         let ns = unique("capacity");
-        assert_eq!(MegaLink::join(&ns, "c").err().map(|e| e.kind()), Some(std::io::ErrorKind::NotFound));
+        assert_eq!(
+            MegaLink::join(&ns, "c").err().map(|e| e.kind()),
+            Some(std::io::ErrorKind::NotFound)
+        );
         let a = MegaLink::open(&ns, "c", 100_000).unwrap();
         assert_eq!(a.capacity(), 131_072);
         let b = MegaLink::open(&ns, "c", 4096).unwrap();
         assert_eq!(b.capacity(), 131_072, "the channel keeps its size");
         assert_eq!(MegaLink::join(&ns, "c").unwrap().capacity(), 131_072);
-        assert_eq!(MegaLink::open(&unique("min"), "c", 1).unwrap().capacity(), MIN_CAPACITY);
+        assert_eq!(
+            MegaLink::open(&unique("min"), "c", 1).unwrap().capacity(),
+            MIN_CAPACITY
+        );
         assert!(MegaLink::open(&unique("max"), "c", MAX_CAPACITY + 1).is_err());
     }
 
@@ -705,7 +834,9 @@ mod tests {
     /// started by it).
     #[test]
     fn child_writer() {
-        let Some(namespace) = crate::util::dev_env_str("FERRITRON_MEGALINK_CHILD") else { return };
+        let Some(namespace) = crate::util::dev_env_str("FERRITRON_MEGALINK_CHILD") else {
+            return;
+        };
         let link = MegaLink::open(&namespace, "x", 1 << 16).unwrap();
         let writer = link.writer().unwrap();
         for seq in 0..2_000u64 {

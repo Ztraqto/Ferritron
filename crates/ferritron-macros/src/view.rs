@@ -44,11 +44,28 @@ pub struct View {
 }
 
 pub fn parse(root: &Table, manifest_dir: &Path) -> Result<Option<View>, String> {
-    let Some(view) = root.get("view") else { return Ok(None) };
+    let Some(view) = root.get("view") else {
+        return Ok(None);
+    };
     let view = view.as_table().ok_or("[view] must be a table")?;
-    const KEYS: [&str; 11] = ["backend", "entry", "editor", "size", "resizable", "min_size", "max_size", "process", "background", "preload", "keep_aspect"];
+    const KEYS: [&str; 11] = [
+        "backend",
+        "entry",
+        "editor",
+        "size",
+        "resizable",
+        "min_size",
+        "max_size",
+        "process",
+        "background",
+        "preload",
+        "keep_aspect",
+    ];
     if let Some(key) = view.keys().find(|k| !KEYS.contains(&k.as_str())) {
-        return Err(format!("unknown key `view.{key}` (allowed: {})", KEYS.join(", ")));
+        return Err(format!(
+            "unknown key `view.{key}` (allowed: {})",
+            KEYS.join(", ")
+        ));
     }
     let gpu = match view.get("backend").map(|b| b.as_str()) {
         None | Some(Some("web")) => false,
@@ -56,17 +73,25 @@ pub fn parse(root: &Table, manifest_dir: &Path) -> Result<Option<View>, String> 
         _ => return Err("view.backend must be \"web\" or \"gpu\"".into()),
     };
     if gpu && view.contains_key("entry") {
-        return Err("view.entry is for web views; a gpu view names its type with view.editor".into());
+        return Err(
+            "view.entry is for web views; a gpu view names its type with view.editor".into(),
+        );
     }
     if !gpu && view.contains_key("editor") {
         return Err("view.editor is for gpu views (backend = \"gpu\")".into());
     }
     if gpu && view.contains_key("background") {
-        return Err("view.background is for web views; a gpu view draws itself from the start".into());
+        return Err(
+            "view.background is for web views; a gpu view draws itself from the start".into(),
+        );
     }
     let background = match view.get("background") {
         None => None,
-        Some(v) => Some(v.as_str().and_then(parse_color).ok_or("view.background must be a color \"#rrggbb\"")?),
+        Some(v) => Some(
+            v.as_str()
+                .and_then(parse_color)
+                .ok_or("view.background must be a color \"#rrggbb\"")?,
+        ),
     };
     let preload = match view.get("preload") {
         Some(v) => v.as_bool().ok_or("view.preload must be true or false")?,
@@ -77,12 +102,21 @@ pub fn parse(root: &Table, manifest_dir: &Path) -> Result<Option<View>, String> 
         None => "ui",
     };
     let pair = |key: &str| -> Result<Option<(u32, u32)>, String> {
-        let Some(v) = view.get(key) else { return Ok(None) };
-        let dim = |v: &Value| v.as_integer().filter(|n| (100..=4096).contains(n)).map(|n| n as u32);
+        let Some(v) = view.get(key) else {
+            return Ok(None);
+        };
+        let minimum = if key == "min_size" { 1 } else { 100 };
+        let dim = |v: &Value| {
+            v.as_integer()
+                .filter(|n| (minimum..=4096).contains(n))
+                .map(|n| n as u32)
+        };
         let a = v.as_array().filter(|a| a.len() == 2);
         match a.map(|a| (dim(&a[0]), dim(&a[1]))) {
             Some((Some(w), Some(h))) => Ok(Some((w, h))),
-            _ => Err(format!("view.{key} must be [width, height] in pixels, each between 100 and 4096")),
+            _ => Err(format!(
+                "view.{key} must be [width, height] in pixels, each between {minimum} and 4096"
+            )),
         }
     };
     let (width, height) = pair("size")?.ok_or("view.size = [width, height] is required")?;
@@ -91,7 +125,9 @@ pub fn parse(root: &Table, manifest_dir: &Path) -> Result<Option<View>, String> 
         None => false,
     };
     let keep_aspect = match view.get("keep_aspect") {
-        Some(v) => v.as_bool().ok_or("view.keep_aspect must be true or false")?,
+        Some(v) => v
+            .as_bool()
+            .ok_or("view.keep_aspect must be true or false")?,
         None => false,
     };
     if keep_aspect && !resizable {
@@ -116,22 +152,47 @@ pub fn parse(root: &Table, manifest_dir: &Path) -> Result<Option<View>, String> 
     };
 
     if gpu {
-        let editor = view.get("editor").ok_or("a gpu view needs view.editor = \"<type implementing GpuEditor>\"")?;
+        let editor = view
+            .get("editor")
+            .ok_or("a gpu view needs view.editor = \"<type implementing GpuEditor>\"")?;
         let editor = editor.as_str().filter(|e| is_type(e)).ok_or("view.editor must be a Rust type path, e.g. \"Editor\", \"ui::Editor\" or \"FngAdapter<Editor>\"")?;
-        return Ok(Some(View { backend: Backend::Gpu(editor.to_string()), process, width, height, min, max, background, preload, keep_aspect }));
+        return Ok(Some(View {
+            backend: Backend::Gpu(editor.to_string()),
+            process,
+            width,
+            height,
+            min,
+            max,
+            background,
+            preload,
+            keep_aspect,
+        }));
     }
     let folder = manifest_dir.join(entry);
     let mut files = Vec::new();
-    collect(&folder, "", &mut files).map_err(|e| format!("cannot read view folder `{entry}`: {e}"))?;
+    collect(&folder, "", &mut files)
+        .map_err(|e| format!("cannot read view folder `{entry}`: {e}"))?;
     files.sort();
     if !files.iter().any(|(p, _)| p == "index.html") {
         return Err(format!("view folder `{entry}` has no index.html"));
     }
-    Ok(Some(View { backend: Backend::Web(files), process, width, height, min, max, background, preload, keep_aspect }))
+    Ok(Some(View {
+        backend: Backend::Web(files),
+        process,
+        width,
+        height,
+        min,
+        max,
+        background,
+        preload,
+        keep_aspect,
+    }))
 }
 
 fn parse_color(s: &str) -> Option<[u8; 3]> {
-    let hex = s.strip_prefix('#').filter(|h| h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit()))?;
+    let hex = s
+        .strip_prefix('#')
+        .filter(|h| h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit()))?;
     let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
     Some([byte(0)?, byte(2)?, byte(4)?])
 }
@@ -145,7 +206,12 @@ fn is_type(s: &str) -> bool {
 }
 
 fn is_path(s: &str) -> bool {
-    let ident = |p: &str| p.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_') && p.chars().all(|c| c.is_alphanumeric() || c == '_');
+    let ident = |p: &str| {
+        p.chars()
+            .next()
+            .is_some_and(|c| c.is_alphabetic() || c == '_')
+            && p.chars().all(|c| c.is_alphanumeric() || c == '_')
+    };
     !s.is_empty() && s.split("::").all(ident)
 }
 
@@ -153,7 +219,11 @@ fn collect(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) -> std::i
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        let rel = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
+        let rel = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
         if entry.file_type()?.is_dir() {
             collect(&entry.path(), &rel, out)?;
         } else {
@@ -194,14 +264,23 @@ static __FERRITRON_VIEW: ::ferritron::abi::ViewApi = ::ferritron::gpu_view::view
     };
     let assets: Vec<String> = files
         .iter()
-        .map(|(rel, path)| format!("({rel:?}, ::core::include_bytes!({:?}))", path.display().to_string()))
+        .map(|(rel, path)| {
+            format!(
+                "({rel:?}, ::core::include_bytes!({:?}))",
+                path.display().to_string()
+            )
+        })
         .collect();
     // An editor in its own process gains nothing from a browser started in the host's.
     if view.preload && !view.process {
-        method.push_str("\n    fn preload_view(created: bool) { ::ferritron::web::preload::<Self>(created) }");
+        method.push_str(
+            "\n    fn preload_view(created: bool) { ::ferritron::web::preload::<Self>(created) }",
+        );
     }
     let background = match view.background {
-        Some([r, g, b]) => format!("\n    const BACKGROUND: ::core::option::Option<[u8; 3]> = ::core::option::Option::Some([{r}, {g}, {b}]);"),
+        Some([r, g, b]) => format!(
+            "\n    const BACKGROUND: ::core::option::Option<[u8; 3]> = ::core::option::Option::Some([{r}, {g}, {b}]);"
+        ),
         None => String::new(),
     };
     let items = format!(
@@ -232,52 +311,106 @@ mod tests {
 
     #[test]
     fn gpu_views_name_their_editor_type() {
-        let v = view("[view]\nbackend = \"gpu\"\neditor = \"ui::Editor\"\nsize = [400, 200]").unwrap().unwrap();
+        let v = view("[view]\nbackend = \"gpu\"\neditor = \"ui::Editor\"\nsize = [400, 200]")
+            .unwrap()
+            .unwrap();
         assert!(matches!(v.backend, Backend::Gpu(ref e) if e == "ui::Editor"));
         let (items, _) = generate(&v, "Plugin");
-        assert!(items.contains("gpu_view::view_api::<Plugin, ui::Editor>((400, 200)"), "{items}");
-        assert!(view("[view]\nbackend = \"gpu\"\nsize = [400, 200]").err().unwrap().contains("view.editor"));
+        assert!(
+            items.contains("gpu_view::view_api::<Plugin, ui::Editor>((400, 200)"),
+            "{items}"
+        );
+        assert!(
+            view("[view]\nbackend = \"gpu\"\nsize = [400, 200]")
+                .err()
+                .unwrap()
+                .contains("view.editor")
+        );
         assert!(view("[view]\nbackend = \"gpu\"\neditor = \"a b\"\nsize = [400, 200]").is_err());
-        assert!(view("[view]\nbackend = \"gpu\"\neditor = \"E\"\nentry = \"ui\"\nsize = [400, 200]").is_err());
-        assert!(view("[view]\neditor = \"E\"\nsize = [400, 200]").err().unwrap().contains("gpu views"));
+        assert!(
+            view("[view]\nbackend = \"gpu\"\neditor = \"E\"\nentry = \"ui\"\nsize = [400, 200]")
+                .is_err()
+        );
+        assert!(
+            view("[view]\neditor = \"E\"\nsize = [400, 200]")
+                .err()
+                .unwrap()
+                .contains("gpu views")
+        );
         assert!(view("[view]\nbackend = \"slint\"\nsize = [400, 200]").is_err());
-        let v = view("[view]\nbackend = \"gpu\"\neditor = \"E\"\nsize = [400, 200]\nprocess = true").unwrap().unwrap();
-        assert!(generate(&v, "P").1.contains("const VIEW_PROCESS: bool = true;"));
+        let v =
+            view("[view]\nbackend = \"gpu\"\neditor = \"E\"\nsize = [400, 200]\nprocess = true")
+                .unwrap()
+                .unwrap();
+        assert!(
+            generate(&v, "P")
+                .1
+                .contains("const VIEW_PROCESS: bool = true;")
+        );
         // preload (D-1): on by default, it makes the GPU device when the first instance is created.
-        let on = view("[view]\nbackend = \"gpu\"\neditor = \"E\"\nsize = [400, 200]").unwrap().unwrap();
+        let on = view("[view]\nbackend = \"gpu\"\neditor = \"E\"\nsize = [400, 200]")
+            .unwrap()
+            .unwrap();
         assert!(generate(&on, "P").1.contains("gpu_view::preload(created)"));
-        let off = view("[view]\nbackend = \"gpu\"\neditor = \"E\"\nsize = [400, 200]\npreload = false").unwrap().unwrap();
+        let off =
+            view("[view]\nbackend = \"gpu\"\neditor = \"E\"\nsize = [400, 200]\npreload = false")
+                .unwrap()
+                .unwrap();
         assert!(!generate(&off, "P").1.contains("preload_view"));
         assert!(view("[view]\nbackend = \"gpu\"\neditor = \"E\"\nsize = [400, 200]\nbackground = \"#000000\"").is_err());
     }
 
     #[test]
     fn keep_aspect_needs_a_resizable_view() {
-        let v = view("[view]
+        let v = view(
+            "[view]
 backend = \"gpu\"
 editor = \"E\"
 size = [400, 200]
 resizable = true
-keep_aspect = true").unwrap().unwrap();
+keep_aspect = true",
+        )
+        .unwrap()
+        .unwrap();
         assert!(v.keep_aspect);
-        assert!(generate(&v, "P").1.contains("const VIEW_KEEP_ASPECT: bool = true;"));
-        let free = view("[view]
+        assert!(
+            generate(&v, "P")
+                .1
+                .contains("const VIEW_KEEP_ASPECT: bool = true;")
+        );
+        let free = view(
+            "[view]
 backend = \"gpu\"
 editor = \"E\"
 size = [400, 200]
-resizable = true").unwrap().unwrap();
+resizable = true",
+        )
+        .unwrap()
+        .unwrap();
         assert!(!generate(&free, "P").1.contains("VIEW_KEEP_ASPECT"));
-        assert!(view("[view]
+        assert!(
+            view(
+                "[view]
 backend = \"gpu\"
 editor = \"E\"
 size = [400, 200]
-keep_aspect = true").err().unwrap().contains("resizable"));
-        assert!(view("[view]
+keep_aspect = true"
+            )
+            .err()
+            .unwrap()
+            .contains("resizable")
+        );
+        assert!(
+            view(
+                "[view]
 backend = \"gpu\"
 editor = \"E\"
 size = [400, 200]
 resizable = true
-keep_aspect = 1").is_err());
+keep_aspect = 1"
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -298,12 +431,23 @@ keep_aspect = 1").is_err());
             preload: true,
         };
         let (items, method) = generate(&v, "P");
-        assert!(items.contains("Some([1, 2, 3])") && items.contains("const PRELOAD: bool = true;"), "{items}");
+        assert!(
+            items.contains("Some([1, 2, 3])") && items.contains("const PRELOAD: bool = true;"),
+            "{items}"
+        );
         assert!(method.contains("fn preload_view"), "{method}");
         // Off, or with the editor in its own process: nothing starts early.
-        let v = View { preload: false, background: None, ..v };
+        let v = View {
+            preload: false,
+            background: None,
+            ..v
+        };
         assert!(!generate(&v, "P").1.contains("preload_view"));
-        let v = View { preload: true, process: true, ..v };
+        let v = View {
+            preload: true,
+            process: true,
+            ..v
+        };
         assert!(!generate(&v, "P").1.contains("preload_view"));
     }
 }

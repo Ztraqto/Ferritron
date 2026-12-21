@@ -34,11 +34,21 @@ mod tests {
             match e.kind {
                 EVENT_NOTE_ON | EVENT_NOTE_OFF => {
                     let n = e.data.note;
-                    [n.note_id as i64, n.channel as i64, n.key as i64, n.velocity.to_bits() as i64]
+                    [
+                        n.note_id as i64,
+                        n.channel as i64,
+                        n.key as i64,
+                        n.velocity.to_bits() as i64,
+                    ]
                 }
                 EVENT_MIDI => {
                     let m = e.data.midi;
-                    [m.status as i64, m.channel as i64, m.data1 as i64, m.data2 as i64]
+                    [
+                        m.status as i64,
+                        m.channel as i64,
+                        m.data1 as i64,
+                        m.data2 as i64,
+                    ]
                 }
                 _ => {
                     let p = e.data.param;
@@ -67,7 +77,13 @@ mod tests {
             for b1 in (0..=255u8).step_by(3) {
                 for b2 in 0..=255u8 {
                     let rust = Event::from_midi(7, [b0, b1, b2]);
-                    for (lang, f) in [("C", c::from_midi as unsafe extern "C" fn(_, _, _, _, _) -> _), ("C++", cpp::from_midi)] {
+                    for (lang, f) in [
+                        (
+                            "C",
+                            c::from_midi as unsafe extern "C" fn(_, _, _, _, _) -> _,
+                        ),
+                        ("C++", cpp::from_midi),
+                    ] {
                         let mut out = blank();
                         let ok = unsafe { f(7, b0, b1, b2, &mut out) };
                         assert_eq!(ok, rust.is_some(), "{lang} {b0:02x} {b1:02x} {b2:02x}");
@@ -94,7 +110,10 @@ mod tests {
         }
         for e in &events {
             let rust = e.to_midi();
-            for (lang, f) in [("C", c::to_midi as unsafe extern "C" fn(_, _, _) -> _), ("C++", cpp::to_midi)] {
+            for (lang, f) in [
+                ("C", c::to_midi as unsafe extern "C" fn(_, _, _) -> _),
+                ("C++", cpp::to_midi),
+            ] {
                 let (mut out, mut len) = ([0u8; 3], 0u32);
                 let ok = unsafe { f(e, out.as_mut_ptr(), &mut len) };
                 assert_eq!(ok, rust.is_some(), "{lang} kind {}", e.kind);
@@ -120,27 +139,57 @@ mod tests {
         };
         for n in [0usize, 1, 2, 3, 17, 64, 300] {
             // Offsets with many ties; the id records the original order.
-            let events: Vec<Event> = (0..n).map(|i| Event::param(next() % 8, i as u32, 0.0)).collect();
+            let events: Vec<Event> = (0..n)
+                .map(|i| Event::param(next() % 8, i as u32, 0.0))
+                .collect();
             let mut rust = events.clone();
             sort_events(&mut rust, &mut vec![blank(); n]);
-            for f in [c::sort_events as unsafe extern "C" fn(_, _, _), cpp::sort_events] {
+            for f in [
+                c::sort_events as unsafe extern "C" fn(_, _, _),
+                cpp::sort_events,
+            ] {
                 let mut ours = events.clone();
                 unsafe { f(ours.as_mut_ptr(), vec![blank(); n].as_mut_ptr(), n as u32) };
-                let ids = |v: &[Event]| v.iter().map(|e| (e.offset, unsafe { e.data.param.id })).collect::<Vec<_>>();
+                let ids = |v: &[Event]| {
+                    v.iter()
+                        .map(|e| (e.offset, unsafe { e.data.param.id }))
+                        .collect::<Vec<_>>()
+                };
                 assert_eq!(ids(&ours), ids(&rust), "n = {n}");
             }
-            let offsets: Vec<_> = rust.iter().map(|e| (e.offset, unsafe { e.data.param.id })).collect();
-            assert!(offsets.windows(2).all(|w| w[0] <= w[1]), "sorted and stable");
+            let offsets: Vec<_> = rust
+                .iter()
+                .map(|e| (e.offset, unsafe { e.data.param.id }))
+                .collect();
+            assert!(
+                offsets.windows(2).all(|w| w[0] <= w[1]),
+                "sorted and stable"
+            );
         }
     }
 
     #[test]
     fn quiet_matches_the_cores_level() {
         let reference = |s: &[f32]| s.iter().all(|x| x.is_nan() || x.abs() <= 1e-6);
-        let cases: [&[f32]; 7] = [&[], &[0.0; 64], &[1e-6, -1e-6], &[1.1e-6], &[f32::NAN, 0.0], &[f32::INFINITY], &[1e-40, -0.0, 0.5]];
+        let cases: [&[f32]; 7] = [
+            &[],
+            &[0.0; 64],
+            &[1e-6, -1e-6],
+            &[1.1e-6],
+            &[f32::NAN, 0.0],
+            &[f32::INFINITY],
+            &[1e-40, -0.0, 0.5],
+        ];
         for s in cases {
-            for f in [c::is_quiet as unsafe extern "C" fn(_, _) -> _, cpp::is_quiet] {
-                assert_eq!(unsafe { f(s.as_ptr(), s.len() as u32) }, reference(s), "{s:?}");
+            for f in [
+                c::is_quiet as unsafe extern "C" fn(_, _) -> _,
+                cpp::is_quiet,
+            ] {
+                assert_eq!(
+                    unsafe { f(s.as_ptr(), s.len() as u32) },
+                    reference(s),
+                    "{s:?}"
+                );
             }
         }
     }

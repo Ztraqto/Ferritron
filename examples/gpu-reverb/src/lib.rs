@@ -49,22 +49,35 @@ impl Process for GpuReverb {
         };
         let mut graph = Graph::new(CHANNELS, CHANNELS);
         let dry = graph.add(Gain::new(CHANNELS, 1.0));
-        let wiring = graph.connect_all(Graph::INPUT, dry).and_then(|_| graph.connect_all(dry, Graph::OUTPUT));
+        let wiring = graph
+            .connect_all(Graph::INPUT, dry)
+            .and_then(|_| graph.connect_all(dry, Graph::OUTPUT));
         self.wet.clear();
         for ch in 0..CHANNELS {
             // Built once per process and shared by every instance (and on
             // the GPU, its spectra are shared by every convolver).
             let seed = 0x1234_5678 + ch as u32;
-            let ir = ferritron::share::cached(&format!("gpu-reverb/ir/{rate}/{seed}"), || impulse_response(rate, seed));
-            let Ok(conv) = ConvolverNode::new(&ir, &node) else { break };
+            let ir = ferritron::share::cached(&format!("gpu-reverb/ir/{rate}/{seed}"), || {
+                impulse_response(rate, seed)
+            });
+            let Ok(conv) = ConvolverNode::new(&ir, &node) else {
+                break;
+            };
             let conv = graph.add(conv);
             let wet = graph.add(Gain::new(1, 0.0));
-            graph.connect(Graph::INPUT, ch, conv, 0).expect("valid channels");
+            graph
+                .connect(Graph::INPUT, ch, conv, 0)
+                .expect("valid channels");
             graph.connect(conv, 0, wet, 0).expect("valid channels");
-            graph.connect(wet, 0, Graph::OUTPUT, ch).expect("valid channels");
+            graph
+                .connect(wet, 0, Graph::OUTPUT, ch)
+                .expect("valid channels");
             self.wet.push(wet);
         }
-        self.graph = wiring.and_then(|_| graph.prepare(setup.max_block_size)).ok().map(|_| graph);
+        self.graph = wiring
+            .and_then(|_| graph.prepare(setup.max_block_size))
+            .ok()
+            .map(|_| graph);
         self.dry = Some(dry);
         self.inputs = vec![vec![0.0; setup.max_block_size]; CHANNELS];
         self.outputs = vec![vec![0.0; setup.max_block_size]; CHANNELS];
@@ -77,7 +90,9 @@ impl Process for GpuReverb {
     }
 
     fn process(&mut self, ctx: &mut Context) {
-        let (Some(graph), Some(dry)) = (self.graph.as_mut(), self.dry) else { return };
+        let (Some(graph), Some(dry)) = (self.graph.as_mut(), self.dry) else {
+            return;
+        };
         let mix = ctx.params().mix.value() / 100.0;
         // Without convolvers, the dry path passes everything.
         let dry_gain = if self.wet.is_empty() { 1.0 } else { 1.0 - mix };
@@ -98,10 +113,14 @@ impl Process for GpuReverb {
             }
         }
         let ins: [&[f32]; CHANNELS] = std::array::from_fn(|c| &self.inputs[c][..n]);
-        let [left, right] = &mut self.outputs[..] else { return };
+        let [left, right] = &mut self.outputs[..] else {
+            return;
+        };
         graph.process(&ins, &mut [&mut left[..n], &mut right[..n]]);
         for ch in 0..channels {
-            ctx.io().channel_mut(ch).copy_from_slice(&self.outputs[ch][..n]);
+            ctx.io()
+                .channel_mut(ch)
+                .copy_from_slice(&self.outputs[ch][..n]);
         }
     }
 }
@@ -140,7 +159,10 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(energy_late > 1e-6, "no reverb tail after 0.5 s (energy {energy_late})");
+        assert!(
+            energy_late > 1e-6,
+            "no reverb tail after 0.5 s (energy {energy_late})"
+        );
     }
 
     /// Renders an impulse as fast as possible; returns the output.
@@ -168,10 +190,20 @@ mod tests {
         // run; in real-time mode, a fast bounce would lose most of the tail.
         let offline = bounce(Harness::offline(48_000.0, 256));
         let late: f32 = offline[48_000..].iter().map(|s| s * s).sum();
-        assert!(late > 1e-6, "the tail is missing from the bounce (energy {late})");
+        assert!(
+            late > 1e-6,
+            "the tail is missing from the bounce (energy {late})"
+        );
         let ir = impulse_response(48_000.0, 0x1234_5678);
-        let worst = offline.iter().zip(&ir).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-        assert!(worst < 1e-5, "the bounce is the impulse response (largest difference {worst})");
+        let worst = offline
+            .iter()
+            .zip(&ir)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            worst < 1e-5,
+            "the bounce is the impulse response (largest difference {worst})"
+        );
     }
 }
 
@@ -179,6 +211,9 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn loads_state_saved_by_1_4_0() {
-    let n = ferritron::testing::check_fixture::<GpuReverb>(include_str!("../../../tests/fixtures/1.4.0/gpu-reverb.json")).unwrap_or_else(|e| panic!("{e}"));
+    let n = ferritron::testing::check_fixture::<GpuReverb>(include_str!(
+        "../../../tests/fixtures/1.4.0/gpu-reverb.json"
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
     assert!(n > 0);
 }

@@ -47,8 +47,13 @@ pub fn load(file_name: &str) -> Option<&'static PluginApi> {
 /// The companion's own table (for `guarded_process`).
 static ORIGINAL: OnceLock<usize> = OnceLock::new();
 
-unsafe extern "C" fn guarded_process(instance: *mut c_void, data: *const crate::abi::ProcessData) -> crate::abi::ProcessResult {
-    let Some(&api) = ORIGINAL.get() else { return crate::abi::ProcessResult::default() };
+unsafe extern "C" fn guarded_process(
+    instance: *mut c_void,
+    data: *const crate::abi::ProcessData,
+) -> crate::abi::ProcessResult {
+    let Some(&api) = ORIGINAL.get() else {
+        return crate::abi::ProcessResult::default();
+    };
     // SAFETY: the companion is never unloaded.
     let api = unsafe { &*(api as *const PluginApi) };
     let _denormals = crate::abi::DenormalGuard::new();
@@ -56,16 +61,25 @@ unsafe extern "C" fn guarded_process(instance: *mut c_void, data: *const crate::
 }
 
 fn try_load(file_name: &str) -> Result<&'static PluginApi, String> {
-    let path = sys::module_dir().ok_or("cannot find the plugin binary's folder")?.join(file_name);
+    let path = sys::module_dir()
+        .ok_or("cannot find the plugin binary's folder")?
+        .join(file_name);
     let handle = sys::open(&path)?;
     let entry = sys::symbol(handle, c"ferritron_plugin_entry");
     if entry.is_null() {
-        return Err(format!("{} does not export ferritron_plugin_entry", path.display()));
+        return Err(format!(
+            "{} does not export ferritron_plugin_entry",
+            path.display()
+        ));
     }
     let entry: unsafe extern "C" fn() -> *const PluginApi = unsafe { std::mem::transmute(entry) };
-    let api = unsafe { entry().as_ref() }.ok_or_else(|| format!("{}: ferritron_plugin_entry returned null", path.display()))?;
+    let api = unsafe { entry().as_ref() }
+        .ok_or_else(|| format!("{}: ferritron_plugin_entry returned null", path.display()))?;
     if api.abi_version != ABI_VERSION || (api.struct_size as usize) < size_of::<PluginApi>() {
-        return Err(format!("{} was built for another Ferritron ABI version", path.display()));
+        return Err(format!(
+            "{} was built for another Ferritron ABI version",
+            path.display()
+        ));
     }
     Ok(api)
 }
@@ -106,7 +120,8 @@ mod sys {
             return None;
         }
         let mut buf = vec![0u16; 32_768];
-        let len = unsafe { GetModuleFileNameW(module, buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        let len =
+            unsafe { GetModuleFileNameW(module, buf.as_mut_ptr(), buf.len() as u32) } as usize;
         let path = PathBuf::from(std::ffi::OsString::from_wide(buf.get(..len)?));
         path.parent().map(PathBuf::from)
     }
@@ -115,7 +130,11 @@ mod sys {
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         let handle = unsafe { LoadLibraryW(wide.as_ptr()) };
         if handle.is_null() {
-            return Err(format!("cannot load {}: {}", path.display(), std::io::Error::last_os_error()));
+            return Err(format!(
+                "cannot load {}: {}",
+                path.display(),
+                std::io::Error::last_os_error()
+            ));
         }
         Ok(handle)
     }
@@ -149,20 +168,32 @@ mod sys {
     const RTLD_NOW: c_int = 2;
 
     pub fn module_dir() -> Option<PathBuf> {
-        let mut info = DlInfo { fname: std::ptr::null(), fbase: std::ptr::null_mut(), sname: std::ptr::null(), saddr: std::ptr::null_mut() };
+        let mut info = DlInfo {
+            fname: std::ptr::null(),
+            fbase: std::ptr::null_mut(),
+            sname: std::ptr::null(),
+            saddr: std::ptr::null_mut(),
+        };
         if unsafe { dladdr(module_dir as *const c_void, &mut info) } == 0 || info.fname.is_null() {
             return None;
         }
-        let path = PathBuf::from(std::ffi::OsStr::from_bytes(unsafe { CStr::from_ptr(info.fname) }.to_bytes()));
+        let path = PathBuf::from(std::ffi::OsStr::from_bytes(
+            unsafe { CStr::from_ptr(info.fname) }.to_bytes(),
+        ));
         path.parent().map(PathBuf::from)
     }
 
     pub fn open(path: &std::path::Path) -> Result<*mut c_void, String> {
-        let c = CString::new(path.as_os_str().as_bytes()).map_err(|_| "path contains NUL".to_string())?;
+        let c = CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| "path contains NUL".to_string())?;
         let handle = unsafe { dlopen(c.as_ptr(), RTLD_NOW) };
         if handle.is_null() {
             let error = unsafe { dlerror() };
-            let error = if error.is_null() { "unknown error".into() } else { unsafe { CStr::from_ptr(error) }.to_string_lossy() };
+            let error = if error.is_null() {
+                "unknown error".into()
+            } else {
+                unsafe { CStr::from_ptr(error) }.to_string_lossy()
+            };
             return Err(format!("cannot load {}: {error}", path.display()));
         }
         Ok(handle)

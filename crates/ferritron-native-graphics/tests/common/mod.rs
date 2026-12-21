@@ -44,10 +44,30 @@ pub fn scene_shapes() -> Scene {
     s.fill_ellipse(Point::new(85.0, 75.0), 28.0, 16.0, BLUE);
     s.fill_circle(Point::new(140.3, 75.7), 15.0, Color::WHITE.with_alpha(0.5));
     s.fill_circle(Point::new(150.3, 75.7), 15.0, RED.with_alpha(0.5));
-    s.stroke_line(Point::new(185.0, 60.0), Point::new(240.0, 60.0), &Stroke::width(8.0), FG);
-    s.stroke_line(Point::new(185.0, 76.0), Point::new(240.0, 76.0), &Stroke::width(8.0).with_cap(Cap::Square), ACCENT);
-    s.stroke_line(Point::new(185.0, 92.0), Point::new(240.0, 92.0), &Stroke::width(8.0).with_cap(Cap::Round), BLUE);
-    s.stroke_line(Point::new(185.0, 100.0), Point::new(240.0, 112.0), &Stroke::width(1.0), RED);
+    s.stroke_line(
+        Point::new(185.0, 60.0),
+        Point::new(240.0, 60.0),
+        &Stroke::width(8.0),
+        FG,
+    );
+    s.stroke_line(
+        Point::new(185.0, 76.0),
+        Point::new(240.0, 76.0),
+        &Stroke::width(8.0).with_cap(Cap::Square),
+        ACCENT,
+    );
+    s.stroke_line(
+        Point::new(185.0, 92.0),
+        Point::new(240.0, 92.0),
+        &Stroke::width(8.0).with_cap(Cap::Round),
+        BLUE,
+    );
+    s.stroke_line(
+        Point::new(185.0, 100.0),
+        Point::new(240.0, 112.0),
+        &Stroke::width(1.0),
+        RED,
+    );
     let mut pts = Vec::new();
     for i in 0..40 {
         let x = 10.0 + i as f32 * 5.0;
@@ -55,7 +75,12 @@ pub fn scene_shapes() -> Scene {
         pts.push(Point::new(x, y));
     }
     s.stroke_polyline(&pts, &Stroke::width(2.0).with_cap(Cap::Round), FG);
-    s.stroke_line(Point::new(10.0, 180.0), Point::new(240.0, 180.0), &Stroke::width(2.0).with_dash(Dash::new(8.0, 4.0)), ACCENT);
+    s.stroke_line(
+        Point::new(10.0, 180.0),
+        Point::new(240.0, 180.0),
+        &Stroke::width(2.0).with_dash(Dash::new(8.0, 4.0)),
+        ACCENT,
+    );
     s
 }
 
@@ -83,7 +108,11 @@ pub fn scene_paths() -> Scene {
     // curves
     let mut p = Path::new();
     p.move_to(Point::new(160.0, 70.0));
-    p.cubic_to(Point::new(170.0, 0.0), Point::new(210.0, 0.0), Point::new(220.0, 40.0));
+    p.cubic_to(
+        Point::new(170.0, 0.0),
+        Point::new(210.0, 0.0),
+        Point::new(220.0, 40.0),
+    );
     p.quad_to(Point::new(230.0, 70.0), Point::new(240.0, 20.0));
     p.line_to(Point::new(240.0, 70.0));
     p.close();
@@ -101,15 +130,46 @@ pub fn scene_paths() -> Scene {
         p.line_to(Point::new(x + 40.0, 150.0));
         p
     };
-    s.stroke_path(&zig(80.0), &Stroke::width(10.0).with_join(Join::Miter), ACCENT);
-    s.stroke_path(&zig(130.0), &Stroke::width(10.0).with_join(Join::Round).with_cap(Cap::Round), BLUE);
-    s.stroke_path(&zig(180.0), &Stroke::width(10.0).with_join(Join::Bevel).with_cap(Cap::Square), RED);
+    s.stroke_path(
+        &zig(80.0),
+        &Stroke::width(10.0).with_join(Join::Miter),
+        ACCENT,
+    );
+    s.stroke_path(
+        &zig(130.0),
+        &Stroke::width(10.0)
+            .with_join(Join::Round)
+            .with_cap(Cap::Round),
+        BLUE,
+    );
+    s.stroke_path(
+        &zig(180.0),
+        &Stroke::width(10.0)
+            .with_join(Join::Bevel)
+            .with_cap(Cap::Square),
+        RED,
+    );
     // dashed curve and closed outline
     let mut c = Path::new();
     c.move_to(Point::new(10.0, 185.0));
-    c.cubic_to(Point::new(60.0, 150.0), Point::new(110.0, 215.0), Point::new(160.0, 180.0));
-    s.stroke_path(&c, &Stroke::width(3.0).with_dash(Dash::new(10.0, 5.0)).with_cap(Cap::Round), FG);
-    s.stroke_round_rect(Rect::new(176.0, 160.0, 70.0, 26.0), 8.0, &Stroke::width(3.0), ACCENT);
+    c.cubic_to(
+        Point::new(60.0, 150.0),
+        Point::new(110.0, 215.0),
+        Point::new(160.0, 180.0),
+    );
+    s.stroke_path(
+        &c,
+        &Stroke::width(3.0)
+            .with_dash(Dash::new(10.0, 5.0))
+            .with_cap(Cap::Round),
+        FG,
+    );
+    s.stroke_round_rect(
+        Rect::new(176.0, 160.0, 70.0, 26.0),
+        8.0,
+        &Stroke::width(3.0),
+        ACCENT,
+    );
     s
 }
 
@@ -118,29 +178,72 @@ pub fn scene_paints() -> Scene {
     let mut s = Scene::new();
     s.fill_rect(Rect::new(0.0, 0.0, W as f32, H as f32), BG);
     let stops = Stops::new(&[(0.0, ACCENT), (0.5, RED), (1.0, BLUE)]);
-    s.fill_rect(Rect::new(10.0, 10.0, 110.0, 30.0), Paint::Linear { start: Point::new(10.0, 0.0), end: Point::new(120.0, 0.0), stops });
+    s.fill_rect(
+        Rect::new(10.0, 10.0, 110.0, 30.0),
+        Paint::Linear {
+            start: Point::new(10.0, 0.0),
+            end: Point::new(120.0, 0.0),
+            stops,
+        },
+    );
     s.fill_round_rect(
         Rect::new(130.0, 10.0, 110.0, 30.0),
         10.0,
-        Paint::Linear { start: Point::new(130.0, 10.0), end: Point::new(240.0, 40.0), stops: Stops::two(Color::WHITE, Color::hex(0x3a86ff).with_alpha(0.3)) },
+        Paint::Linear {
+            start: Point::new(130.0, 10.0),
+            end: Point::new(240.0, 40.0),
+            stops: Stops::two(Color::WHITE, Color::hex(0x3a86ff).with_alpha(0.3)),
+        },
     );
     s.fill_circle(
         Point::new(40.0, 85.0),
         28.0,
-        Paint::Radial { center: Point::new(32.0, 77.0), radius: 36.0, stops: Stops::two(Color::WHITE, Color::hex(0x7209b7)) },
+        Paint::Radial {
+            center: Point::new(32.0, 77.0),
+            radius: 36.0,
+            stops: Stops::two(Color::WHITE, Color::hex(0x7209b7)),
+        },
     );
     // images: stretched (bilinear and nearest) and as a paint on a circle
     s.image(ImageId(0), Rect::new(85.0, 55.0, 60.0, 60.0));
-    s.image_sampled(ImageId(0), Rect::new(155.0, 55.0, 40.0, 40.0), Sampling::Nearest);
+    s.image_sampled(
+        ImageId(0),
+        Rect::new(155.0, 55.0, 40.0, 40.0),
+        Sampling::Nearest,
+    );
     s.fill_circle(
         Point::new(222.0, 80.0),
         20.0,
-        Paint::Image { image: ImageId(0), transform: Affine::scale(5.0, 5.0).then(&Affine::translate(202.0, 60.0)), sampling: Sampling::Nearest },
+        Paint::Image {
+            image: ImageId(0),
+            transform: Affine::scale(5.0, 5.0).then(&Affine::translate(202.0, 60.0)),
+            sampling: Sampling::Nearest,
+        },
     );
     // shadows
-    s.shadow(Rect::new(20.0, 130.0, 60.0, 40.0), 8.0, ShadowStyle { blur: 16.0, offset: Point::new(0.0, 4.0), color: Color::BLACK.with_alpha(0.7) });
-    s.fill_round_rect(Rect::new(20.0, 130.0, 60.0, 40.0), 8.0, Color::hex(0x3d4455));
-    s.shadow(Rect::new(110.0, 135.0, 30.0, 30.0), 15.0, ShadowStyle { blur: 10.0, offset: Point::new(3.0, 3.0), color: ACCENT.with_alpha(0.9) });
+    s.shadow(
+        Rect::new(20.0, 130.0, 60.0, 40.0),
+        8.0,
+        ShadowStyle {
+            blur: 16.0,
+            offset: Point::new(0.0, 4.0),
+            color: Color::BLACK.with_alpha(0.7),
+        },
+    );
+    s.fill_round_rect(
+        Rect::new(20.0, 130.0, 60.0, 40.0),
+        8.0,
+        Color::hex(0x3d4455),
+    );
+    s.shadow(
+        Rect::new(110.0, 135.0, 30.0, 30.0),
+        15.0,
+        ShadowStyle {
+            blur: 10.0,
+            offset: Point::new(3.0, 3.0),
+            color: ACCENT.with_alpha(0.9),
+        },
+    );
     s.fill_circle(Point::new(125.0, 150.0), 15.0, FG);
     s
 }
@@ -175,13 +278,22 @@ pub fn scene_state() -> Scene {
     s.push_clip_path(&star, FillRule::NonZero);
     s.fill_rect(
         Rect::new(160.0, 0.0, 80.0, 70.0),
-        Paint::Linear { start: Point::new(160.0, 0.0), end: Point::new(240.0, 70.0), stops: Stops::two(RED, BLUE) },
+        Paint::Linear {
+            start: Point::new(160.0, 0.0),
+            end: Point::new(240.0, 70.0),
+            stops: Stops::two(RED, BLUE),
+        },
     );
     s.pop_clip();
     // transform: rotated rounded rect, and a rotated clip
     s.push_transform(Affine::rotate(0.5).then(&Affine::translate(60.0, 110.0)));
     s.fill_round_rect(Rect::new(-30.0, -20.0, 60.0, 40.0), 6.0, ACCENT);
-    s.stroke_line(Point::new(-30.0, 0.0), Point::new(30.0, 0.0), &Stroke::width(2.0), BG);
+    s.stroke_line(
+        Point::new(-30.0, 0.0),
+        Point::new(30.0, 0.0),
+        &Stroke::width(2.0),
+        BG,
+    );
     s.pop_transform();
     s.push_transform(Affine::rotate(-0.3).then(&Affine::translate(130.0, 120.0)));
     s.push_clip_rect(Rect::new(-25.0, -20.0, 50.0, 40.0));
@@ -199,7 +311,12 @@ pub fn scene_state() -> Scene {
         s.layer(LayerId(1), (60.0, 30.0), 1, |l| {
             l.fill_round_rect(Rect::new(0.0, 0.0, 60.0, 30.0), 6.0, Color::hex(0x3d4455));
             l.fill_circle(Point::new(15.0, 15.0), 8.0, ACCENT);
-            l.stroke_line(Point::new(30.0, 15.0), Point::new(52.0, 15.0), &Stroke::width(3.0).with_cap(Cap::Round), FG);
+            l.stroke_line(
+                Point::new(30.0, 15.0),
+                Point::new(52.0, 15.0),
+                &Stroke::width(3.0).with_cap(Cap::Round),
+                FG,
+            );
         });
         s.pop_transform();
         let _ = i;
@@ -208,12 +325,18 @@ pub fn scene_state() -> Scene {
 }
 
 fn reference_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("reference")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("reference")
 }
 
 /// Largest per-channel difference and the mean absolute difference between two images.
 pub fn diff(a: &RgbaImage, b: &RgbaImage) -> (u8, f64) {
-    assert_eq!((a.width, a.height), (b.width, b.height), "image sizes differ");
+    assert_eq!(
+        (a.width, a.height),
+        (b.width, b.height),
+        "image sizes differ"
+    );
     let mut max = 0u8;
     let mut sum = 0u64;
     for (x, y) in a.data.iter().zip(&b.data) {
@@ -233,13 +356,20 @@ pub fn check_reference(name: &str, img: &RgbaImage, max_allowed: u8, mean_allowe
         img.save_png(&path).unwrap();
         return;
     }
-    let reference = RgbaImage::load_png(&path)
-        .unwrap_or_else(|e| panic!("missing reference picture {} ({e}); run once with FNG_UPDATE_REFERENCE=1", path.display()));
+    let reference = RgbaImage::load_png(&path).unwrap_or_else(|e| {
+        panic!(
+            "missing reference picture {} ({e}); run once with FNG_UPDATE_REFERENCE=1",
+            path.display()
+        )
+    });
     let (max, mean) = diff(img, &reference);
     if max > max_allowed || mean > mean_allowed {
         let out = std::env::temp_dir().join(format!("fng-actual-{name}.png"));
         let _ = img.save_png(&out);
-        panic!("{name}: differs from the reference (max {max} > {max_allowed} or mean {mean:.4} > {mean_allowed}); actual saved to {}", out.display());
+        panic!(
+            "{name}: differs from the reference (max {max} > {max_allowed} or mean {mean:.4} > {mean_allowed}); actual saved to {}",
+            out.display()
+        );
     }
 }
 
@@ -254,7 +384,11 @@ pub fn scene_backdrop() -> Scene {
     }
     s.fill_circle(Point::new(70.0, 90.0), 30.0, BLUE);
     s.backdrop_blur(Rect::new(20.0, 30.0, 140.0, 110.0), 14.0, 12.0);
-    s.fill_round_rect(Rect::new(60.0, 70.0, 60.0, 40.0), 8.0, Color::BLACK.with_alpha(0.4));
+    s.fill_round_rect(
+        Rect::new(60.0, 70.0, 60.0, 40.0),
+        8.0,
+        Color::BLACK.with_alpha(0.4),
+    );
     s.push_transform(Affine::translate(180.0, 120.0).then(&Affine::scale(1.0, 1.0)));
     s.backdrop_blur(Rect::new(0.0, 0.0, 70.0, 60.0), 0.0, 40.0);
     s.pop_transform();

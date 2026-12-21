@@ -10,7 +10,9 @@ pub fn exported_names(path: &Path) -> Result<Vec<String>, String> {
         parse_wasm(&data)
     } else if data.starts_with(b"\x7fELF") {
         parse_elf(&data)
-    } else if data.starts_with(&[0xcf, 0xfa, 0xed, 0xfe]) || data.starts_with(&[0xca, 0xfe, 0xba, 0xbe]) {
+    } else if data.starts_with(&[0xcf, 0xfa, 0xed, 0xfe])
+        || data.starts_with(&[0xca, 0xfe, 0xba, 0xbe])
+    {
         parse_macho(&data)
     } else {
         parse(&data)
@@ -76,15 +78,31 @@ fn parse_elf(d: &[u8]) -> Option<Vec<String>> {
     if *d.get(4)? != ELFCLASS64 || *d.get(5)? != 1 {
         return None;
     }
-    let (shoff, shentsize, shnum) = (u64_at(d, 0x28)? as usize, u16_at(d, 0x3a)? as usize, u16_at(d, 0x3c)? as usize);
+    let (shoff, shentsize, shnum) = (
+        u64_at(d, 0x28)? as usize,
+        u16_at(d, 0x3a)? as usize,
+        u16_at(d, 0x3c)? as usize,
+    );
     let section = |i: usize| shoff + i * shentsize;
-    let dynsym = (0..shnum).map(section).find(|&h| u32_at(d, h + 4) == Some(SHT_DYNSYM))?;
+    let dynsym = (0..shnum)
+        .map(section)
+        .find(|&h| u32_at(d, h + 4) == Some(SHT_DYNSYM))?;
     let strtab = section(u32_at(d, dynsym + 0x28)? as usize);
-    let (strings, symbols) = (u64_at(d, strtab + 0x18)? as usize, u64_at(d, dynsym + 0x18)? as usize);
-    let (size, entry) = (u64_at(d, dynsym + 0x20)? as usize, u64_at(d, dynsym + 0x38)?.max(1) as usize);
+    let (strings, symbols) = (
+        u64_at(d, strtab + 0x18)? as usize,
+        u64_at(d, dynsym + 0x18)? as usize,
+    );
+    let (size, entry) = (
+        u64_at(d, dynsym + 0x20)? as usize,
+        u64_at(d, dynsym + 0x38)?.max(1) as usize,
+    );
     let mut names = Vec::new();
     for sym in (symbols..symbols + size).step_by(entry) {
-        let (name, info, shndx) = (u32_at(d, sym)? as usize, *d.get(sym + 4)?, u16_at(d, sym + 6)?);
+        let (name, info, shndx) = (
+            u32_at(d, sym)? as usize,
+            *d.get(sym + 4)?,
+            u16_at(d, sym + 6)?,
+        );
         // Defined (section index not 0), global or weak.
         if shndx != 0 && matches!(info >> 4, 1 | 2) {
             let start = strings + name;
@@ -127,7 +145,11 @@ fn parse_macho(d: &[u8]) -> Option<Vec<String>> {
     for _ in 0..commands {
         let (cmd, size) = (u32_at(image, at)?, u32_at(image, at + 4)? as usize);
         if cmd == LC_SYMTAB {
-            let (symoff, nsyms, stroff) = (u32_at(image, at + 8)? as usize, u32_at(image, at + 12)? as usize, u32_at(image, at + 16)? as usize);
+            let (symoff, nsyms, stroff) = (
+                u32_at(image, at + 8)? as usize,
+                u32_at(image, at + 12)? as usize,
+                u32_at(image, at + 16)? as usize,
+            );
             let mut names = Vec::new();
             for i in 0..nsyms {
                 let sym = symoff + i * 16; // nlist_64
@@ -235,12 +257,19 @@ mod tests {
         // A universal binary whose first slice is the image.
         let image = macho();
         let mut fat = Vec::new();
-        for v in [0xcafe_babeu32, 1, 0x0100_000c, 0, 4096, image.len() as u32, 12] {
+        for v in [
+            0xcafe_babeu32,
+            1,
+            0x0100_000c,
+            0,
+            4096,
+            image.len() as u32,
+            12,
+        ] {
             fat.extend_from_slice(&v.to_be_bytes());
         }
         fat.resize(4096, 0);
         fat.extend(image);
         assert_eq!(parse_macho(&fat), Some(vec!["clap_entry".to_string()]));
     }
-
 }

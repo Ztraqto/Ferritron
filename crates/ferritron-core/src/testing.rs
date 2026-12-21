@@ -18,9 +18,9 @@ use crate::{ParamSet, Process};
 use std::ffi::c_void;
 use std::marker::PhantomData;
 
+pub use crate::abi::MemoryReport;
 #[cfg(feature = "alloc-check")]
 pub use crate::alloc_check::AllocGuard;
-pub use crate::abi::MemoryReport;
 
 /// How parameter changes reach `process` ([`Harness::set_automation_mode`]; the
 /// project file's `[process] automation`).
@@ -83,11 +83,17 @@ pub fn check_latency<P: Process + PluginMeta>() -> Result<Option<LatencyMeasurem
             Ok(None)
         }
         Some(m) => {
-            println!("FERRITRON-CHECK latency measured={} reported={}", m.measured, m.reported);
+            println!(
+                "FERRITRON-CHECK latency measured={} reported={}",
+                m.measured, m.reported
+            );
             if m.matches() {
                 Ok(Some(m))
             } else {
-                Err(format!("the plugin reports a latency of {} samples but delays by {} samples", m.reported, m.measured))
+                Err(format!(
+                    "the plugin reports a latency of {} samples but delays by {} samples",
+                    m.reported, m.measured
+                ))
             }
         }
     }
@@ -133,13 +139,34 @@ impl<P: Process + PluginMeta> Harness<P> {
 
     fn with_mode(sample_rate: f64, max_block_size: usize, offline: bool) -> Self {
         let instance = unsafe { abi::create::<P>() };
-        assert!(!instance.is_null(), "creating the plugin failed (it panicked in Default)");
-        let render = unsafe { abi::get_extension::<P>(abi::EXT_RENDER.as_ptr()) } as *const abi::RenderApi;
+        assert!(
+            !instance.is_null(),
+            "creating the plugin failed (it panicked in Default)"
+        );
+        let render =
+            unsafe { abi::get_extension::<P>(abi::EXT_RENDER.as_ptr()) } as *const abi::RenderApi;
         if let Some(render) = unsafe { render.as_ref() } {
             unsafe { (render.set_offline)(instance, offline) };
         }
         unsafe { abi::activate::<P>(instance, sample_rate, max_block_size as u32) };
-        Self { instance, events: Vec::new(), audio_allocs: 0, out_events: Vec::new(), out_buffer: vec![Event::midi(0, 0, 0, 0, 0); 256], ptrs: Vec::with_capacity(crate::MAX_CHANNELS), qids: Vec::new(), qlists: Vec::new(), qlast: 0, queues: Vec::new(), transport: None, offline, silent: false, max_block: max_block_size, sample_rate, _plugin: PhantomData }
+        Self {
+            instance,
+            events: Vec::new(),
+            audio_allocs: 0,
+            out_events: Vec::new(),
+            out_buffer: vec![Event::midi(0, 0, 0, 0, 0); 256],
+            ptrs: Vec::with_capacity(crate::MAX_CHANNELS),
+            qids: Vec::new(),
+            qlists: Vec::new(),
+            qlast: 0,
+            queues: Vec::new(),
+            transport: None,
+            offline,
+            silent: false,
+            max_block: max_block_size,
+            sample_rate,
+            _plugin: PhantomData,
+        }
     }
 
     /// The host starts (`true`) or ends an offline render (export) from the
@@ -155,14 +182,37 @@ impl<P: Process + PluginMeta> Harness<P> {
 
     /// What a host sees of parameter `index` (the order of the C ABI: the
     /// plugin's own, then Bypass, AI Access, Quality): its ID, name, default
-    /// as a normalized value, and flags (`FERRITRON_PARAM_*`).
+    /// as a normalized value, and flags (`FERRITRON_PARAM_*`). (2.2) With the instance's own
+    /// names and flags (`InstanceHandle::set_param_label`), as the VST3 and CLAP shims show them.
     pub fn host_param(&self, index: u32) -> Option<HostParamView> {
         let mut c = std::mem::MaybeUninit::<abi::ParamInfoC>::zeroed();
         if !unsafe { abi::param_info_of::<P>(index, c.as_mut_ptr()) } {
             return None;
         }
         let c = unsafe { c.assume_init() };
-        Some(HostParamView { id: c.id, name: unsafe { c.name.to_str() }.unwrap_or("").to_string(), default_normalized: c.default_normalized, flags: c.flags })
+        let mut view = HostParamView {
+            id: c.id,
+            name: unsafe { c.name.to_str() }.unwrap_or("").to_string(),
+            default_normalized: c.default_normalized,
+            flags: c.flags,
+        };
+        if let Some(labels) = self.labels() {
+            let mut buf = [0u8; 256];
+            let len =
+                unsafe { (labels.name)(self.instance, c.id, buf.as_mut_ptr(), buf.len() as u32) };
+            if len >= 0 {
+                view.name = String::from_utf8_lossy(&buf[..len as usize]).into_owned();
+            }
+            view.flags |= unsafe { (labels.flags)(self.instance, c.id) };
+        }
+        Some(view)
+    }
+
+    fn labels(&self) -> Option<&'static abi::ParamLabelsApi> {
+        unsafe {
+            (abi::get_extension::<P>(abi::EXT_PARAM_LABELS.as_ptr()) as *const abi::ParamLabelsApi)
+                .as_ref()
+        }
     }
 
     /// The value of parameter `key` as hosts see it: normalized `0..=1`
@@ -179,7 +229,14 @@ impl<P: Process + PluginMeta> Harness<P> {
     /// The text hosts show for parameter `key` at the normalized value `normalized`.
     pub fn text_of(&self, key: &str, normalized: f64) -> String {
         let mut buf = [0u8; 256];
-        let len = unsafe { abi::format_param::<P>(Self::id(key), normalized, buf.as_mut_ptr(), buf.len() as u32) };
+        let len = unsafe {
+            abi::format_param::<P>(
+                Self::id(key),
+                normalized,
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+            )
+        };
         String::from_utf8_lossy(&buf[..len.max(0) as usize]).into_owned()
     }
 
@@ -193,7 +250,10 @@ impl<P: Process + PluginMeta> Harness<P> {
     pub fn parse_text(&self, key: &str, text: &str) -> Option<f64> {
         let mut out = 0.0f64;
         let bytes = text.as_bytes();
-        let s = abi::FerritronStr { ptr: bytes.as_ptr(), len: bytes.len() as u32 };
+        let s = abi::FerritronStr {
+            ptr: bytes.as_ptr(),
+            len: bytes.len() as u32,
+        };
         unsafe { abi::parse_param::<P>(Self::id(key), s, &mut out) }.then_some(out)
     }
 
@@ -217,7 +277,8 @@ impl<P: Process + PluginMeta> Harness<P> {
 
     /// The latency the plugin reports to hosts, in samples.
     pub fn latency(&self) -> u32 {
-        let ext = unsafe { abi::get_extension::<P>(abi::EXT_LATENCY.as_ptr()) } as *const abi::LatencyApi;
+        let ext =
+            unsafe { abi::get_extension::<P>(abi::EXT_LATENCY.as_ptr()) } as *const abi::LatencyApi;
         unsafe { ext.as_ref() }.map_or(0, |l| unsafe { (l.get)(self.instance) })
     }
 
@@ -263,7 +324,10 @@ impl<P: Process + PluginMeta> Harness<P> {
             }
             done += block;
         }
-        (best > 1e-6).then_some(LatencyMeasurement { measured: best_at as u32, reported: self.latency() })
+        (best > 1e-6).then_some(LatencyMeasurement {
+            measured: best_at as u32,
+            reported: self.latency(),
+        })
     }
 
     fn id(key: &str) -> u32 {
@@ -273,7 +337,11 @@ impl<P: Process + PluginMeta> Harness<P> {
             return crate::__private::reserved_id(key);
         }
         let infos = P::Params::infos();
-        infos.iter().find(|i| i.key == key).unwrap_or_else(|| panic!("no parameter `{key}`")).id
+        infos
+            .iter()
+            .find(|i| i.key == key)
+            .unwrap_or_else(|| panic!("no parameter `{key}`"))
+            .id
     }
 
     /// Sets a parameter immediately, in plain units (e.g. dB).
@@ -292,7 +360,14 @@ impl<P: Process + PluginMeta> Harness<P> {
     pub fn automate(&mut self, offset: u32, key: &str, plain: f64) {
         let id = Self::id(key);
         let normalized = unsafe { abi::to_normalized::<P>(id, plain) };
-        self.queue_point(id, abi::ParamPoint { offset, reserved: 0, normalized });
+        self.queue_point(
+            id,
+            abi::ParamPoint {
+                offset,
+                reserved: 0,
+                normalized,
+            },
+        );
     }
 
     /// Adds a point to its parameter's queue (the queue added to last is tried first: hosts
@@ -312,16 +387,24 @@ impl<P: Process + PluginMeta> Harness<P> {
     }
 
     pub fn set_bypass(&mut self, on: bool) {
-        unsafe { abi::set_param::<P>(self.instance, crate::__private::BYPASS_ID, if on { 1.0 } else { 0.0 }) };
+        unsafe {
+            abi::set_param::<P>(
+                self.instance,
+                crate::__private::BYPASS_ID,
+                if on { 1.0 } else { 0.0 },
+            )
+        };
     }
 
     /// Schedules a note on at `offset` within the next `process` call.
     pub fn note_on(&mut self, offset: u32, key: u8, velocity: f32) {
-        self.events.push(Event::note(offset, true, key as i16, 0, velocity, -1));
+        self.events
+            .push(Event::note(offset, true, key as i16, 0, velocity, -1));
     }
 
     pub fn note_off(&mut self, offset: u32, key: u8) {
-        self.events.push(Event::note(offset, false, key as i16, 0, 0.0, -1));
+        self.events
+            .push(Event::note(offset, false, key as i16, 0, 0.0, -1));
     }
 
     /// Schedules a MIDI message for the next `process` (`ctx.midi()`).
@@ -340,13 +423,15 @@ impl<P: Process + PluginMeta> Harness<P> {
             PolyPressure { key, pressure } => (0xA0, key, b(pressure)),
             ProgramChange(p) => (0xC0, p, 0),
         };
-        self.events.push(Event::midi(offset, status, channel, d1, d2));
+        self.events
+            .push(Event::midi(offset, status, channel, d1, d2));
     }
 
     /// The speaker of each channel of the main bus, as a shim reports them
     /// before `activate`. Call it, then [`Harness::reactivate`].
     pub fn set_layout(&mut self, speakers: &[crate::Speaker]) {
-        let ext = unsafe { abi::get_extension::<P>(abi::EXT_LAYOUT.as_ptr()) } as *const abi::LayoutApi;
+        let ext =
+            unsafe { abi::get_extension::<P>(abi::EXT_LAYOUT.as_ptr()) } as *const abi::LayoutApi;
         let ids: Vec<u32> = speakers.iter().map(|s| s.id()).collect();
         if let Some(api) = unsafe { ext.as_ref() } {
             unsafe { (api.set)(self.instance, ids.as_ptr(), ids.len() as u32) };
@@ -361,7 +446,9 @@ impl<P: Process + PluginMeta> Harness<P> {
 
     /// The ID of parameter `index` in the hosts' order (see [`host_param`](Self::host_param)).
     fn id_at(&self, index: u32) -> u32 {
-        self.host_param(index).unwrap_or_else(|| panic!("no parameter at index {index}")).id
+        self.host_param(index)
+            .unwrap_or_else(|| panic!("no parameter at index {index}"))
+            .id
     }
 
     /// Sets parameter `index` (the hosts' order: the plugin's own as in
@@ -395,7 +482,20 @@ impl<P: Process + PluginMeta> Harness<P> {
         let id = self.id_at(index);
         let mut buf = [0u8; 256];
         let normalized = unsafe { abi::get_param::<P>(self.instance, id) };
-        let len = unsafe { abi::format_param::<P>(id, normalized, buf.as_mut_ptr(), buf.len() as u32) };
+        let own = self.labels().map_or(-1, |l| unsafe {
+            (l.format)(
+                self.instance,
+                id,
+                normalized,
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+            )
+        });
+        let len = if own >= 0 {
+            own
+        } else {
+            unsafe { abi::format_param::<P>(id, normalized, buf.as_mut_ptr(), buf.len() as u32) }
+        };
         String::from_utf8_lossy(&buf[..len.max(0) as usize]).into_owned()
     }
 
@@ -456,7 +556,11 @@ impl<P: Process + PluginMeta> Harness<P> {
 
     /// Like [`process`](Self::process) with a sidechain input (`ctx.sidechain()`).
     /// An empty `sidechain` leaves it unconnected.
-    pub fn process_with_sidechain(&mut self, channels: &mut [&mut [f32]], sidechain: &[&[f32]]) -> bool {
+    pub fn process_with_sidechain(
+        &mut self,
+        channels: &mut [&mut [f32]],
+        sidechain: &[&[f32]],
+    ) -> bool {
         let ptrs: Vec<*const f32> = sidechain.iter().map(|c| c.as_ptr()).collect();
         self.process_inner(channels, &ptrs)
     }
@@ -470,7 +574,8 @@ impl<P: Process + PluginMeta> Harness<P> {
     fn process_inner(&mut self, channels: &mut [&mut [f32]], sidechain: &[*const f32]) -> bool {
         let frames = channels.iter().map(|c| c.len()).min().unwrap_or(0);
         self.ptrs.clear();
-        self.ptrs.extend(channels.iter_mut().map(|c| c.as_mut_ptr()));
+        self.ptrs
+            .extend(channels.iter_mut().map(|c| c.as_mut_ptr()));
         self.make_queues();
         let ptrs = &self.ptrs;
         // Stable, as the shims sort: events at one offset keep their order.
@@ -480,17 +585,34 @@ impl<P: Process + PluginMeta> Harness<P> {
         let out = &mut self.out_buffer;
         let queues = &self.queues;
         let transport = self.transport;
-        let flags = if self.offline { abi::PROCESS_OFFLINE } else { 0 };
+        let flags = if self.offline {
+            abi::PROCESS_OFFLINE
+        } else {
+            0
+        };
         #[allow(unused_mut)]
         let mut run = || unsafe {
-            let mut data = abi::ProcessData::new(ptrs.as_ptr(), ptrs.len() as u32, frames as u32, events.as_ptr(), events.len() as u32, std::ptr::null());
+            let mut data = abi::ProcessData::new(
+                ptrs.as_ptr(),
+                ptrs.len() as u32,
+                frames as u32,
+                events.as_ptr(),
+                events.len() as u32,
+                std::ptr::null(),
+            );
             data.out_events = out.as_mut_ptr();
             data.out_capacity = out.len() as u32;
             data.queues = queues.as_ptr();
             data.num_queues = queues.len() as u32;
-            data.sidechain = if sidechain.is_empty() { std::ptr::null() } else { sidechain.as_ptr() };
+            data.sidechain = if sidechain.is_empty() {
+                std::ptr::null()
+            } else {
+                sidechain.as_ptr()
+            };
             data.num_sidechain = sidechain.len() as u32;
-            data.transport = transport.as_ref().map_or(std::ptr::null(), |t| t as *const _);
+            data.transport = transport
+                .as_ref()
+                .map_or(std::ptr::null(), |t| t as *const _);
             data.flags = flags;
             abi::process::<P>(instance, &data)
         };
@@ -504,7 +626,9 @@ impl<P: Process + PluginMeta> Harness<P> {
         let result = run();
         self.silent = result.silent();
         self.out_events.clear();
-        self.out_events.extend_from_slice(&self.out_buffer[..(result.out_count as usize).min(self.out_buffer.len())]);
+        self.out_events.extend_from_slice(
+            &self.out_buffer[..(result.out_count as usize).min(self.out_buffer.len())],
+        );
         // Keep the event buffer's room for the next block.
         events.clear();
         self.events = events;
@@ -525,7 +649,14 @@ impl<P: Process + PluginMeta> Harness<P> {
                 let e = self.events[i];
                 if e.kind == abi::EVENT_PARAM {
                     let p = unsafe { e.data.param };
-                    self.queue_point(p.id, abi::ParamPoint { offset: e.offset, reserved: 0, normalized: p.normalized });
+                    self.queue_point(
+                        p.id,
+                        abi::ParamPoint {
+                            offset: e.offset,
+                            reserved: 0,
+                            normalized: p.normalized,
+                        },
+                    );
                     self.events.remove(i);
                 } else {
                     i += 1;
@@ -541,7 +672,11 @@ impl<P: Process + PluginMeta> Harness<P> {
                 points.sort_by_key(|p| p.offset);
             }
             if self.queues.len() < abi::MAX_PARAM_QUEUES {
-                self.queues.push(abi::ParamQueue { id, count: points.len() as u32, points: points.as_ptr() });
+                self.queues.push(abi::ParamQueue {
+                    id,
+                    count: points.len() as u32,
+                    points: points.as_ptr(),
+                });
             } else if let Some(last) = points.last() {
                 unsafe { abi::set_param::<P>(self.instance, id, last.normalized) };
             }
@@ -556,7 +691,8 @@ impl<P: Process + PluginMeta> Harness<P> {
             .filter(|e| e.kind == abi::EVENT_MIDI)
             .filter_map(|e| {
                 let m = unsafe { e.data.midi };
-                crate::MidiKind::from_raw(m.status, m.data1, m.data2).map(|k| (e.offset, m.channel, k))
+                crate::MidiKind::from_raw(m.status, m.data1, m.data2)
+                    .map(|k| (e.offset, m.channel, k))
             })
             .collect()
     }
@@ -596,7 +732,11 @@ impl<P: Process + PluginMeta> Harness<P> {
 
     /// Panics if `process` allocated or freed anything so far.
     pub fn assert_no_alloc(&self) {
-        assert_eq!(self.audio_allocs, 0, "the audio thread allocated {} time(s) in process", self.audio_allocs);
+        assert_eq!(
+            self.audio_allocs, 0,
+            "the audio thread allocated {} time(s) in process",
+            self.audio_allocs
+        );
     }
 
     /// The plugin's typed parameters (`h.params().gain.value()`).
@@ -626,7 +766,10 @@ impl<P: Process + PluginMeta> Harness<P> {
     /// something was written. Nothing is written while no editor is open: call
     /// [`set_editor_open`](Self::set_editor_open) first.
     pub fn stream(&self, name: &str) -> Vec<f32> {
-        self.instance().stream(name).map(|mut r| r.latest()).unwrap_or_default()
+        self.instance()
+            .stream(name)
+            .map(|mut r| r.latest())
+            .unwrap_or_default()
     }
 
     /// Runs the instance's worker (and every other registered worker) once now, on this
@@ -638,16 +781,41 @@ impl<P: Process + PluginMeta> Harness<P> {
 
     /// Tells the instance the track it sits on, as a host does.
     pub fn set_track(&mut self, track: crate::TrackInfo) {
-        use crate::instance::{PluginLocation, TRACK_HAS_CHANNELS, TRACK_HAS_COLOR, TRACK_HAS_INDEX, TRACK_HAS_KIND, TRACK_HAS_LOCATION, TRACK_HAS_NAME, TrackInfoC, TrackKind};
+        use crate::instance::{
+            PluginLocation, TRACK_HAS_CHANNELS, TRACK_HAS_COLOR, TRACK_HAS_INDEX, TRACK_HAS_KIND,
+            TRACK_HAS_LOCATION, TRACK_HAS_NAME, TrackInfoC, TrackKind,
+        };
         let name = track.name.clone().unwrap_or_default();
         let info = TrackInfoC {
-            flags: if track.name.is_some() { TRACK_HAS_NAME } else { 0 }
-                | if track.color.is_some() { TRACK_HAS_COLOR } else { 0 }
-                | if track.index.is_some() { TRACK_HAS_INDEX } else { 0 }
-                | if track.kind.is_some() { TRACK_HAS_KIND } else { 0 }
-                | if track.location.is_some() { TRACK_HAS_LOCATION } else { 0 }
-                | if track.channels.is_some() { TRACK_HAS_CHANNELS } else { 0 },
-            name: abi::FerritronStr { ptr: name.as_ptr(), len: name.len() as u32 },
+            flags: if track.name.is_some() {
+                TRACK_HAS_NAME
+            } else {
+                0
+            } | if track.color.is_some() {
+                TRACK_HAS_COLOR
+            } else {
+                0
+            } | if track.index.is_some() {
+                TRACK_HAS_INDEX
+            } else {
+                0
+            } | if track.kind.is_some() {
+                TRACK_HAS_KIND
+            } else {
+                0
+            } | if track.location.is_some() {
+                TRACK_HAS_LOCATION
+            } else {
+                0
+            } | if track.channels.is_some() {
+                TRACK_HAS_CHANNELS
+            } else {
+                0
+            },
+            name: abi::FerritronStr {
+                ptr: name.as_ptr(),
+                len: name.len() as u32,
+            },
             color: track.color.unwrap_or_default(),
             index: track.index.unwrap_or_default(),
             kind: match track.kind {
@@ -663,7 +831,8 @@ impl<P: Process + PluginMeta> Harness<P> {
             },
             channels: track.channels.unwrap_or_default(),
         };
-        let api = unsafe { abi::get_extension::<P>(abi::EXT_TRACK.as_ptr()) } as *const abi::TrackApi;
+        let api =
+            unsafe { abi::get_extension::<P>(abi::EXT_TRACK.as_ptr()) } as *const abi::TrackApi;
         if let Some(api) = unsafe { api.as_ref() } {
             unsafe { (api.set_track_info)(self.instance, &info) };
         }
@@ -714,13 +883,22 @@ impl<P: Process + PluginMeta> Drop for Harness<P> {
 /// }
 /// ```
 pub fn check_fixture<P: Process + PluginMeta>(fixture: &str) -> Result<usize, String> {
-    let json: serde_json::Value = serde_json::from_str(fixture).map_err(|e| format!("the fixture is not JSON: {e}"))?;
+    let json: serde_json::Value =
+        serde_json::from_str(fixture).map_err(|e| format!("the fixture is not JSON: {e}"))?;
     let from = json["ferritron"].as_str().unwrap_or("?");
     if json["plugin"].as_str() != Some(P::INFO.id) {
-        return Err(format!("the fixture is of plugin {} , not {}", json["plugin"], P::INFO.id));
+        return Err(format!(
+            "the fixture is of plugin {} , not {}",
+            json["plugin"],
+            P::INFO.id
+        ));
     }
     if let Some(class) = json["class_id"].as_str() {
-        let now: String = P::INFO.class_id.iter().map(|b| format!("{b:02x}")).collect();
+        let now: String = P::INFO
+            .class_id
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         if class != now && !replaced_in_project_file(class) {
             return Err(format!(
                 "the class ID changed since {from}: {class} then, {now} now (list the old one under `[vst3] compatibility.replaces` as hosts showed it)"
@@ -730,42 +908,69 @@ pub fn check_fixture<P: Process + PluginMeta>(fixture: &str) -> Result<usize, St
     let mut h = Harness::<P>::new(48_000.0, 512);
     // Not processed afterwards: the fixture's values are arbitrary (they may switch on a
     // plugin's test switches, such as one that crashes on purpose).
-    let params = json["params"].as_array().ok_or("the fixture has no parameters")?;
+    let params = json["params"]
+        .as_array()
+        .ok_or("the fixture has no parameters")?;
     let mut problems = Vec::new();
     for p in params {
-        let (index, id, name) = (p["index"].as_u64().unwrap_or(0) as u32, p["id"].as_u64().unwrap_or(0) as u32, p["name"].as_str().unwrap_or(""));
+        let (index, id, name) = (
+            p["index"].as_u64().unwrap_or(0) as u32,
+            p["id"].as_u64().unwrap_or(0) as u32,
+            p["name"].as_str().unwrap_or(""),
+        );
         match h.host_param(index) {
             Some(now) if now.id == id => {}
-            Some(now) => problems.push(format!("parameter {index} ({name}) had ID {id} in {from}, now {} ({})", now.id, now.name)),
-            None => problems.push(format!("parameter {index} ({name}, ID {id}) of {from} is gone")),
+            Some(now) => problems.push(format!(
+                "parameter {index} ({name}) had ID {id} in {from}, now {} ({})",
+                now.id, now.name
+            )),
+            None => problems.push(format!(
+                "parameter {index} ({name}, ID {id}) of {from} is gone"
+            )),
         }
     }
     let hex = json["state"].as_str().ok_or("the fixture has no state")?;
-    let state: Vec<u8> = (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()).collect();
+    let state: Vec<u8> = (0..hex.len() / 2)
+        .filter_map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok())
+        .collect();
     if !h.load_state(&state) {
         problems.push(format!("the state saved by {from} does not load"));
     } else {
         let mcp = crate::__private::reserved_id("ferritron.mcp");
         for p in params {
-            let (id, name, saved) = (p["id"].as_u64().unwrap_or(0) as u32, p["name"].as_str().unwrap_or(""), p["value"].as_f64().unwrap_or(0.0));
+            let (id, name, saved) = (
+                p["id"].as_u64().unwrap_or(0) as u32,
+                p["name"].as_str().unwrap_or(""),
+                p["value"].as_f64().unwrap_or(0.0),
+            );
             if id == mcp {
                 continue; // never restored from a project: the user turns it on
             }
             let now = unsafe { abi::get_param::<P>(h.instance, id) };
             if (now - saved).abs() > 1e-6 {
-                problems.push(format!("{name} (ID {id}) loads as {now}, was saved as {saved} by {from}"));
+                problems.push(format!(
+                    "{name} (ID {id}) loads as {now}, was saved as {saved} by {from}"
+                ));
             }
         }
     }
-    if problems.is_empty() { Ok(params.len()) } else { Err(problems.join("\n")) }
+    if problems.is_empty() {
+        Ok(params.len())
+    } else {
+        Err(problems.join("\n"))
+    }
 }
 
 /// Whether the project file of the crate under test (`CARGO_MANIFEST_DIR`) lists the old class ID
 /// `hex` (the bytes an older Ferritron gave hosts) under `[vst3] compatibility.replaces`, which
 /// holds IDs as hosts showed them: on Windows hosts read those bytes in COM order (BC8).
 fn replaced_in_project_file(hex: &str) -> bool {
-    let bytes: Vec<u8> = (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()).collect();
-    let Ok(old) = <[u8; 16]>::try_from(bytes.as_slice()) else { return false };
+    let bytes: Vec<u8> = (0..hex.len() / 2)
+        .filter_map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok())
+        .collect();
+    let Ok(old) = <[u8; 16]>::try_from(bytes.as_slice()) else {
+        return false;
+    };
     let mut shown = old;
     if cfg!(windows) {
         shown[0..4].reverse();
@@ -774,13 +979,30 @@ fn replaced_in_project_file(hex: &str) -> bool {
     }
     // As written in the project file: 8-4-4-4-12 hex digits (no TOML parser at run time, MW-6).
     let h: String = shown.iter().map(|b| format!("{b:02x}")).collect();
-    let guid = format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32]);
-    let Some(dir) = std::env::var_os("CARGO_MANIFEST_DIR") else { return false };
-    let Ok(entries) = std::fs::read_dir(dir) else { return false };
-    let project = entries.filter_map(Result::ok).map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "ferritroject" || x == "frtx"));
-    let Some(text) = project.and_then(|p| std::fs::read_to_string(p).ok()) else { return false };
+    let guid = format!(
+        "{}-{}-{}-{}-{}",
+        &h[0..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..32]
+    );
+    let Some(dir) = std::env::var_os("CARGO_MANIFEST_DIR") else {
+        return false;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    let project = entries.filter_map(Result::ok).map(|e| e.path()).find(|p| {
+        p.extension()
+            .is_some_and(|x| x == "ferritroject" || x == "frtx")
+    });
+    let Some(text) = project.and_then(|p| std::fs::read_to_string(p).ok()) else {
+        return false;
+    };
     let text = text.to_ascii_lowercase();
-    text.find("replaces").is_some_and(|at| text[at..].contains(&guid) || text[at..].contains(&h))
+    text.find("replaces")
+        .is_some_and(|at| text[at..].contains(&guid) || text[at..].contains(&h))
 }
 
 /// Block timings from [`time_blocks`], in microseconds.
@@ -793,7 +1015,11 @@ pub struct BlockTimes {
 
 impl std::fmt::Display for BlockTimes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "mean {:.2} us, p99 {:.2} us, max {:.2} us", self.mean_us, self.p99_us, self.max_us)
+        write!(
+            f,
+            "mean {:.2} us, p99 {:.2} us, max {:.2} us",
+            self.mean_us, self.p99_us, self.max_us
+        )
     }
 }
 
@@ -813,8 +1039,17 @@ pub fn time_blocks(blocks: usize, mut step: impl FnMut(usize)) -> BlockTimes {
         .collect();
     let mean_us = times.iter().sum::<f64>() / times.len().max(1) as f64;
     times.sort_by(f64::total_cmp);
-    let at = |q: f64| times.get(((times.len().saturating_sub(1)) as f64 * q) as usize).copied().unwrap_or(0.0);
-    BlockTimes { mean_us, p99_us: at(0.99), max_us: at(1.0) }
+    let at = |q: f64| {
+        times
+            .get(((times.len().saturating_sub(1)) as f64 * q) as usize)
+            .copied()
+            .unwrap_or(0.0)
+    };
+    BlockTimes {
+        mean_us,
+        p99_us: at(0.99),
+        max_us: at(1.0),
+    }
 }
 
 /// Rounds Ferritron's pump thread (notifications, watches) has done in this process

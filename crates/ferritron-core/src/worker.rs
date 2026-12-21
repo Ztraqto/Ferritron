@@ -124,7 +124,9 @@ impl ChangedParams<'_> {
     /// Whether `p` is among the changed parameters.
     pub fn contains(&self, p: &impl Param) -> bool {
         let cell = p.param_cell();
-        self.indices.iter().any(|&i| std::ptr::eq(self.cells.cell_at(i), cell))
+        self.indices
+            .iter()
+            .any(|&i| std::ptr::eq(self.cells.cell_at(i), cell))
     }
 }
 
@@ -147,7 +149,11 @@ pub trait Worker: Send + 'static {
     }
 
     /// Parameters changed since the last call (the first call lists them all).
-    fn params_changed(&mut self, ctx: &mut WorkerContext<'_, Self::Plugin>, changed: &ChangedParams<'_>) {
+    fn params_changed(
+        &mut self,
+        ctx: &mut WorkerContext<'_, Self::Plugin>,
+        changed: &ChangedParams<'_>,
+    ) {
         let _ = (ctx, changed);
     }
 
@@ -209,7 +215,11 @@ impl<W: Worker> WorkerObj for Adapter<W> {
     fn step(&mut self, setup: Option<Setup>) {
         if let Some(setup) = setup {
             self.sample_rate = setup.sample_rate;
-            let mut ctx = WorkerContext::<W::Plugin> { params: &self.params, instance: &self.instance, sample_rate: self.sample_rate };
+            let mut ctx = WorkerContext::<W::Plugin> {
+                params: &self.params,
+                instance: &self.instance,
+                sample_rate: self.sample_rate,
+            };
             self.w.activated(&mut ctx, &setup);
         }
         self.changed.clear();
@@ -221,7 +231,8 @@ impl<W: Worker> WorkerObj for Adapter<W> {
             self.epoch = epoch;
             let taken = changes.take(crate::ParamReader::Worker, &mut self.bits);
             if std::mem::take(&mut self.all) {
-                self.changed.extend(0..<<W::Plugin as Process>::Params as ParamSet>::infos().len());
+                self.changed
+                    .extend(0..<<W::Plugin as Process>::Params as ParamSet>::infos().len());
             } else if taken {
                 for (w, &word) in self.bits.iter().enumerate() {
                     let mut b = word;
@@ -232,9 +243,16 @@ impl<W: Worker> WorkerObj for Adapter<W> {
                 }
             }
         }
-        let mut ctx = WorkerContext::<W::Plugin> { params: &self.params, instance: &self.instance, sample_rate: self.sample_rate };
+        let mut ctx = WorkerContext::<W::Plugin> {
+            params: &self.params,
+            instance: &self.instance,
+            sample_rate: self.sample_rate,
+        };
         if !self.changed.is_empty() {
-            let changed = ChangedParams { indices: &self.changed, cells: &*self.params };
+            let changed = ChangedParams {
+                indices: &self.changed,
+                cells: &*self.params,
+            };
             self.w.params_changed(&mut ctx, &changed);
         }
         if activated || !self.changed.is_empty() || self.w.wants_tick() {
@@ -245,15 +263,34 @@ impl<W: Worker> WorkerObj for Adapter<W> {
 
 /// Builds the worker of plugin instance `instance` (called by the generated code and `create`).
 #[doc(hidden)]
-pub fn make<W: Worker>(params: &Arc<dyn Any + Send + Sync>, instance: &InstanceHandle) -> Option<Box<dyn WorkerObj>> {
-    let params = params.clone().downcast::<<W::Plugin as Process>::Params>().ok()?;
-    let mut ctx = WorkerContext::<W::Plugin> { params: &params, instance, sample_rate: 0.0 };
+pub fn make<W: Worker>(
+    params: &Arc<dyn Any + Send + Sync>,
+    instance: &InstanceHandle,
+) -> Option<Box<dyn WorkerObj>> {
+    let params = params
+        .clone()
+        .downcast::<<W::Plugin as Process>::Params>()
+        .ok()?;
+    let mut ctx = WorkerContext::<W::Plugin> {
+        params: &params,
+        instance,
+        sample_rate: 0.0,
+    };
     let w = W::new(&mut ctx);
     let n = <<W::Plugin as Process>::Params as ParamSet>::infos().len();
     // The first step lists every parameter.
     let bits = vec![0; params.changes().words()];
     let epoch = params.changes().epoch();
-    Some(Box::new(Adapter::<W> { w, params, instance: instance.clone(), sample_rate: 0.0, bits, changed: Vec::with_capacity(n), epoch, all: true }))
+    Some(Box::new(Adapter::<W> {
+        w,
+        params,
+        instance: instance.clone(),
+        sample_rate: 0.0,
+        bits,
+        changed: Vec::with_capacity(n),
+        epoch,
+        all: true,
+    }))
 }
 
 /// The lock of one worker's state. Only the worker thread and the instance's teardown take it,
@@ -272,12 +309,19 @@ struct SlotGuard<'a, T>(&'a SlotLock<T>);
 
 impl<T> SlotLock<T> {
     fn new(value: T) -> Self {
-        Self { busy: std::sync::atomic::AtomicBool::new(false), value: std::cell::UnsafeCell::new(value) }
+        Self {
+            busy: std::sync::atomic::AtomicBool::new(false),
+            value: std::cell::UnsafeCell::new(value),
+        }
     }
 
     fn lock(&self) -> SlotGuard<'_, T> {
         use std::sync::atomic::Ordering::{Acquire, Relaxed};
-        while self.busy.compare_exchange_weak(false, true, Acquire, Relaxed).is_err() {
+        while self
+            .busy
+            .compare_exchange_weak(false, true, Acquire, Relaxed)
+            .is_err()
+        {
             std::thread::yield_now();
         }
         SlotGuard(self)
@@ -301,7 +345,9 @@ impl<T> std::ops::DerefMut for SlotGuard<'_, T> {
 
 impl<T> Drop for SlotGuard<'_, T> {
     fn drop(&mut self) {
-        self.0.busy.store(false, std::sync::atomic::Ordering::Release);
+        self.0
+            .busy
+            .store(false, std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -327,7 +373,11 @@ impl Slot {
     pub(crate) fn new(obj: Box<dyn WorkerObj>) -> Arc<Slot> {
         let interval = obj.interval().max(Duration::from_millis(1));
         Arc::new(Slot {
-            inner: SlotLock::new(SlotInner { obj: Some(obj), last: None, interval }),
+            inner: SlotLock::new(SlotInner {
+                obj: Some(obj),
+                last: None,
+                interval,
+            }),
             setup: Mutex::new(None),
             setup_pending: std::sync::atomic::AtomicBool::new(false),
         })
@@ -336,7 +386,8 @@ impl Slot {
     /// The instance was (re)activated: the worker hears about it on its next call, soon.
     pub(crate) fn activated(&self, setup: Setup) {
         *lock(&self.setup) = Some(setup);
-        self.setup_pending.store(true, std::sync::atomic::Ordering::Release);
+        self.setup_pending
+            .store(true, std::sync::atomic::Ordering::Release);
         wake();
     }
 
@@ -346,8 +397,21 @@ impl Slot {
         let mut g = self.inner.lock();
         let interval = g.interval;
         g.obj.as_ref()?;
-        let pending = if self.setup_pending.load(std::sync::atomic::Ordering::Acquire) && self.setup_pending.swap(false, std::sync::atomic::Ordering::AcqRel) { lock(&self.setup).take() } else { None };
-        let due = force || pending.is_some() || g.last.is_none_or(|l| now.saturating_duration_since(l) >= interval);
+        let pending = if self
+            .setup_pending
+            .load(std::sync::atomic::Ordering::Acquire)
+            && self
+                .setup_pending
+                .swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            lock(&self.setup).take()
+        } else {
+            None
+        };
+        let due = force
+            || pending.is_some()
+            || g.last
+                .is_none_or(|l| now.saturating_duration_since(l) >= interval);
         if !due {
             return g.last.map(|l| l + interval);
         }
@@ -382,12 +446,19 @@ struct Pool {
     generation: u64,
 }
 
-static POOL: Mutex<Pool> = Mutex::new(Pool { slots: Vec::new(), snapshot: None, thread: None, generation: 0 });
+static POOL: Mutex<Pool> = Mutex::new(Pool {
+    slots: Vec::new(),
+    snapshot: None,
+    thread: None,
+    generation: 0,
+});
 
 impl Pool {
     /// The workers now, as a shared list.
     fn snapshot(&mut self) -> Arc<Vec<Arc<Slot>>> {
-        self.snapshot.get_or_insert_with(|| Arc::new(self.slots.clone())).clone()
+        self.snapshot
+            .get_or_insert_with(|| Arc::new(self.slots.clone()))
+            .clone()
     }
 }
 static WAKE: Condvar = Condvar::new();
@@ -404,7 +475,9 @@ pub(crate) fn register(slot: &Arc<Slot>) {
     if pool.thread.is_none() {
         pool.generation += 1;
         let generation = pool.generation;
-        let spawned = std::thread::Builder::new().name(crate::util::thread_name("ferritron-worker", "fr-w")).spawn(move || thread_main(generation));
+        let spawned = std::thread::Builder::new()
+            .name(crate::util::thread_name("ferritron-worker", "fr-w"))
+            .spawn(move || thread_main(generation));
         match spawned {
             Ok(handle) => pool.thread = Some(handle),
             Err(_) => {
@@ -463,8 +536,13 @@ fn thread_main(generation: u64) {
         // means the workers fall behind. Said once per thread, in debug builds.
         #[cfg(debug_assertions)]
         {
-            static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            let shortest = slots.iter().map(|s| s.inner.lock().interval).min().unwrap_or(Duration::MAX);
+            static WARNED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            let shortest = slots
+                .iter()
+                .map(|s| s.inner.lock().interval)
+                .min()
+                .unwrap_or(Duration::MAX);
             let took = round.elapsed();
             if took > shortest && !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 eprintln!(
@@ -474,12 +552,18 @@ fn thread_main(generation: u64) {
             }
         }
         drop(slots);
-        let wait = next.map_or(Duration::from_millis(100), |t| t.saturating_duration_since(Instant::now())).max(Duration::from_millis(1));
+        let wait = next
+            .map_or(Duration::from_millis(100), |t| {
+                t.saturating_duration_since(Instant::now())
+            })
+            .max(Duration::from_millis(1));
         let pool = lock(&POOL);
         if pool.generation != generation {
             return;
         }
-        let _ = WAKE.wait_timeout(pool, wait).unwrap_or_else(PoisonError::into_inner);
+        let _ = WAKE
+            .wait_timeout(pool, wait)
+            .unwrap_or_else(PoisonError::into_inner);
     }
 }
 

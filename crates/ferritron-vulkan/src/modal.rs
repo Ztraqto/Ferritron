@@ -29,12 +29,19 @@ const RUNS: usize = 2;
 static CLAIM: Mutex<Option<std::fs::File>> = Mutex::new(None);
 
 fn claim() -> Result<(), String> {
-    let mut held = CLAIM.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut held = CLAIM
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if held.is_some() {
         return Err("another persistent kernel is already running in this process".into());
     }
     let path = std::env::temp_dir().join("ferritron-persistent-kernel.lock");
-    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     match file.try_lock() {
         Ok(()) => {
             *held = Some(file);
@@ -45,7 +52,11 @@ fn claim() -> Result<(), String> {
 }
 
 fn release() {
-    if let Some(file) = CLAIM.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+    if let Some(file) = CLAIM
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+    {
         let _ = file.unlock();
     }
 }
@@ -108,11 +119,20 @@ impl PersistentModalBank {
     /// Prepares the bank; blocks of up to `max_frames`. `deadline` is how
     /// long `process` waits for the GPU (keep it well inside the block's
     /// real-time budget).
-    pub fn new(lanes: &[ModalLane], inputs: usize, outputs: usize, max_frames: usize, deadline: Duration) -> Result<Self, String> {
+    pub fn new(
+        lanes: &[ModalLane],
+        inputs: usize,
+        outputs: usize,
+        max_frames: usize,
+        deadline: Duration,
+    ) -> Result<Self, String> {
         if outputs == 0 || outputs > MAX_OUTPUTS {
             return Err(format!("a modal bank has 1 to {MAX_OUTPUTS} outputs"));
         }
-        if lanes.iter().any(|l| l.input as usize >= inputs || l.output as usize >= outputs) {
+        if lanes
+            .iter()
+            .any(|l| l.input as usize >= inputs || l.output as usize >= outputs)
+        {
             return Err("a lane reads or writes a channel the bank does not have".into());
         }
         let gpu = Gpu::get()?;
@@ -131,13 +151,42 @@ impl PersistentModalBank {
         let storage = vk::BufferUsageFlags::STORAGE_BUFFER;
         let control = Buffer::new(&gpu, 16, storage, Place::Upload)?;
         let input = Buffer::new(&gpu, inputs * max_frames * 4, storage, Place::Upload)?;
-        let lane_buffer = Buffer::new(&gpu, groups * GROUP * std::mem::size_of::<ModalLane>(), storage, Place::Upload)?;
-        let partial = Buffer::new(&gpu, groups * outputs * max_frames * 4, storage, Place::Readback)?;
+        let lane_buffer = Buffer::new(
+            &gpu,
+            groups * GROUP * std::mem::size_of::<ModalLane>(),
+            storage,
+            Place::Upload,
+        )?;
+        let partial = Buffer::new(
+            &gpu,
+            groups * outputs * max_frames * 4,
+            storage,
+            Place::Readback,
+        )?;
         let done = Buffer::new(&gpu, groups * 4, storage, Place::Readback)?;
         let state = Buffer::new(&gpu, groups * GROUP * 8, storage, Place::Upload)?;
         let progress = Buffer::new(&gpu, groups * 8, storage, Place::Upload)?;
-        unsafe { std::ptr::copy_nonoverlapping(lanes.as_ptr(), lane_buffer.slice::<ModalLane>(), lanes.len()) };
-        let pipeline = Pipeline::new(&gpu, SPIRV, &[&control, &input, &lane_buffer, &partial, &done, &state, &progress], std::mem::size_of::<Params>() as u32)?;
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                lanes.as_ptr(),
+                lane_buffer.slice::<ModalLane>(),
+                lanes.len(),
+            )
+        };
+        let pipeline = Pipeline::new(
+            &gpu,
+            SPIRV,
+            &[
+                &control,
+                &input,
+                &lane_buffer,
+                &partial,
+                &done,
+                &state,
+                &progress,
+            ],
+            std::mem::size_of::<Params>() as u32,
+        )?;
         // A run lasts at most ~250 blocks of 64 frames at 48 kHz (~0.35 s),
         // or a few hundred ms idle: far from the 2 s after which Windows
         // resets the GPU. Hosts call process continuously, so a run is
@@ -156,16 +205,42 @@ impl PersistentModalBank {
         let device = &gpu.device;
         for &cb in &commands.buffers {
             unsafe {
-                device.begin_command_buffer(cb, &vk::CommandBufferBeginInfo::default()).map_err(|e| e.to_string())?;
+                device
+                    .begin_command_buffer(cb, &vk::CommandBufferBeginInfo::default())
+                    .map_err(|e| e.to_string())?;
                 // A run starts after the previous one ended (it reads the state that one saved).
                 let barrier = vk::MemoryBarrier::default()
                     .src_access_mask(vk::AccessFlags::SHADER_WRITE)
                     .dst_access_mask(vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE);
-                device.cmd_pipeline_barrier(cb, vk::PipelineStageFlags::COMPUTE_SHADER, vk::PipelineStageFlags::COMPUTE_SHADER, vk::DependencyFlags::empty(), &[barrier], &[], &[]);
+                device.cmd_pipeline_barrier(
+                    cb,
+                    vk::PipelineStageFlags::COMPUTE_SHADER,
+                    vk::PipelineStageFlags::COMPUTE_SHADER,
+                    vk::DependencyFlags::empty(),
+                    &[barrier],
+                    &[],
+                    &[],
+                );
                 device.cmd_bind_pipeline(cb, vk::PipelineBindPoint::COMPUTE, pipeline.pipeline);
-                device.cmd_bind_descriptor_sets(cb, vk::PipelineBindPoint::COMPUTE, pipeline.layout, 0, &[pipeline.set], &[]);
-                let bytes = std::slice::from_raw_parts(&params as *const Params as *const u8, std::mem::size_of::<Params>());
-                device.cmd_push_constants(cb, pipeline.layout, vk::ShaderStageFlags::COMPUTE, 0, bytes);
+                device.cmd_bind_descriptor_sets(
+                    cb,
+                    vk::PipelineBindPoint::COMPUTE,
+                    pipeline.layout,
+                    0,
+                    &[pipeline.set],
+                    &[],
+                );
+                let bytes = std::slice::from_raw_parts(
+                    &params as *const Params as *const u8,
+                    std::mem::size_of::<Params>(),
+                );
+                device.cmd_push_constants(
+                    cb,
+                    pipeline.layout,
+                    vk::ShaderStageFlags::COMPUTE,
+                    0,
+                    bytes,
+                );
                 device.cmd_dispatch(cb, groups as u32, 1, 1);
                 device.end_command_buffer(cb).map_err(|e| e.to_string())?;
             }
@@ -234,7 +309,12 @@ impl PersistentModalBank {
             let src = self.lanes.slice::<ModalLane>();
             (0..count).map(|i| unsafe { *src.add(i) }).collect()
         };
-        let (inputs, outputs, max_frames, deadline) = (self.params.inputs as usize, self.params.outputs as usize, self.params.max_frames as usize, self.deadline);
+        let (inputs, outputs, max_frames, deadline) = (
+            self.params.inputs as usize,
+            self.params.outputs as usize,
+            self.params.max_frames as usize,
+            self.deadline,
+        );
         drop(self);
         Self::new(&lanes, inputs, outputs, max_frames, deadline)
     }
@@ -250,7 +330,13 @@ impl PersistentModalBank {
             let lanes = self.lanes.slice::<ModalLane>();
             unsafe {
                 let l = &mut *lanes.add(lane);
-                (l.b0, l.b1, l.b2, l.a1, l.a2) = (coefficients[0], coefficients[1], coefficients[2], coefficients[3], coefficients[4]);
+                (l.b0, l.b1, l.b2, l.a1, l.a2) = (
+                    coefficients[0],
+                    coefficients[1],
+                    coefficients[2],
+                    coefficients[3],
+                    coefficients[4],
+                );
             }
         }
     }
@@ -276,7 +362,11 @@ impl PersistentModalBank {
     /// Clears every lane's state, from the next block on.
     pub fn reset(&mut self) {
         let control = self.control.slice::<u32>();
-        unsafe { control.add(3).write_volatile(control.add(3).read_volatile().wrapping_add(1)) };
+        unsafe {
+            control
+                .add(3)
+                .write_volatile(control.add(3).read_volatile().wrapping_add(1))
+        };
         fence(Ordering::SeqCst);
     }
 
@@ -305,17 +395,32 @@ impl PersistentModalBank {
     /// output is then silent).
     pub fn process(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]]) -> bool {
         let p = self.params;
-        let n = inputs.iter().map(|c| c.len()).chain(outputs.iter().map(|c| c.len())).min().unwrap_or(0).min(p.max_frames as usize);
+        let n = inputs
+            .iter()
+            .map(|c| c.len())
+            .chain(outputs.iter().map(|c| c.len()))
+            .min()
+            .unwrap_or(0)
+            .min(p.max_frames as usize);
         if self.commands.lost() {
             // The device is gone: this block is silent, like a missed deadline.
-            outputs.iter_mut().take(p.outputs as usize).for_each(|out| out[..n].fill(0.0));
+            outputs
+                .iter_mut()
+                .take(p.outputs as usize)
+                .for_each(|out| out[..n].fill(0.0));
             self.misses += 1;
             return false;
         }
         // Input and frame count first, then the block number that announces them.
         let input = self.input.slice::<f32>();
         for (ch, data) in inputs.iter().take(p.inputs as usize).enumerate() {
-            unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), input.add(ch * p.max_frames as usize), n) };
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    data.as_ptr(),
+                    input.add(ch * p.max_frames as usize),
+                    n,
+                )
+            };
         }
         let control = self.control.slice::<u32>();
         unsafe { control.add(2).write_volatile(n as u32) };
@@ -327,7 +432,8 @@ impl PersistentModalBank {
 
         let done = self.done.slice::<u32>();
         let started = Instant::now();
-        let all_done = |seq| (0..p.groups as usize).all(|g| unsafe { done.add(g).read_volatile() } == seq);
+        let all_done =
+            |seq| (0..p.groups as usize).all(|g| unsafe { done.add(g).read_volatile() } == seq);
         let mut ok = true;
         while !all_done(self.seq) {
             if started.elapsed() > self.deadline {
@@ -335,7 +441,12 @@ impl PersistentModalBank {
                 break;
             }
             // A run that handed over (idle, or its block budget) is replaced.
-            if self.in_flight.iter().zip(0..).any(|(&f, i)| f && self.commands.finished(i)) {
+            if self
+                .in_flight
+                .iter()
+                .zip(0..)
+                .any(|(&f, i)| f && self.commands.finished(i))
+            {
                 self.keep_running();
             }
             std::hint::spin_loop();
@@ -349,7 +460,8 @@ impl PersistentModalBank {
                 continue;
             }
             for g in 0..p.groups as usize {
-                let row = unsafe { partial.add((g * p.outputs as usize + o) * p.max_frames as usize) };
+                let row =
+                    unsafe { partial.add((g * p.outputs as usize + o) * p.max_frames as usize) };
                 for (i, s) in out.iter_mut().enumerate() {
                     *s += unsafe { row.add(i).read_volatile() };
                 }
@@ -383,7 +495,12 @@ mod tests {
     }
 
     /// The same lanes on the CPU (transposed direct form II, like the GPU).
-    fn cpu(lanes: &[ModalLane], outputs: usize, input: &[Vec<f32>], state: &mut [[f32; 2]]) -> Vec<Vec<f32>> {
+    fn cpu(
+        lanes: &[ModalLane],
+        outputs: usize,
+        input: &[Vec<f32>],
+        state: &mut [[f32; 2]],
+    ) -> Vec<Vec<f32>> {
         let n = input[0].len();
         let mut out = vec![vec![0.0f32; n]; outputs];
         for (lane, z) in lanes.iter().zip(state.iter_mut()) {
@@ -401,7 +518,14 @@ mod tests {
     #[test]
     fn one_persistent_kernel_at_a_time() {
         let _serial = crate::serial();
-        let lanes: Vec<ModalLane> = (0..256).map(|_| ModalLane { b0: 0.001, a1: -1.9, a2: 0.95, ..Default::default() }).collect();
+        let lanes: Vec<ModalLane> = (0..256)
+            .map(|_| ModalLane {
+                b0: 0.001,
+                a1: -1.9,
+                a2: 0.95,
+                ..Default::default()
+            })
+            .collect();
         let first = match PersistentModalBank::new(&lanes, 1, 1, 256, Duration::from_millis(20)) {
             Ok(b) => b,
             Err(e) => return eprintln!("skipping: {e}"),
@@ -409,7 +533,8 @@ mod tests {
         let second = PersistentModalBank::new(&lanes, 1, 1, 256, Duration::from_millis(20));
         assert!(second.is_err_and(|e| e.contains("already running")));
         drop(first);
-        let mut again = PersistentModalBank::new(&lanes, 1, 1, 256, Duration::from_millis(20)).expect("free again after the first is dropped");
+        let mut again = PersistentModalBank::new(&lanes, 1, 1, 256, Duration::from_millis(20))
+            .expect("free again after the first is dropped");
         let mut out = vec![0.0f32; 256];
         assert!(again.process(&[&[0.0f32; 256]], &mut [&mut out]));
     }
@@ -423,7 +548,16 @@ mod tests {
         let lanes: Vec<ModalLane> = (0..512)
             .map(|i| {
                 let [b0, b1, b2, a1, a2] = resonator(60.0 + 7.0 * i as f32, 48_000.0, 0.999);
-                ModalLane { b0, b1, b2, a1, a2, input: 0, output: 0, pad: 0 }
+                ModalLane {
+                    b0,
+                    b1,
+                    b2,
+                    a1,
+                    a2,
+                    input: 0,
+                    output: 0,
+                    pad: 0,
+                }
             })
             .collect();
         let mut bank = match PersistentModalBank::new(&lanes, 1, 1, 64, Duration::from_millis(20)) {
@@ -431,29 +565,56 @@ mod tests {
             Err(e) => return eprintln!("skipping: {e}"),
         };
         let before = bank.gpu.generation();
-        bank.gpu.lost.store(true, std::sync::atomic::Ordering::Relaxed);
+        bank.gpu
+            .lost
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         let mut out = vec![1.0f32; 64];
-        assert!(!bank.process(&[&[1.0f32; 64]], &mut [&mut out]), "a lost bank does not answer");
+        assert!(
+            !bank.process(&[&[1.0f32; 64]], &mut [&mut out]),
+            "a lost bank does not answer"
+        );
         assert!(out.iter().all(|&v| v == 0.0), "a lost bank is silent");
         assert!(bank.lost(), "the bank reports its lost device");
         let mut bank = bank.revive().expect("built again");
         assert!(!bank.lost(), "the new bank is not on a lost device");
-        assert!(bank.gpu.generation() > before, "built again on a new device");
+        assert!(
+            bank.gpu.generation() > before,
+            "built again on a new device"
+        );
         let input: Vec<f32> = (0..64).map(|i| if i == 3 { 1.0 } else { 0.0 }).collect();
         let mut state = vec![[0.0f32; 2]; lanes.len()];
         let want = cpu(&lanes, 1, std::slice::from_ref(&input), &mut state);
         let mut got = vec![0.0f32; 64];
-        assert!(bank.process(&[&input], &mut [&mut got]), "the new bank answers");
+        assert!(
+            bank.process(&[&input], &mut [&mut got]),
+            "the new bank answers"
+        );
         let peak = want[0].iter().map(|v| v.abs()).fold(1e-3f32, f32::max);
-        let worst = got.iter().zip(&want[0]).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        let worst = got
+            .iter()
+            .zip(&want[0])
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
         assert!(worst < 1e-3 * peak, "off by {worst} (peak {peak})");
     }
 
     #[test]
     fn blocks_after_an_idle_pause() {
         let _serial = crate::serial();
-        let lanes: Vec<ModalLane> = (0..2048).map(|i| ModalLane { b0: 0.001, a1: -1.9, a2: 0.95, input: 0, output: (i % 2) as u32, ..Default::default() }).collect();
-        let Ok(mut bank) = PersistentModalBank::new(&lanes, 1, 2, 64, Duration::from_millis(50)) else { return eprintln!("skipping") };
+        let lanes: Vec<ModalLane> = (0..2048)
+            .map(|i| ModalLane {
+                b0: 0.001,
+                a1: -1.9,
+                a2: 0.95,
+                input: 0,
+                output: (i % 2) as u32,
+                ..Default::default()
+            })
+            .collect();
+        let Ok(mut bank) = PersistentModalBank::new(&lanes, 1, 2, 64, Duration::from_millis(50))
+        else {
+            return eprintln!("skipping");
+        };
         let input = vec![0.0f32; 64];
         for pause in [0u64, 1, 10, 100, 400, 1000] {
             std::thread::sleep(Duration::from_millis(pause));
@@ -474,7 +635,16 @@ mod tests {
         let lanes: Vec<ModalLane> = (0..2048)
             .map(|i| {
                 let [b0, b1, b2, a1, a2] = resonator(60.0 + 7.0 * i as f32, 48_000.0, 0.9995);
-                ModalLane { b0, b1, b2, a1, a2, input: (i % 2) as u32, output: (i % 2) as u32, pad: 0 }
+                ModalLane {
+                    b0,
+                    b1,
+                    b2,
+                    a1,
+                    a2,
+                    input: (i % 2) as u32,
+                    output: (i % 2) as u32,
+                    pad: 0,
+                }
             })
             .collect();
         let mut bank = match PersistentModalBank::new(&lanes, 2, 2, 64, Duration::from_millis(20)) {
@@ -484,7 +654,19 @@ mod tests {
         let mut state = vec![[0.0f32; 2]; lanes.len()];
         let mut times = Vec::new();
         for block in 0..400 {
-            let input: Vec<Vec<f32>> = (0..2).map(|c| (0..64).map(|i| if (block * 64 + i) % 997 == c * 13 { 1.0 } else { 0.0 }).collect()).collect();
+            let input: Vec<Vec<f32>> = (0..2)
+                .map(|c| {
+                    (0..64)
+                        .map(|i| {
+                            if (block * 64 + i) % 997 == c * 13 {
+                                1.0
+                            } else {
+                                0.0
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
             let want = cpu(&lanes, 2, &input, &mut state);
             let mut got = vec![vec![0.0f32; 64]; 2];
             let begun = Instant::now();
@@ -496,9 +678,16 @@ mod tests {
             times.push(begun.elapsed().as_micros() as u64);
             assert!(ok, "block {block}: the GPU missed the deadline");
             for o in 0..2 {
-                let worst = got[o].iter().zip(&want[o]).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+                let worst = got[o]
+                    .iter()
+                    .zip(&want[o])
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0f32, f32::max);
                 let peak = want[o].iter().map(|v| v.abs()).fold(1e-3f32, f32::max);
-                assert!(worst < 1e-3 * peak.max(1.0), "block {block}, output {o}: off by {worst} (peak {peak})");
+                assert!(
+                    worst < 1e-3 * peak.max(1.0),
+                    "block {block}, output {o}: off by {worst} (peak {peak})"
+                );
             }
         }
         // A reset silences the ringing resonators at once.
@@ -510,8 +699,17 @@ mod tests {
             let mut outs: Vec<&mut [f32]> = out.iter_mut().map(|c| &mut c[..]).collect();
             assert!(bank.process(&ins, &mut outs));
         }
-        assert!(out.iter().flatten().all(|&v| v == 0.0), "reset clears the state");
+        assert!(
+            out.iter().flatten().all(|&v| v == 0.0),
+            "reset clears the state"
+        );
         times.sort();
-        eprintln!("persistent kernel on {}: 64 frames x 2048 resonators, median {} us, 99% {} us, max {} us", bank.adapter(), times[times.len() / 2], times[times.len() * 99 / 100], times[times.len() - 1]);
+        eprintln!(
+            "persistent kernel on {}: 64 frames x 2048 resonators, median {} us, 99% {} us, max {} us",
+            bank.adapter(),
+            times[times.len() / 2],
+            times[times.len() * 99 / 100],
+            times[times.len() - 1]
+        );
     }
 }

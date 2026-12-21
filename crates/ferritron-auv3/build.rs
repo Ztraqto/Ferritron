@@ -19,10 +19,18 @@ fn main() {
     for framework in ["AudioToolbox", "CoreAudioKit", "Foundation", "AVFAudio"] {
         println!("cargo::rustc-link-lib=framework={framework}");
     }
-    println!("cargo::rustc-link-lib=framework={}", if os == "macos" { "AppKit" } else { "UIKit" });
+    println!(
+        "cargo::rustc-link-lib=framework={}",
+        if os == "macos" { "AppKit" } else { "UIKit" }
+    );
     // `cargo check` from another OS has no Objective-C toolchain.
     if std::env::var_os("FERRITRON_SKIP_NATIVE").is_some() {
         return;
     }
-    cc::Build::new().file("objc/auv3.m").flag("-fobjc-arc").flag("-fapplication-extension").define("FERRITRON_AUV3_CLASS", class.as_str()).compile("ferritron_auv3");
+    cc::Build::new()
+        .file("objc/auv3.m")
+        .flag("-fobjc-arc")
+        .flag("-fapplication-extension")
+        .define("FERRITRON_AUV3_CLASS", class.as_str())
+        .compile("ferritron_auv3");
 }

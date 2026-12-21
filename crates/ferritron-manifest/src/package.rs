@@ -158,16 +158,23 @@ pub enum Lv2Port {
 /// input beyond instruments) keeps the 1.3.0 ports, plus the MIDI output as the
 /// last port (added in 2.0.0, so the earlier ports keep their indices); one that
 /// uses 1.3.1's audio features also gets a Time port.
-pub fn lv2_port_plan(instrument: bool, min_channels: u32, max_channels: u32, sidechain: Option<u32>, midi_input: bool) -> Vec<Lv2Port> {
+pub fn lv2_port_plan(
+    instrument: bool,
+    min_channels: u32,
+    max_channels: u32,
+    sidechain: Option<u32>,
+    midi_input: bool,
+) -> Vec<Lv2Port> {
     let n = 2u32.clamp(min_channels.max(1), max_channels.max(min_channels).max(1));
     let extended = midi_input || sidechain.is_some() || n != 2;
     let mut plan = Vec::new();
     if !instrument {
         plan.extend((0..n).map(Lv2Port::In));
-        if let Some(sc) = sidechain {
-            let m = if sc == 0 { n } else { sc };
-            plan.extend((0..m).map(Lv2Port::Sidechain));
-        }
+    }
+    // An instrument's sidechain is its only audio input (2.2: before, instruments had none).
+    if let Some(sc) = sidechain {
+        let m = if sc == 0 { n } else { sc };
+        plan.extend((0..m).map(Lv2Port::Sidechain));
     }
     plan.extend((0..n).map(Lv2Port::Out));
     if instrument || midi_input {
@@ -185,16 +192,28 @@ pub fn lv2_port_plan(instrument: bool, min_channels: u32, max_channels: u32, sid
 fn lv2_channel_name(prefix: &str, label: &str, channel: u32, count: u32) -> (String, String) {
     if count == 2 {
         let side = if channel == 0 { "l" } else { "r" };
-        (format!("{prefix}_{side}"), format!("{label} {}", side.to_uppercase()))
+        (
+            format!("{prefix}_{side}"),
+            format!("{label} {}", side.to_uppercase()),
+        )
     } else {
-        (format!("{prefix}_{}", channel + 1), format!("{label} {}", channel + 1))
+        (
+            format!("{prefix}_{}", channel + 1),
+            format!("{label} {}", channel + 1),
+        )
     }
 }
 
 impl Manifest {
     /// [`lv2_port_plan`] of this plugin.
     pub fn lv2_ports(&self) -> Vec<Lv2Port> {
-        lv2_port_plan(self.instrument, self.audio.min_channels, self.audio.max_channels, self.audio.sidechain, self.midi_input)
+        lv2_port_plan(
+            self.instrument,
+            self.audio.min_channels,
+            self.audio.max_channels,
+            self.audio.sidechain,
+            self.midi_input,
+        )
     }
 }
 
@@ -241,7 +260,11 @@ impl HostParam {
 
     pub fn default_normalized(&self) -> f64 {
         let (min, max) = self.range();
-        if max <= min { 0.0 } else { ((self.default - min) / (max - min)).clamp(0.0, 1.0) }
+        if max <= min {
+            0.0
+        } else {
+            ((self.default - min) / (max - min)).clamp(0.0, 1.0)
+        }
     }
 }
 
@@ -292,11 +315,20 @@ impl Manifest {
         }
         if self.quality {
             let choices = ["Auto", "Normal", "Best"].map(String::from).to_vec();
-            out.push(builtin("ferritron.quality", "Quality", Kind::Enum { choices }, false));
+            out.push(builtin(
+                "ferritron.quality",
+                "Quality",
+                Kind::Enum { choices },
+                false,
+            ));
         }
         for (i, p) in out.iter_mut().enumerate() {
             p.index = i;
-            p.symbol = p.key.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+            p.symbol = p
+                .key
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                .collect();
         }
         out
     }
@@ -323,19 +355,30 @@ impl Manifest {
         // VST3 classes (moduleinfo.json). `.com` is the text a Windows host shows for the bytes,
         // `.plain` the one other systems show.
         for (name, id, explicit) in [
-            ("class-id", Some(self.vst3_class_bytes()), self.vst3_class_id.is_some()),
+            (
+                "class-id",
+                Some(self.vst3_class_bytes()),
+                self.vst3_class_id.is_some(),
+            ),
             ("controller-id", self.vst3_controller_id, true),
             ("compat-id", self.vst3_compat.as_ref().map(|c| c.id), true),
         ] {
             let id = id.unwrap_or([0; 16]);
             // On Windows an explicit GUID is stored in COM order, so the host shows it as written.
             let on_windows = if explicit { windows_tuid(&id) } else { id };
-            scope.text(&format!("vst3.{name}.com"), vst3_uid_string(&on_windows, true));
+            scope.text(
+                &format!("vst3.{name}.com"),
+                vst3_uid_string(&on_windows, true),
+            );
             scope.text(&format!("vst3.{name}.plain"), vst3_uid_string(&id, false));
         }
         scope.flag("vst3.controller", self.vst3_controller_id.is_some());
         scope.flag("vst3.compat", self.vst3_compat.is_some());
-        let replaces = self.vst3_compat.as_ref().map(|c| c.replaces.clone()).unwrap_or_default();
+        let replaces = self
+            .vst3_compat
+            .as_ref()
+            .map(|c| c.replaces.clone())
+            .unwrap_or_default();
         scope.flag("vst3.has-replaces", !replaces.is_empty());
         let count = replaces.len();
         scope.list(
@@ -352,7 +395,12 @@ impl Manifest {
                 })
                 .collect(),
         );
-        let subs: Vec<String> = self.vst3_sub_categories().split('|').filter(|c| !c.is_empty()).map(str::to_string).collect();
+        let subs: Vec<String> = self
+            .vst3_sub_categories()
+            .split('|')
+            .filter(|c| !c.is_empty())
+            .map(str::to_string)
+            .collect();
         let sub_count = subs.len();
         scope.list(
             "vst3.subcategories",
@@ -376,7 +424,11 @@ impl Manifest {
         scope.text("params.count", params.len().to_string());
         let plan = self.lv2_ports();
         let main = plan.iter().filter(|p| matches!(p, Lv2Port::Out(_))).count() as u32;
-        let side = plan.iter().filter(|p| matches!(p, Lv2Port::Sidechain(_))).count() as u32;
+        let side = plan
+            .iter()
+            .filter(|p| matches!(p, Lv2Port::Sidechain(_)))
+            .count() as u32;
+        scope.flag("stereo-sidechain", side == 2);
         let first = params.len();
         let lv2ports = plan
             .iter()
@@ -396,8 +448,24 @@ impl Manifest {
                 };
                 item.text("symbol", symbol);
                 item.text("name", name);
-                item.flag("input", matches!(p, Lv2Port::In(_) | Lv2Port::Sidechain(_) | Lv2Port::Midi | Lv2Port::Time | Lv2Port::Freewheel));
-                item.flag("audio", matches!(p, Lv2Port::In(_) | Lv2Port::Sidechain(_) | Lv2Port::Out(_)));
+                item.flag(
+                    "input",
+                    matches!(
+                        p,
+                        Lv2Port::In(_)
+                            | Lv2Port::Sidechain(_)
+                            | Lv2Port::Midi
+                            | Lv2Port::Time
+                            | Lv2Port::Freewheel
+                    ),
+                );
+                item.flag(
+                    "audio",
+                    matches!(p, Lv2Port::In(_) | Lv2Port::Sidechain(_) | Lv2Port::Out(_)),
+                );
+                item.flag("sidechain", matches!(p, Lv2Port::Sidechain(_)));
+                item.flag("side-left", side == 2 && *p == Lv2Port::Sidechain(0));
+                item.flag("side-right", side == 2 && *p == Lv2Port::Sidechain(1));
                 // An atom port: MIDI input (`midi_in`) or MIDI output.
                 item.flag("midi", matches!(p, Lv2Port::Midi | Lv2Port::MidiOut));
                 item.flag("midi_in", *p == Lv2Port::Midi);
@@ -465,7 +533,11 @@ impl Manifest {
 
 /// A number as templates print it: integers without a fraction.
 fn number(v: f64) -> String {
-    if v.is_finite() && v.fract() == 0.0 && v.abs() < 1e15 { format!("{}", v as i64) } else { format!("{v}") }
+    if v.is_finite() && v.fract() == 0.0 && v.abs() < 1e15 {
+        format!("{}", v as i64)
+    } else {
+        format!("{v}")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -533,7 +605,9 @@ impl Escape {
                 (Self::Quoted, '\r') => out.push_str("\\r"),
                 (Self::Quoted, '\t') => out.push_str("\\t"),
                 (Self::Quoted, '<') => out.push_str("\\u003c"),
-                (Self::Quoted, c) if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+                (Self::Quoted, c) if (c as u32) < 0x20 => {
+                    out.push_str(&format!("\\u{:04x}", c as u32))
+                }
                 (_, c) => out.push(c),
             }
         }
@@ -550,7 +624,9 @@ fn tag(text: &str) -> Option<(Option<char>, &str, usize)> {
     let end = body.find('}')?;
     let name = &body[..end];
     let valid = name.chars().next().is_some_and(|c| c.is_ascii_lowercase())
-        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | '_'));
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | '_'));
     valid.then(|| (sigil, name, 1 + sigil.is_some() as usize + end + 1))
 }
 
@@ -586,7 +662,12 @@ fn section_end(text: &str, name: &str) -> Result<(usize, usize), String> {
     Err(format!("{{#{name}}} has no {{/{name}}}"))
 }
 
-fn render_into(template: &str, stack: &[&Scope], escape: Escape, out: &mut String) -> Result<(), String> {
+fn render_into(
+    template: &str,
+    stack: &[&Scope],
+    escape: Escape,
+    out: &mut String,
+) -> Result<(), String> {
     let mut rest = template;
     while let Some(i) = rest.find('{') {
         out.push_str(&rest[..i]);
@@ -607,7 +688,8 @@ fn render_into(template: &str, stack: &[&Scope], escape: Escape, out: &mut Strin
             Some(s) => {
                 let (body_len, close_len) = section_end(after, name)?;
                 let body = &after[..body_len];
-                let value = lookup(stack, name).ok_or_else(|| format!("unknown section {{{s}{name}}}"))?;
+                let value =
+                    lookup(stack, name).ok_or_else(|| format!("unknown section {{{s}{name}}}"))?;
                 let shown = match value {
                     Value::Text(v) => !v.is_empty(),
                     Value::Flag(v) => *v,
@@ -637,21 +719,59 @@ fn render_into(template: &str, stack: &[&Scope], escape: Escape, out: &mut Strin
 }
 
 #[cfg(test)]
+mod lv2_tests {
+    use super::*;
+
+    #[test]
+    fn an_instruments_sidechain_is_its_only_audio_input() {
+        use Lv2Port::*;
+        assert_eq!(
+            lv2_port_plan(true, 1, 2, Some(2), false),
+            [
+                Sidechain(0),
+                Sidechain(1),
+                Out(0),
+                Out(1),
+                Midi,
+                Time,
+                Latency,
+                Freewheel,
+                MidiOut
+            ]
+        );
+        // Without one: the ports it always had.
+        assert_eq!(
+            lv2_port_plan(true, 1, 2, None, false),
+            [Out(0), Out(1), Midi, Latency, Freewheel, MidiOut]
+        );
+    }
+}
+
+#[cfg(test)]
 mod vst3_tests {
     use super::*;
 
     #[test]
     fn host_strings_of_a_class_id() {
         let bytes = crate::parse_guid("3E6B2A90-4C17-4D61-9D5B-1F7A0C2E8B11").unwrap();
-        assert_eq!(vst3_uid_string(&bytes, false), "3E6B2A904C174D619D5B1F7A0C2E8B11");
+        assert_eq!(
+            vst3_uid_string(&bytes, false),
+            "3E6B2A904C174D619D5B1F7A0C2E8B11"
+        );
         // FUID::toString on Windows: Data1, Data2 and Data3 are little endian in memory
-        assert_eq!(vst3_uid_string(&bytes, true), "902A6B3E174C614D9D5B1F7A0C2E8B11");
+        assert_eq!(
+            vst3_uid_string(&bytes, true),
+            "902A6B3E174C614D9D5B1F7A0C2E8B11"
+        );
     }
 
     #[test]
     fn the_derived_class_id_is_stable() {
         // These bytes are in users' projects (hosts store the class ID): never change them.
-        assert_eq!(class_id("dev.ferritron.examples.gain"), class_id("dev.ferritron.examples.gain"));
+        assert_eq!(
+            class_id("dev.ferritron.examples.gain"),
+            class_id("dev.ferritron.examples.gain")
+        );
         assert_ne!(class_id("a.b"), class_id("a.c"));
     }
 
@@ -668,7 +788,12 @@ mod vst3_tests {
             "3E6B2A904C174D619D5B1F7A0C2E8B11|A1C4F7E26B384C908F2D5E7B3A91C640|C|11111111222233334444555555555555,AAAAAAAABBBBCCCCDDDDEEEEEEEEEEEE|Fx/EQ"
         );
         let plain = crate::parse("[plugin]\nid = \"a.b\"\nname = \"X\"").unwrap();
-        let none = render("{#vst3.controller}C{/vst3.controller}{^vst3.has-replaces}n{/vst3.has-replaces}", &plain.template_scope(), Escape::None).unwrap();
+        let none = render(
+            "{#vst3.controller}C{/vst3.controller}{^vst3.has-replaces}n{/vst3.has-replaces}",
+            &plain.template_scope(),
+            Escape::None,
+        )
+        .unwrap();
         assert_eq!(none, "n");
     }
 }
@@ -686,7 +811,10 @@ mod tests {
         let m = crate::parse(SRC).unwrap();
         let p = m.host_params();
         let keys: Vec<&str> = p.iter().map(|p| p.key.as_str()).collect();
-        assert_eq!(keys, ["gain", "mode", "ferritron.bypass", "ferritron.quality"]);
+        assert_eq!(
+            keys,
+            ["gain", "mode", "ferritron.bypass", "ferritron.quality"]
+        );
         assert!(p[2].bypass && p[2].automatable && !p[3].automatable);
         assert_eq!(p[2].symbol, "ferritron_bypass");
         assert_eq!(p[1].default, 1.0);
@@ -699,9 +827,15 @@ mod tests {
         let m = crate::parse(SRC).unwrap();
         let scope = m.template_scope();
         let t = "{name}:{#params}[{index}={symbol}{#enum}({#choices}{name}{^last},{/last}{/choices}){/enum}]{/params} {after.2}{#instrument}I{/instrument}{^instrument}E{/instrument}";
-        assert_eq!(render(t, &scope, Escape::None).unwrap(), "X:[0=gain][1=mode(A,B)][2=ferritron_bypass][3=ferritron_quality(Auto,Normal,Best)] 6E");
+        assert_eq!(
+            render(t, &scope, Escape::None).unwrap(),
+            "X:[0=gain][1=mode(A,B)][2=ferritron_bypass][3=ferritron_quality(Auto,Normal,Best)] 6E"
+        );
         // JSON braces and Turtle stay text.
-        assert_eq!(render("{\"a\": {name}} {not a tag}", &scope, Escape::Quoted).unwrap(), "{\"a\": X} {not a tag}");
+        assert_eq!(
+            render("{\"a\": {name}} {not a tag}", &scope, Escape::Quoted).unwrap(),
+            "{\"a\": X} {not a tag}"
+        );
         assert!(render("{nope}", &scope, Escape::None).is_err());
         assert!(render("{#params}x", &scope, Escape::None).is_err());
         let mut s = Scope::default();

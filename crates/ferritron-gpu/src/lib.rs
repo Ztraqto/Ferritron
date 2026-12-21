@@ -32,17 +32,20 @@ pub mod iir;
 pub mod kernel;
 pub mod nodes;
 pub mod room;
+/// The node graph, re-exported so plugins need one dependency.
+pub use ferritron_graph as graph;
 pub use iir::{BatchJob, Biquad, CpuIirBank, IirBank, Lane, RealtimeIirBank};
 pub use kernel::{GpuKernel, Kernel, KernelArgs, KernelFn, KernelNode, KernelState};
 pub use nodes::{ConvolverNode, IirNode, MatrixMixerNode};
-/// The node graph, re-exported so plugins need one dependency.
-pub use ferritron_graph as graph;
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
+use batch::{Batcher, Registry};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{
+    AtomicBool, AtomicU64,
+    Ordering::{Acquire, Relaxed, Release},
+};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use batch::{Batcher, Registry};
 use std::time::{Duration, Instant};
 
 /// Longest the GPU may take to answer one round (or, offline, one tail)
@@ -185,7 +188,11 @@ pub enum Mode {
 impl Mode {
     /// `Mode::Offline` when the host renders offline.
     pub fn from_offline(offline: bool) -> Self {
-        if offline { Mode::Offline } else { Mode::Realtime }
+        if offline {
+            Mode::Offline
+        } else {
+            Mode::Realtime
+        }
     }
 }
 
@@ -289,9 +296,13 @@ impl Convolver {
         let history_len = (split + max_block * 4).next_power_of_two();
         // Results the GPU may finish before the audio thread reads them.
         let results = 2 * (delay + max_block.div_ceil(grid)) + 4;
+        // Input the GPU thread may fall behind by before it restarts: twice its latency plus a
+        // block, at least four blocks (it was 16 blocks; input that much later has missed its
+        // output anyway).
+        let queue = (max_block * 4).max(2 * (delay * grid + max_block));
         let shared = Arc::new(Shared {
             exchange: Mutex::new(Exchange {
-                pending: Vec::with_capacity(max_block * 16),
+                pending: Vec::with_capacity(queue),
                 pending_start: 0,
                 completed: 0,
                 results: (0..results).map(|_| (u64::MAX, vec![0.0; grid])).collect(),
@@ -315,7 +326,7 @@ impl Convolver {
                 shared: shared.clone(),
                 work: Mutex::new(ConvWork {
                     result: vec![0.0; grid],
-                    samples: Vec::with_capacity(max_block * 16),
+                    samples: Vec::with_capacity(queue),
                     next: 0,
                     completed: 0,
                     gpu,
@@ -327,7 +338,8 @@ impl Convolver {
                     retry_at: None,
                 }),
             });
-            let batcher = CONVOLVERS.register("ferritron-gpu-convolution", run_convolutions, slot.clone())?;
+            let batcher =
+                CONVOLVERS.register("ferritron-gpu-convolution", run_convolutions, slot.clone())?;
             (Some((slot, batcher)), adapter)
         };
         Ok(Self {
@@ -406,7 +418,10 @@ impl Convolver {
     /// block (and a due restart waits for it too).
     fn send_input(&mut self) {
         let mut ex = if self.offline {
-            self.shared.exchange.lock().unwrap_or_else(PoisonError::into_inner)
+            self.shared
+                .exchange
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
         } else {
             match self.shared.exchange.try_lock() {
                 Ok(ex) => ex,
@@ -455,12 +470,20 @@ impl Convolver {
             return;
         }
         let mut ex = if self.offline {
-            let ex = self.shared.exchange.lock().unwrap_or_else(PoisonError::into_inner);
+            let ex = self
+                .shared
+                .exchange
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             let ready = |ex: &mut Exchange| {
                 let n = ex.results.len();
                 ex.results[g as usize % n].0 != g && !ex.stop && !self.shared.lost.load(Relaxed)
             };
-            let (ex, timeout) = self.shared.done.wait_timeout_while(ex, GPU_WAIT, ready).unwrap_or_else(PoisonError::into_inner);
+            let (ex, timeout) = self
+                .shared
+                .done
+                .wait_timeout_while(ex, GPU_WAIT, ready)
+                .unwrap_or_else(PoisonError::into_inner);
             if timeout.timed_out() {
                 // No answer in time: the GPU counts as lost (G3).
                 self.shared.lost.store(true, Relaxed);
@@ -571,7 +594,11 @@ impl Convolver {
 
 impl Drop for Convolver {
     fn drop(&mut self) {
-        self.shared.exchange.lock().unwrap_or_else(PoisonError::into_inner).stop = true;
+        self.shared
+            .exchange
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .stop = true;
         self.shared.done.notify_all();
         if let Some((slot, batcher)) = self.slot.take() {
             CONVOLVERS.unregister(&slot, &batcher);
@@ -621,7 +648,11 @@ fn run_convolutions(batcher: &Batcher<ConvSlot>) {
         // A lost convolver is tried again every REBUILD_RETRY; otherwise the
         // thread sleeps until a convolver notifies it.
         let lost_now = batcher.slots().iter().any(|s| s.shared.lost.load(Acquire));
-        let limit = if lost_now { REBUILD_RETRY } else { Duration::MAX };
+        let limit = if lost_now {
+            REBUILD_RETRY
+        } else {
+            Duration::MAX
+        };
         match batcher.wait_within(limit) {
             Some(true) | None => {}
             Some(false) => return,
@@ -631,28 +662,42 @@ fn run_convolutions(batcher: &Batcher<ConvSlot>) {
         let slots = batcher.slots();
         for slot in &slots {
             if slot.shared.oversized.swap(false, Acquire) {
-                eprintln!("ferritron: a convolution was called with a block longer than its max_block; the GPU cannot keep up with it in real time, so some tail blocks are missed (see missed_blocks())");
+                eprintln!(
+                    "ferritron: a convolution was called with a block longer than its max_block; the GPU cannot keep up with it in real time, so some tail blocks are missed (see missed_blocks())"
+                );
             }
         }
-        let mut works: Vec<_> = slots.iter().map(|s| s.work.lock().unwrap_or_else(PoisonError::into_inner)).collect();
+        let mut works: Vec<_> = slots
+            .iter()
+            .map(|s| s.work.lock().unwrap_or_else(PoisonError::into_inner))
+            .collect();
         // Build lost convolvers again (on a new device if the old one is lost).
         for (slot, work) in slots.iter().zip(works.iter_mut()) {
             // A convolver whose device was replaced under it counts as lost.
             if work.gpu.ctx.generation != GENERATION.load(Acquire) {
                 slot.shared.lost.store(true, Release);
             }
-            if !slot.shared.lost.load(Acquire) || work.retry_at.is_some_and(|t| std::time::Instant::now() < t) {
+            if !slot.shared.lost.load(Acquire)
+                || work.retry_at.is_some_and(|t| std::time::Instant::now() < t)
+            {
                 continue;
             }
             if let Err(why) = rebuild(slot, work) {
-                eprintln!("ferritron: convolution waits for the GPU ({why}); it is tried again in {} s", REBUILD_RETRY.as_secs());
+                eprintln!(
+                    "ferritron: convolution waits for the GPU ({why}); it is tried again in {} s",
+                    REBUILD_RETRY.as_secs()
+                );
                 work.retry_at = Some(std::time::Instant::now() + REBUILD_RETRY);
             }
         }
         // Take every convolver's new input, and its restart if one is due.
         for (slot, work) in slots.iter().zip(works.iter_mut()) {
             let (start, completed, restart) = {
-                let mut ex = slot.shared.exchange.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut ex = slot
+                    .shared
+                    .exchange
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
                 let restart = ex.restart.take();
                 if restart.is_some() {
                     // Results of the old stream are void.
@@ -674,23 +719,35 @@ fn run_convolutions(batcher: &Batcher<ConvSlot>) {
         }
         // Rounds: one window of every convolver that has one due, per submission.
         loop {
-            let due: Vec<usize> = (0..works.len()).filter(|&i| !slots[i].shared.lost.load(Relaxed) && works[i].next < works[i].completed).collect();
+            let due: Vec<usize> = (0..works.len())
+                .filter(|&i| {
+                    !slots[i].shared.lost.load(Relaxed) && works[i].next < works[i].completed
+                })
+                .collect();
             let Some(&first) = due.first() else { break };
             let begun = Instant::now();
             let ctx = works[first].gpu.ctx.clone();
             // The device answers, or it is lost: a panic (a wgpu call that
             // failed), or no answer within GPU_WAIT.
             let round = catch_unwind(AssertUnwindSafe(|| {
-                let mut encoder = ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                let mut encoder = ctx
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
                 for &i in &due {
                     let k = works[i].next;
                     works[i].gpu.encode(k, &mut encoder);
                 }
                 ctx.queue.submit([encoder.finish()]);
                 for &i in &due {
-                    works[i].gpu.staging.map_async(wgpu::MapMode::Read, .., |_| {});
+                    works[i]
+                        .gpu
+                        .staging
+                        .map_async(wgpu::MapMode::Read, .., |_| {});
                 }
-                ctx.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(GPU_WAIT) })
+                ctx.device.poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(GPU_WAIT),
+                })
             }));
             if !matches!(round, Ok(Ok(_))) {
                 let why = match round {
@@ -698,7 +755,9 @@ fn run_convolutions(batcher: &Batcher<ConvSlot>) {
                     Err(_) => "a GPU call panicked".into(),
                     Ok(Ok(_)) => unreachable!(),
                 };
-                eprintln!("ferritron: the GPU is lost for convolution ({why}); the convolvers pass their input through");
+                eprintln!(
+                    "ferritron: the GPU is lost for convolution ({why}); the convolvers pass their input through"
+                );
                 lose(&ctx, &slots);
                 break;
             }
@@ -709,7 +768,10 @@ fn run_convolutions(batcher: &Batcher<ConvSlot>) {
                 let target = work.next + work.gpu.delay;
                 let shared = &slots[i].shared;
                 shared.last_gpu_micros.store(micros, Relaxed);
-                let mut ex = shared.exchange.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut ex = shared
+                    .exchange
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
                 let n = ex.results.len();
                 let slot = &mut ex.results[target as usize % n];
                 slot.0 = target;
@@ -728,7 +790,11 @@ fn lose(ctx: &Context, slots: &[Arc<ConvSlot>]) {
     ctx.lost.store(true, Relaxed);
     for slot in slots {
         // Under the lock, so an offline waiter cannot miss the notification.
-        let _ex = slot.shared.exchange.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ex = slot
+            .shared
+            .exchange
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         slot.shared.lost.store(true, Release);
         slot.shared.done.notify_all();
     }
@@ -746,7 +812,9 @@ fn rebuild(slot: &ConvSlot, work: &mut ConvWork) -> Result<(), String> {
     work.next = u64::MAX;
     work.completed = 0;
     work.retry_at = None;
-    slot.shared.device_generation.store(work.gpu.ctx.generation, Relaxed);
+    slot.shared
+        .device_generation
+        .store(work.gpu.ctx.generation, Relaxed);
     slot.shared.rebuilds.fetch_add(1, Release);
     slot.shared.lost.store(false, Release);
     Ok(())
@@ -788,7 +856,12 @@ struct ContextSlot {
     retry_at: Option<std::time::Instant>,
 }
 
-static CONTEXT: Mutex<ContextSlot> = Mutex::new(ContextSlot { current: None, never: None, generation: 0, retry_at: None });
+static CONTEXT: Mutex<ContextSlot> = Mutex::new(ContextSlot {
+    current: None,
+    never: None,
+    generation: 0,
+    retry_at: None,
+});
 
 /// Devices replaced after a loss, kept until the process ends (see [`context`]).
 static RETIRED: Mutex<Vec<Arc<Context>>> = Mutex::new(Vec::new());
@@ -804,13 +877,19 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 /// anyway. The others are tried only when it has no hardware GPU.
 /// `WGPU_BACKEND` (e.g. `dx12`) chooses instead.
 fn adapter() -> Result<wgpu::Adapter, String> {
-    let options = wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() };
+    let options = wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        ..Default::default()
+    };
     let open = |backends: wgpu::Backends| {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = backends;
-        pollster::block_on(wgpu::Instance::new(descriptor).request_adapter(&options)).map_err(|e| format!("no GPU adapter: {e}"))
+        pollster::block_on(wgpu::Instance::new(descriptor).request_adapter(&options))
+            .map_err(|e| format!("no GPU adapter: {e}"))
     };
-    if let Some(chosen) = dev_env("WGPU_BACKEND").map(|v| wgpu::Backends::from_comma_list(&v.to_lowercase())) {
+    if let Some(chosen) =
+        dev_env("WGPU_BACKEND").map(|v| wgpu::Backends::from_comma_list(&v.to_lowercase()))
+    {
         return open(chosen);
     }
     match open(wgpu::Backends::VULKAN | wgpu::Backends::METAL) {
@@ -844,7 +923,10 @@ pub(crate) fn context() -> Result<Arc<Context>, String> {
                 // The Vulkan side may still hold the old device's raw handle
                 // (its `adopt` keeps a device it does not see as lost): keep
                 // the old one alive, so that handle never dangles.
-                RETIRED.lock().unwrap_or_else(PoisonError::into_inner).push(old);
+                RETIRED
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(old);
             }
             GENERATION.store(generation, Release);
             Ok(ctx)
@@ -876,7 +958,10 @@ fn open_context(generation: u64) -> Result<Arc<Context>, String> {
             let started = std::time::Instant::now();
             let trace = |what: &str| {
                 if dev_env("FERRITRON_TRACE").is_some() {
-                    eprintln!("ferritron: gpu {what} ({:.1} ms)", started.elapsed().as_secs_f64() * 1e3);
+                    eprintln!(
+                        "ferritron: gpu {what} ({:.1} ms)",
+                        started.elapsed().as_secs_f64() * 1e3
+                    );
                 }
             };
             let adapter = adapter()?;
@@ -899,10 +984,12 @@ fn open_context(generation: u64) -> Result<Arc<Context>, String> {
                 experimental_features: unsafe { wgpu::ExperimentalFeatures::enabled() },
                 ..Default::default()
             };
-            let (device, queue) = match unsafe { shared_vulkan_device(&adapter, &descriptor, &info.name) } {
-                Some(opened) => opened,
-                None => pollster::block_on(adapter.request_device(&descriptor)).map_err(|e| format!("cannot open the GPU: {e}"))?,
-            };
+            let (device, queue) =
+                match unsafe { shared_vulkan_device(&adapter, &descriptor, &info.name) } {
+                    Some(opened) => opened,
+                    None => pollster::block_on(adapter.request_device(&descriptor))
+                        .map_err(|e| format!("cannot open the GPU: {e}"))?,
+                };
             trace("device");
             // With handlers, wgpu reports errors and losses here instead of
             // panicking on an error nobody receives (V1).
@@ -920,7 +1007,10 @@ fn open_context(generation: u64) -> Result<Arc<Context>, String> {
                 }
             });
             let shader = |label: &str, source: &str| {
-                device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) })
+                device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(label),
+                    source: wgpu::ShaderSource::Wgsl(source.into()),
+                })
             };
             let convolution = shader("ferritron-convolution", SHADER);
             let iir = shader("ferritron-iir", iir::SHADER);
@@ -963,10 +1053,16 @@ fn open_context(generation: u64) -> Result<Arc<Context>, String> {
 /// Follows wgpu-hal's `device_from_raw` contract: the device is created
 /// from this adapter with the extensions and features wgpu asks for.
 #[cfg(not(target_vendor = "apple"))]
-unsafe fn shared_vulkan_device(adapter: &wgpu::Adapter, descriptor: &wgpu::DeviceDescriptor, name: &str) -> Option<(wgpu::Device, wgpu::Queue)> {
-    use wgpu::hal::api::Vulkan;
+unsafe fn shared_vulkan_device(
+    adapter: &wgpu::Adapter,
+    descriptor: &wgpu::DeviceDescriptor,
+    name: &str,
+) -> Option<(wgpu::Device, wgpu::Queue)> {
     use ferritron_vulkan::ash::vk;
-    if adapter.get_info().backend != wgpu::Backend::Vulkan || dev_env("FERRITRON_NO_SHARED_VULKAN").is_some() {
+    use wgpu::hal::api::Vulkan;
+    if adapter.get_info().backend != wgpu::Backend::Vulkan
+        || dev_env("FERRITRON_NO_SHARED_VULKAN").is_some()
+    {
         return None;
     }
     let hal = unsafe { adapter.as_hal::<Vulkan>() }?;
@@ -974,7 +1070,10 @@ unsafe fn shared_vulkan_device(adapter: &wgpu::Adapter, descriptor: &wgpu::Devic
     let physical = hal.raw_physical_device();
     let families = unsafe { instance.get_physical_device_queue_family_properties(physical) };
     // The family wgpu would use (graphics and compute), with room for two queues.
-    let family = families.iter().position(|f| f.queue_flags.contains(vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE))? as u32;
+    let family = families.iter().position(|f| {
+        f.queue_flags
+            .contains(vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE)
+    })? as u32;
     if families[family as usize].queue_count < 2 {
         return None;
     }
@@ -982,30 +1081,53 @@ unsafe fn shared_vulkan_device(adapter: &wgpu::Adapter, descriptor: &wgpu::Devic
     let mut extensions = hal.required_device_extensions(features);
     // Tensor cores for ferritron-vulkan: cooperative matrices and 16-bit
     // floats, enabled in Vulkan only (wgpu does not use them).
-    let available = unsafe { instance.enumerate_device_extension_properties(physical) }.unwrap_or_default();
-    let has = |name: &std::ffi::CStr| available.iter().any(|e| e.extension_name_as_c_str() == Ok(name));
-    let coop = has(ferritron_vulkan::ash::khr::cooperative_matrix::NAME) && adapter.features().contains(wgpu::Features::SHADER_F16);
+    let available =
+        unsafe { instance.enumerate_device_extension_properties(physical) }.unwrap_or_default();
+    let has = |name: &std::ffi::CStr| {
+        available
+            .iter()
+            .any(|e| e.extension_name_as_c_str() == Ok(name))
+    };
+    let coop = has(ferritron_vulkan::ash::khr::cooperative_matrix::NAME)
+        && adapter.features().contains(wgpu::Features::SHADER_F16);
     let mut vulkan_features = features;
     if coop {
         extensions.push(ferritron_vulkan::ash::khr::cooperative_matrix::NAME);
-        vulkan_features |= wgpu::Features::SHADER_F16 | wgpu::Features::EXPERIMENTAL_COOPERATIVE_MATRIX;
+        vulkan_features |=
+            wgpu::Features::SHADER_F16 | wgpu::Features::EXPERIMENTAL_COOPERATIVE_MATRIX;
     }
     let mut physical_features = hal.physical_device_features(&extensions, vulkan_features);
     let priorities = [1.0f32, 1.0];
-    let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities)];
+    let queues = [vk::DeviceQueueCreateInfo::default()
+        .queue_family_index(family)
+        .queue_priorities(&priorities)];
     let names: Vec<*const std::ffi::c_char> = extensions.iter().map(|e| e.as_ptr()).collect();
-    let info = vk::DeviceCreateInfo::default().queue_create_infos(&queues).enabled_extension_names(&names);
+    let info = vk::DeviceCreateInfo::default()
+        .queue_create_infos(&queues)
+        .enabled_extension_names(&names);
     let info = physical_features.add_to_device_create(info);
     let raw = unsafe { instance.create_device(physical, &info, None) }.ok()?;
     // wgpu must not destroy the device: ferritron-vulkan uses it too, for
     // the life of the process.
     let open = unsafe {
-        hal.device_from_raw(raw.clone(), Some(Box::new(|| {})), &extensions, features, &descriptor.required_limits, &descriptor.memory_hints, family, 0)
+        hal.device_from_raw(
+            raw.clone(),
+            Some(Box::new(|| {})),
+            &extensions,
+            features,
+            &descriptor.required_limits,
+            &descriptor.memory_hints,
+            family,
+            0,
+        )
     }
     .ok()?;
     drop(hal);
     let opened = unsafe { adapter.create_device_from_hal(open, descriptor) }.ok()?;
-    let native = ferritron_vulkan::Features { cooperative_matrix: coop, ray_query: false };
+    let native = ferritron_vulkan::Features {
+        cooperative_matrix: coop,
+        ray_query: false,
+    };
     unsafe { ferritron_vulkan::Gpu::adopt(instance, physical, raw, family, 1, name, native) };
     Some(opened)
 }
@@ -1013,12 +1135,19 @@ unsafe fn shared_vulkan_device(adapter: &wgpu::Adapter, descriptor: &wgpu::Devic
 /// Apple: wgpu runs on Metal; persistent kernels need native Vulkan
 /// (MoltenVK cannot share wgpu's device), so they use their own device.
 #[cfg(target_vendor = "apple")]
-unsafe fn shared_vulkan_device(_adapter: &wgpu::Adapter, _descriptor: &wgpu::DeviceDescriptor, _name: &str) -> Option<(wgpu::Device, wgpu::Queue)> {
+unsafe fn shared_vulkan_device(
+    _adapter: &wgpu::Adapter,
+    _descriptor: &wgpu::DeviceDescriptor,
+    _name: &str,
+) -> Option<(wgpu::Device, wgpu::Queue)> {
     None
 }
 
 pub(crate) fn entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
-    wgpu::BindGroupEntry { binding, resource: buffer.as_entire_binding() }
+    wgpu::BindGroupEntry {
+        binding,
+        resource: buffer.as_entire_binding(),
+    }
 }
 
 /// One convolver's GPU state, owned by its GPU thread.
@@ -1054,23 +1183,37 @@ impl Gpu {
         let partitions = tail.len().div_ceil(grid);
         if partitions > 65_535 {
             // One workgroup per partition, and a dispatch has at most 65,535.
-            return Err(format!("impulse response too long ({} samples)", tail.len()));
+            return Err(format!(
+                "impulse response too long ({} samples)",
+                tail.len()
+            ));
         }
         let slots = partitions + 1;
         let chunks = partitions.div_ceil(CHUNK);
         // Every sample a window reads, plus input queued ahead of the GPU.
         let ring_len = (n + max_block * 20).next_power_of_two();
         let buffer = |label: &'static str, size: usize, usage: wgpu::BufferUsages| {
-            device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: size as u64, usage, mapped_at_creation: false })
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size as u64,
+                usage,
+                mapped_at_creation: false,
+            })
         };
         use wgpu::BufferUsages as U;
         let params = buffer("params", 48, U::UNIFORM | U::COPY_DST);
         let ring = buffer("input ring", ring_len * 4, U::STORAGE | U::COPY_DST);
         // The IR's spectra: shared if another convolver computed them already.
         let key = (fnv(tail), grid, tail.len());
-        let cached = ctx.spectra.lock().unwrap_or_else(PoisonError::into_inner).get(&key).and_then(std::sync::Weak::upgrade);
+        let cached = ctx
+            .spectra
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+            .and_then(std::sync::Weak::upgrade);
         let fresh = cached.is_none();
-        let h = cached.unwrap_or_else(|| Arc::new(buffer("ir spectra", partitions * n * 8, U::STORAGE)));
+        let h = cached
+            .unwrap_or_else(|| Arc::new(buffer("ir spectra", partitions * n * 8, U::STORAGE)));
         let fdl = buffer("input spectra", slots * n * 8, U::STORAGE | U::COPY_DST);
         let spec = buffer("partial sums", chunks * n * 8, U::STORAGE);
         let out = buffer("tail out", grid * 4, U::STORAGE | U::COPY_SRC);
@@ -1078,11 +1221,29 @@ impl Gpu {
         ctx.queue.write_buffer(&ring, 0, &vec![0u8; ring_len * 4]);
 
         let group = |pipeline: &wgpu::ComputePipeline, entries: &[wgpu::BindGroupEntry]| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipeline.get_bind_group_layout(0), entries })
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &pipeline.get_bind_group_layout(0),
+                entries,
+            })
         };
-        let forward_ring = group(&ctx.forward, &[entry(0, &params), entry(1, &ring), entry(2, &fdl)]);
-        let accumulate = group(&ctx.accumulate, &[entry(0, &params), entry(3, &h), entry(4, &fdl), entry(5, &spec)]);
-        let inverse = group(&ctx.inverse, &[entry(0, &params), entry(5, &spec), entry(6, &out)]);
+        let forward_ring = group(
+            &ctx.forward,
+            &[entry(0, &params), entry(1, &ring), entry(2, &fdl)],
+        );
+        let accumulate = group(
+            &ctx.accumulate,
+            &[
+                entry(0, &params),
+                entry(3, &h),
+                entry(4, &fdl),
+                entry(5, &spec),
+            ],
+        );
+        let inverse = group(
+            &ctx.inverse,
+            &[entry(0, &params), entry(5, &spec), entry(6, &out)],
+        );
 
         let gpu = Self {
             ctx: ctx.clone(),
@@ -1107,9 +1268,13 @@ impl Gpu {
             // Spectra of the impulse response partitions, once (a workgroup each).
             let ir = buffer("ir tail", tail.len() * 4, U::STORAGE | U::COPY_DST);
             ctx.queue.write_buffer(&ir, 0, &f32_bytes(tail));
-            let forward_ir = group(&ctx.forward, &[entry(0, &gpu.params), entry(1, &ir), entry(2, &h)]);
+            let forward_ir = group(
+                &ctx.forward,
+                &[entry(0, &gpu.params), entry(1, &ir), entry(2, &h)],
+            );
             gpu.write_params(0, u32::MAX, tail.len() as u32, grid as u32, 0, 0);
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             {
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
                 pass.set_pipeline(&ctx.forward);
@@ -1124,18 +1289,31 @@ impl Gpu {
         // Pay pipeline setup now, not on the first audio block; then clear
         // the spectrum the warm-up left behind.
         gpu.transform_and_sum(0, &mut vec![0.0; grid])?;
-        ctx.queue.write_buffer(&gpu.fdl, 0, &vec![0u8; slots * n * 8]);
+        ctx.queue
+            .write_buffer(&gpu.fdl, 0, &vec![0u8; slots * n * 8]);
         Ok(gpu)
     }
 
     /// Clears the input history and the spectra: the stream starts again
     /// from silence (the GPU thread writes the new input after this).
     fn reset_stream(&self) {
-        self.ctx.queue.write_buffer(&self.ring, 0, &vec![0u8; self.ring_len * 4]);
-        self.ctx.queue.write_buffer(&self.fdl, 0, &vec![0u8; self.slots * self.n * 8]);
+        self.ctx
+            .queue
+            .write_buffer(&self.ring, 0, &vec![0u8; self.ring_len * 4]);
+        self.ctx
+            .queue
+            .write_buffer(&self.fdl, 0, &vec![0u8; self.slots * self.n * 8]);
     }
 
-    fn write_params(&self, src_base: u32, src_mask: u32, src_count: u32, window: u32, dst_offset: u32, newest: u32) {
+    fn write_params(
+        &self,
+        src_base: u32,
+        src_mask: u32,
+        src_count: u32,
+        window: u32,
+        dst_offset: u32,
+        newest: u32,
+    ) {
         let p = [
             src_base,
             src_mask,
@@ -1158,11 +1336,18 @@ impl Gpu {
     /// submission: forward FFT, multiply-accumulate, inverse FFT.
     fn transform_and_sum(&self, k: u64, out: &mut [f32]) -> Result<(), String> {
         let ctx = &self.ctx;
-        let mut encoder = ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let mut encoder = ctx
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         self.encode(k, &mut encoder);
         ctx.queue.submit([encoder.finish()]);
         self.staging.map_async(wgpu::MapMode::Read, .., |_| {});
-        ctx.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(GPU_WAIT) }).map_err(|e| format!("the GPU did not answer: {e}"))?;
+        ctx.device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(GPU_WAIT),
+            })
+            .map_err(|e| format!("the GPU did not answer: {e}"))?;
         self.read(out);
         Ok(())
     }
@@ -1174,7 +1359,14 @@ impl Gpu {
         let grid = self.grid as u64;
         let start = (k * grid).wrapping_sub(grid) as usize & (self.ring_len - 1);
         let slot = (k % self.slots as u64) as u32;
-        self.write_params(start as u32, (self.ring_len - 1) as u32, self.n as u32, self.n as u32, slot * self.n as u32, slot);
+        self.write_params(
+            start as u32,
+            (self.ring_len - 1) as u32,
+            self.n as u32,
+            self.n as u32,
+            slot * self.n as u32,
+            slot,
+        );
         let ctx = &self.ctx;
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
@@ -1207,7 +1399,11 @@ impl Gpu {
         while offset < samples.len() {
             let at = (start as usize + offset) & (self.ring_len - 1);
             let len = (samples.len() - offset).min(self.ring_len - at);
-            self.ctx.queue.write_buffer(&self.ring, (at * 4) as u64, &f32_bytes(&samples[offset..offset + len]));
+            self.ctx.queue.write_buffer(
+                &self.ring,
+                (at * 4) as u64,
+                &f32_bytes(&samples[offset..offset + len]),
+            );
             offset += len;
         }
     }
@@ -1215,7 +1411,9 @@ impl Gpu {
 
 /// FNV-1a over the samples' bits: identifies an impulse response.
 fn fnv(samples: &[f32]) -> u64 {
-    samples.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, s| (h ^ s.to_bits() as u64).wrapping_mul(0x0000_0100_0000_01b3))
+    samples.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, s| {
+        (h ^ s.to_bits() as u64).wrapping_mul(0x0000_0100_0000_01b3)
+    })
 }
 
 /// How many convolvers share the spectra of the impulse response `ir`
@@ -1225,7 +1423,11 @@ pub fn spectra_users(tail: &[f32]) -> usize {
     let key = fnv(tail);
     context().map_or(0, |ctx| {
         let cache = ctx.spectra.lock().unwrap_or_else(PoisonError::into_inner);
-        cache.iter().filter(|(k, _)| k.0 == key).map(|(_, w)| w.strong_count()).sum()
+        cache
+            .iter()
+            .filter(|(k, _)| k.0 == key)
+            .map(|(_, w)| w.strong_count())
+            .sum()
     })
 }
 
@@ -1256,7 +1458,11 @@ mod tests {
     fn convolvers_share_one_gpu_thread_and_stay_exact() {
         let _serial = crate::serial();
         let irs: Vec<Vec<f32>> = (0..4)
-            .map(|k| (0..6000).map(|i| ((i * (k + 3)) as f32 * 0.37).sin() * (-(i as f32) / 2000.0).exp()).collect())
+            .map(|k| {
+                (0..6000)
+                    .map(|i| ((i * (k + 3)) as f32 * 0.37).sin() * (-(i as f32) / 2000.0).exp())
+                    .collect()
+            })
             .collect();
         let mut convolvers = Vec::new();
         for ir in &irs {
@@ -1267,7 +1473,9 @@ mod tests {
         }
         // Other tests may run convolvers at the same time: at least these four.
         assert!(convolvers_on_gpu_thread() >= 4);
-        let input: Vec<f32> = (0..8192).map(|i| ((i * 7919) % 1000) as f32 / 500.0 - 1.0).collect();
+        let input: Vec<f32> = (0..8192)
+            .map(|i| ((i * 7919) % 1000) as f32 / 500.0 - 1.0)
+            .collect();
         let mut outputs = vec![Vec::new(); 4];
         for chunk in input.chunks(256) {
             for (c, out) in convolvers.iter_mut().zip(&mut outputs) {
@@ -1277,10 +1485,23 @@ mod tests {
             }
         }
         for (k, (ir, got)) in irs.iter().zip(&outputs).enumerate() {
-            let want: Vec<f32> = (0..input.len()).map(|t| (0..=t.min(ir.len() - 1)).map(|j| ir[j] * input[t - j]).sum()).collect();
+            let want: Vec<f32> = (0..input.len())
+                .map(|t| {
+                    (0..=t.min(ir.len() - 1))
+                        .map(|j| ir[j] * input[t - j])
+                        .sum()
+                })
+                .collect();
             let peak = want.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
-            let worst = got.iter().zip(&want).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-            assert!(worst < 1e-3 * peak, "convolver {k}: off by {worst} (peak {peak})");
+            let worst = got
+                .iter()
+                .zip(&want)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            assert!(
+                worst < 1e-3 * peak,
+                "convolver {k}: off by {worst} (peak {peak})"
+            );
         }
     }
 
@@ -1297,23 +1518,40 @@ mod tests {
     }
 
     fn decaying_ir(len: usize) -> Vec<f32> {
-        noise(len, 7).iter().enumerate().map(|(i, v)| v * (-(i as f32) / (len as f32 / 3.0)).exp()).collect()
+        noise(len, 7)
+            .iter()
+            .enumerate()
+            .map(|(i, v)| v * (-(i as f32) / (len as f32 / 3.0)).exp())
+            .collect()
     }
 
     /// Direct convolution in f64: the reference.
     fn reference(ir: &[f32], x: &[f32]) -> Vec<f32> {
-        (0..x.len()).map(|t| (0..ir.len().min(t + 1)).map(|k| ir[k] as f64 * x[t - k] as f64).sum::<f64>() as f32).collect()
+        (0..x.len())
+            .map(|t| {
+                (0..ir.len().min(t + 1))
+                    .map(|k| ir[k] as f64 * x[t - k] as f64)
+                    .sum::<f64>() as f32
+            })
+            .collect()
     }
 
     /// Plays `input` through a convolver in blocks of `sizes` (cycled), at
     /// real-time pace. None when this machine has no GPU.
-    fn play(ir: &[f32], input: &[f32], max_block: usize, sizes: &[usize]) -> Option<(Vec<f32>, u64)> {
+    fn play(
+        ir: &[f32],
+        input: &[f32],
+        max_block: usize,
+        sizes: &[usize],
+    ) -> Option<(Vec<f32>, u64)> {
         // Bring the GPU to its working clocks first: right after other GPU
         // work stops (another test), its first rounds can be slow.
         if let Ok(mut warm) = Convolver::new(ir, max_block) {
             for _ in 0..20 {
                 warm.process(&mut vec![0.0f32; max_block]);
-                std::thread::sleep(std::time::Duration::from_micros(max_block as u64 * 1_000_000 / 48_000));
+                std::thread::sleep(std::time::Duration::from_micros(
+                    max_block as u64 * 1_000_000 / 48_000,
+                ));
             }
         }
         let mut conv = match Convolver::new(ir, max_block) {
@@ -1332,15 +1570,24 @@ mod tests {
             out.extend_from_slice(&buf);
             at += n;
             i += 1;
-            std::thread::sleep(std::time::Duration::from_micros(n as u64 * 1_000_000 / 48_000));
+            std::thread::sleep(std::time::Duration::from_micros(
+                n as u64 * 1_000_000 / 48_000,
+            ));
         }
         Some((out, conv.missed_blocks()))
     }
 
     fn assert_close(out: &[f32], want: &[f32]) {
         let scale = want.iter().map(|v| v.abs()).fold(0.0f32, f32::max).max(1.0);
-        let worst = out.iter().zip(want).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-        assert!(worst < 1e-4 * scale, "largest difference {worst} (signal peak {scale})");
+        let worst = out
+            .iter()
+            .zip(want)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            worst < 1e-4 * scale,
+            "largest difference {worst} (signal peak {scale})"
+        );
     }
 
     #[test]
@@ -1348,7 +1595,9 @@ mod tests {
         let _serial = crate::serial();
         let ir = decaying_ir(9000);
         let input = noise(256 * 80, 11);
-        let Some((out, misses)) = play(&ir, &input, 256, &[256]) else { return };
+        let Some((out, misses)) = play(&ir, &input, 256, &[256]) else {
+            return;
+        };
         assert_eq!(misses, 0, "missed GPU deadlines");
         assert_close(&out, &reference(&ir, &input));
     }
@@ -1359,7 +1608,10 @@ mod tests {
         let ir = decaying_ir(12_000);
         let input = noise(30_000, 3);
         // Hosts may send any size up to max_block, changing every block.
-        let Some((out, misses)) = play(&ir, &input, 300, &[300, 37, 256, 1, 299, 128, 64, 5]) else { return };
+        let Some((out, misses)) = play(&ir, &input, 300, &[300, 37, 256, 1, 299, 128, 64, 5])
+        else {
+            return;
+        };
         assert_eq!(misses, 0, "missed GPU deadlines");
         assert_close(&out, &reference(&ir, &input));
     }
@@ -1392,11 +1644,17 @@ mod tests {
     fn convolvers_with_the_same_impulse_response_share_its_spectra() {
         let _serial = crate::serial();
         let ir = decaying_ir(30_000);
-        let Ok(a) = Convolver::new(&ir, 256) else { return eprintln!("skipping: no GPU") };
+        let Ok(a) = Convolver::new(&ir, 256) else {
+            return eprintln!("skipping: no GPU");
+        };
         let tail = |ir: &[f32]| ir[a.head.len()..].to_vec();
         assert_eq!(spectra_users(&tail(&ir)), 1);
         let b = Convolver::new(&ir, 256).unwrap();
-        assert_eq!(spectra_users(&tail(&ir)), 2, "the second convolver shares the spectra");
+        assert_eq!(
+            spectra_users(&tail(&ir)),
+            2,
+            "the second convolver shares the spectra"
+        );
         let mut other = ir.clone();
         other[20_000] += 0.5;
         let c = Convolver::new(&other, 256).unwrap();
@@ -1424,7 +1682,9 @@ mod tests {
     #[test]
     fn an_oversized_call_is_processed_whole_and_noted_once() {
         let _serial = crate::serial();
-        let Ok(mut conv) = Convolver::new(&decaying_ir(9000), 256) else { return eprintln!("skipping: no GPU") };
+        let Ok(mut conv) = Convolver::new(&decaying_ir(9000), 256) else {
+            return eprintln!("skipping: no GPU");
+        };
         let mut block = vec![0.0f32; 1024];
         conv.process(&mut block);
         assert!(conv.oversize_reported, "the first oversized call is noted");
@@ -1439,20 +1699,30 @@ mod tests {
         let _serial = crate::serial();
         let ir = decaying_ir(9000);
         let input = noise(96000, 5);
-        let Some((_, misses)) = play(&ir, &input, 1024, &[1024]) else { return };
-        assert_eq!(misses, 0, "a 1024 block with max_block 1024 must not miss deadlines");
+        let Some((_, misses)) = play(&ir, &input, 1024, &[1024]) else {
+            return;
+        };
+        assert_eq!(
+            misses, 0,
+            "a 1024 block with max_block 1024 must not miss deadlines"
+        );
     }
 
     /// f7 1-2: after a loss, the shared device is reopened once; later calls get the same one.
     #[test]
     fn a_lost_shared_device_is_reopened_once() {
         let _serial = crate::serial();
-        let Ok(before) = context() else { return eprintln!("skipping: no GPU") };
+        let Ok(before) = context() else {
+            return eprintln!("skipping: no GPU");
+        };
         before.lost.store(true, Relaxed);
         let a = context().unwrap();
         let b = context().unwrap();
         assert!(a.generation > before.generation, "a new device was opened");
-        assert!(Arc::ptr_eq(&a, &b) && a.generation == b.generation, "later calls reuse the new device");
+        assert!(
+            Arc::ptr_eq(&a, &b) && a.generation == b.generation,
+            "later calls reuse the new device"
+        );
         if let (Ok(x), Ok(y)) = (shared_vulkan(), shared_vulkan()) {
             assert!(Arc::ptr_eq(&x, &y), "the Vulkan side returns one device");
         }
@@ -1473,7 +1743,9 @@ mod tests {
     fn a_lost_gpu_passes_the_convolver_input_through() {
         let _serial = crate::serial();
         let ir = decaying_ir(9000);
-        let Ok(mut conv) = Convolver::new(&ir, 256) else { return eprintln!("skipping: no GPU") };
+        let Ok(mut conv) = Convolver::new(&ir, 256) else {
+            return eprintln!("skipping: no GPU");
+        };
         conv.shared.lost.store(true, Relaxed);
         assert!(conv.device_lost());
         let input = noise(1000, 4);
@@ -1490,7 +1762,9 @@ mod tests {
     fn a_lost_convolver_is_built_again_and_its_tail_comes_back() {
         let _serial = crate::serial();
         let ir = decaying_ir(9000);
-        let Ok(mut conv) = Convolver::new(&ir, 256) else { return eprintln!("skipping: no GPU") };
+        let Ok(mut conv) = Convolver::new(&ir, 256) else {
+            return eprintln!("skipping: no GPU");
+        };
         let before = conv.device_generation();
         // Simulate the loss: the device and the convolver are marked lost.
         context().unwrap().lost.store(true, Relaxed);
@@ -1503,13 +1777,19 @@ mod tests {
         let pace = std::time::Duration::from_micros(256 * 1_000_000 / 48_000);
         let started = Instant::now();
         while conv.rebuilds() == 0 {
-            assert!(started.elapsed() < std::time::Duration::from_secs(10), "the convolver was not built again in 10 s");
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(10),
+                "the convolver was not built again in 10 s"
+            );
             let mut silent = vec![0.0f32; 256];
             conv.process(&mut silent);
             std::thread::sleep(pace);
         }
         assert!(!conv.device_lost(), "built again: no longer lost");
-        assert!(conv.device_generation() > before, "built again on a new device");
+        assert!(
+            conv.device_generation() > before,
+            "built again on a new device"
+        );
         // Then an impulse well after the restart: the tail must come back and reproduce the IR.
         let impulse_block = 60;
         let mut out = Vec::new();
@@ -1522,13 +1802,20 @@ mod tests {
             out.extend_from_slice(&block);
             std::thread::sleep(pace);
         }
-        assert!(conv.restarts() >= 1, "the stream starts again after a rebuild");
+        assert!(
+            conv.restarts() >= 1,
+            "the stream starts again after a rebuild"
+        );
         assert!(!conv.device_lost());
         let at = impulse_block * 256;
         let peak = ir.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
         for j in 0..ir.len() {
             let got = out[at + j];
-            assert!((got - ir[j]).abs() < 1e-3 * peak.max(1.0), "sample {j} after the impulse: got {got}, want {}", ir[j]);
+            assert!(
+                (got - ir[j]).abs() < 1e-3 * peak.max(1.0),
+                "sample {j} after the impulse: got {got}, want {}",
+                ir[j]
+            );
         }
     }
 
@@ -1540,7 +1827,10 @@ mod tests {
         let mut buf = vec![1.0f32; 200];
         conv.process(&mut buf);
         assert_eq!(buf[0], 0.5);
-        assert!(buf[1..].iter().all(|&v| v == 0.75), "samples after the first 64 were not convolved");
+        assert!(
+            buf[1..].iter().all(|&v| v == 0.75),
+            "samples after the first 64 were not convolved"
+        );
     }
 
     /// G1: when the GPU falls behind by more than its backlog, the input
@@ -1549,7 +1839,9 @@ mod tests {
     fn a_stalled_gpu_restarts_its_stream_and_the_tail_comes_back() {
         let _serial = crate::serial();
         let ir = decaying_ir(9000);
-        let Ok(mut conv) = Convolver::new(&ir, 256) else { return eprintln!("skipping: no GPU") };
+        let Ok(mut conv) = Convolver::new(&ir, 256) else {
+            return eprintln!("skipping: no GPU");
+        };
         {
             // Hold the GPU thread back while the audio side runs past its backlog (16 blocks).
             let _held = GPU_GATE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1576,12 +1868,20 @@ mod tests {
         let peak = ir.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
         for j in 0..ir.len() {
             let got = out[at + j];
-            assert!((got - ir[j]).abs() < 1e-3 * peak.max(1.0), "sample {j} after the impulse: got {got}, want {}", ir[j]);
+            assert!(
+                (got - ir[j]).abs() < 1e-3 * peak.max(1.0),
+                "sample {j} after the impulse: got {got}, want {}",
+                ir[j]
+            );
         }
     }
 }
 
 /// A development switch from the environment; never read in shipping builds (security hardening SC-3).
 fn dev_env(name: &str) -> Option<String> {
-    if cfg!(feature = "shipping") { None } else { std::env::var(name).ok() }
+    if cfg!(feature = "shipping") {
+        None
+    } else {
+        std::env::var(name).ok()
+    }
 }

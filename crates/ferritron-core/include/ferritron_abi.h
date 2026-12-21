@@ -66,6 +66,7 @@ typedef struct ferritron_plugin_info {
 #define FERRITRON_AUDIO_SIDECHAIN (1u << 1)   /* has a sidechain input */
 #define FERRITRON_AUDIO_PASSTHROUGH (1u << 2) /* layouts out of range pass through instead of being refused */
 #define FERRITRON_AUDIO_HOST_CC (1u << 3)     /* VST3: controllers go to the host's own mapping (no IMidiMapping) */
+#define FERRITRON_AUDIO_OWNS_INPUT (1u << 4)  /* standalone: the plugin opens its own input (2.5.0) */
 
 #define FERRITRON_ISOLATION_PER_INSTANCE (1u << 8)
 #define FERRITRON_ISOLATION_PIPELINE (1u << 9)
@@ -172,6 +173,21 @@ typedef struct ferritron_role_api {
     uint32_t struct_size;
     void (*set_role)(void* instance, uint32_t role); /* [main] */
 } ferritron_role_api;
+/* (2.2) What one instance shows of its parameters instead of the project file's
+   (InstanceHandle::set_param_label / set_param_text): shims ask name and flags after param_info,
+   and format before format_param. When FERRITRON_REQUEST_LABELS comes from take_requests they tell
+   the host to ask again (VST3 restartComponent(kParamTitlesChanged); CLAP params->rescan(INFO | TEXT)).
+   Check struct_size before calling. */
+#define FERRITRON_EXT_PARAM_LABELS "ferritron.param-labels.v1"
+typedef struct ferritron_param_labels_api {
+    uint32_t struct_size;
+    /* Writes the instance's UTF-8 name of parameter id into buf and returns its length; -1: param_info's name. */
+    int32_t (*name)(void* instance, uint32_t id, char* buf, uint32_t cap); /* [main] */
+    /* FERRITRON_PARAM_* flags to add for this instance (FERRITRON_PARAM_HIDDEN). */
+    uint32_t (*flags)(void* instance, uint32_t id); /* [main] */
+    /* As format_param, for this instance; -1: use format_param. */
+    int32_t (*format)(void* instance, uint32_t id, double normalized, char* buf, uint32_t cap); /* [main] */
+} ferritron_param_labels_api;
 /* (3) The host's parameter changes of a block: one time-ordered queue per parameter, in
    ferritron_process_data.queues (never in events). At most FERRITRON_MAX_PARAM_QUEUES queues a
    block; a shim that has more sets the last value of the others with set_param before process. */
@@ -339,6 +355,8 @@ typedef struct ferritron_transport {
    restartComponent(kParamValuesChanged); CLAP params->rescan VALUES). */
 #define FERRITRON_REQUEST_LATENCY (1u << 0)
 #define FERRITRON_REQUEST_VALUES (1u << 1)
+/* (2.2) The instance's own parameter names, hidden flags or value texts changed (FERRITRON_EXT_PARAM_LABELS). */
+#define FERRITRON_REQUEST_LABELS (1u << 2)
 /* (2.0) InstanceHandle::notify codes wait; take_requests runs their handler itself and never
    returns this bit. */
 #define FERRITRON_REQUEST_NOTIFY (1u << 31)

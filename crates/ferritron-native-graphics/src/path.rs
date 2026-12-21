@@ -146,23 +146,55 @@ impl Path {
         let (l, t, rt, b) = (r.x, r.y, r.right(), r.bottom());
         self.move_to(Point::new(l + rad, t));
         self.line_to(Point::new(rt - rad, t));
-        self.cubic_to(Point::new(rt - rad + k, t), Point::new(rt, t + rad - k), Point::new(rt, t + rad));
+        self.cubic_to(
+            Point::new(rt - rad + k, t),
+            Point::new(rt, t + rad - k),
+            Point::new(rt, t + rad),
+        );
         self.line_to(Point::new(rt, b - rad));
-        self.cubic_to(Point::new(rt, b - rad + k), Point::new(rt - rad + k, b), Point::new(rt - rad, b));
+        self.cubic_to(
+            Point::new(rt, b - rad + k),
+            Point::new(rt - rad + k, b),
+            Point::new(rt - rad, b),
+        );
         self.line_to(Point::new(l + rad, b));
-        self.cubic_to(Point::new(l + rad - k, b), Point::new(l, b - rad + k), Point::new(l, b - rad));
+        self.cubic_to(
+            Point::new(l + rad - k, b),
+            Point::new(l, b - rad + k),
+            Point::new(l, b - rad),
+        );
         self.line_to(Point::new(l, t + rad));
-        self.cubic_to(Point::new(l, t + rad - k), Point::new(l + rad - k, t), Point::new(l + rad, t));
+        self.cubic_to(
+            Point::new(l, t + rad - k),
+            Point::new(l + rad - k, t),
+            Point::new(l + rad, t),
+        );
         self.close()
     }
 
     pub fn ellipse(&mut self, c: Point, rx: f32, ry: f32) -> &mut Self {
         let (kx, ky) = (rx * KAPPA, ry * KAPPA);
         self.move_to(Point::new(c.x + rx, c.y));
-        self.cubic_to(Point::new(c.x + rx, c.y + ky), Point::new(c.x + kx, c.y + ry), Point::new(c.x, c.y + ry));
-        self.cubic_to(Point::new(c.x - kx, c.y + ry), Point::new(c.x - rx, c.y + ky), Point::new(c.x - rx, c.y));
-        self.cubic_to(Point::new(c.x - rx, c.y - ky), Point::new(c.x - kx, c.y - ry), Point::new(c.x, c.y - ry));
-        self.cubic_to(Point::new(c.x + kx, c.y - ry), Point::new(c.x + rx, c.y - ky), Point::new(c.x + rx, c.y));
+        self.cubic_to(
+            Point::new(c.x + rx, c.y + ky),
+            Point::new(c.x + kx, c.y + ry),
+            Point::new(c.x, c.y + ry),
+        );
+        self.cubic_to(
+            Point::new(c.x - kx, c.y + ry),
+            Point::new(c.x - rx, c.y + ky),
+            Point::new(c.x - rx, c.y),
+        );
+        self.cubic_to(
+            Point::new(c.x - rx, c.y - ky),
+            Point::new(c.x - kx, c.y - ry),
+            Point::new(c.x, c.y - ry),
+        );
+        self.cubic_to(
+            Point::new(c.x + kx, c.y - ry),
+            Point::new(c.x + rx, c.y - ky),
+            Point::new(c.x + rx, c.y),
+        );
         self.close()
     }
 
@@ -184,7 +216,12 @@ impl Path {
         }
         p.move_to(points[0]);
         for i in 0..n.saturating_sub(1) {
-            let (p0, p1, p2, p3) = (points[i.saturating_sub(1)], points[i], points[i + 1], points[(i + 2).min(n - 1)]);
+            let (p0, p1, p2, p3) = (
+                points[i.saturating_sub(1)],
+                points[i],
+                points[i + 1],
+                points[(i + 2).min(n - 1)],
+            );
             let c1 = Point::new(p1.x + (p2.x - p0.x) / 6.0, p1.y + (p2.y - p0.y) / 6.0);
             let c2 = Point::new(p2.x - (p3.x - p1.x) / 6.0, p2.y - (p3.y - p1.y) / 6.0);
             p.cubic_to(c1, c2, p2);
@@ -209,7 +246,11 @@ impl Path {
         // secant slopes, then tangents limited so no segment overshoots
         let slope = |i: usize| {
             let dx = points[i + 1].x - points[i].x;
-            if dx.abs() < 1e-12 { 0.0 } else { (points[i + 1].y - points[i].y) / dx }
+            if dx.abs() < 1e-12 {
+                0.0
+            } else {
+                (points[i + 1].y - points[i].y) / dx
+            }
         };
         let tangent = |i: usize| -> f32 {
             if i == 0 {
@@ -234,9 +275,23 @@ impl Path {
             let h = b.x - a.x;
             // the ends' one-sided tangents can still overshoot: limit them to 3 x the secant
             let s = slope(i);
-            let lim = |m: f32| if s == 0.0 { 0.0 } else if m / s > 3.0 { 3.0 * s } else if m / s < 0.0 { 0.0 } else { m };
+            let lim = |m: f32| {
+                if s == 0.0 {
+                    0.0
+                } else if m / s > 3.0 {
+                    3.0 * s
+                } else if m / s < 0.0 {
+                    0.0
+                } else {
+                    m
+                }
+            };
             let (t0, t1) = (lim(m0), lim(m1));
-            p.cubic_to(Point::new(a.x + h / 3.0, a.y + t0 * h / 3.0), Point::new(b.x - h / 3.0, b.y - t1 * h / 3.0), b);
+            p.cubic_to(
+                Point::new(a.x + h / 3.0, a.y + t0 * h / 3.0),
+                Point::new(b.x - h / 3.0, b.y - t1 * h / 3.0),
+                b,
+            );
             m0 = m1;
         }
         p
@@ -247,7 +302,9 @@ impl Path {
     pub fn closed_to(&self, baseline: f32) -> Path {
         let mut p = self.clone();
         if let (Some(first), Some(last)) = (self.pts.first(), self.pts.last()) {
-            p.line_to(Point::new(last.x, baseline)).line_to(Point::new(first.x, baseline)).close();
+            p.line_to(Point::new(last.x, baseline))
+                .line_to(Point::new(first.x, baseline))
+                .close();
         }
         p
     }
@@ -265,7 +322,10 @@ impl Path {
 
     /// A transformed copy.
     pub fn transformed(&self, xf: &Affine) -> Path {
-        Path { verbs: self.verbs.clone(), pts: self.pts.iter().map(|p| xf.apply(*p)).collect() }
+        Path {
+            verbs: self.verbs.clone(),
+            pts: self.pts.iter().map(|p| xf.apply(*p)).collect(),
+        }
     }
 
     /// Flatten into polylines after applying `xf`, within `tolerance` (in the output units).
@@ -391,13 +451,21 @@ pub(crate) fn flatten_raw(verbs: &[Verb], pts: &[Point], xf: &Affine, tol: f32, 
                     out.begin(cur);
                     open = true;
                 }
-                let dd = (cur - c1 * 2.0 + c2).length().max((c1 - c2 * 2.0 + p).length());
+                let dd = (cur - c1 * 2.0 + c2)
+                    .length()
+                    .max((c1 - c2 * 2.0 + p).length());
                 let n = ((0.75 * dd / tol).sqrt().ceil() as usize).clamp(1, 500);
                 for k in 1..=n {
                     let t = k as f32 / n as f32;
                     let mt = 1.0 - t;
-                    let x = mt * mt * mt * cur.x + 3.0 * mt * mt * t * c1.x + 3.0 * mt * t * t * c2.x + t * t * t * p.x;
-                    let y = mt * mt * mt * cur.y + 3.0 * mt * mt * t * c1.y + 3.0 * mt * t * t * c2.y + t * t * t * p.y;
+                    let x = mt * mt * mt * cur.x
+                        + 3.0 * mt * mt * t * c1.x
+                        + 3.0 * mt * t * t * c2.x
+                        + t * t * t * p.x;
+                    let y = mt * mt * mt * cur.y
+                        + 3.0 * mt * mt * t * c1.y
+                        + 3.0 * mt * t * t * c2.y
+                        + t * t * t * p.y;
                     out.push(Point::new(x, y));
                 }
                 cur = p;
@@ -439,7 +507,11 @@ mod tests {
         p.flatten(&Affine::IDENTITY, 0.25, &mut f);
         for q in &f.pts {
             let d = ((q.x - 50.0).powi(2) + (q.y - 50.0).powi(2)).sqrt();
-            assert!((d - 40.0).abs() < 0.3, "vertex off the circle by {}", (d - 40.0).abs());
+            assert!(
+                (d - 40.0).abs() < 0.3,
+                "vertex off the circle by {}",
+                (d - 40.0).abs()
+            );
         }
         // chords may sag, but never more than the tolerance.
         for w in f.pts.windows(2) {
@@ -466,12 +538,21 @@ mod tests {
 
     #[test]
     fn smooth_through_passes_every_point() {
-        let pts = [Point::new(0.0, 0.0), Point::new(10.0, 5.0), Point::new(20.0, -3.0), Point::new(30.0, 2.0)];
+        let pts = [
+            Point::new(0.0, 0.0),
+            Point::new(10.0, 5.0),
+            Point::new(20.0, -3.0),
+            Point::new(30.0, 2.0),
+        ];
         let p = Path::smooth_through(&pts);
         // one move and a cubic per segment, ending on each point
         assert_eq!(p.verbs().len(), 4);
         for q in &pts[1..] {
-            assert!(p.points().iter().any(|r| (r.x - q.x).abs() < 1e-6 && (r.y - q.y).abs() < 1e-6));
+            assert!(
+                p.points()
+                    .iter()
+                    .any(|r| (r.x - q.x).abs() < 1e-6 && (r.y - q.y).abs() < 1e-6)
+            );
         }
         assert!(Path::smooth_through(&[]).is_empty());
     }
@@ -479,20 +560,36 @@ mod tests {
     #[test]
     fn monotone_through_never_overshoots_a_step() {
         // flat, a sharp step, flat: Catmull-Rom swings past it, the monotone curve must not
-        let pts: Vec<Point> = (0..12).map(|i| Point::new(i as f32 * 10.0, if i < 6 { 0.0 } else { 100.0 })).collect();
+        let pts: Vec<Point> = (0..12)
+            .map(|i| Point::new(i as f32 * 10.0, if i < 6 { 0.0 } else { 100.0 }))
+            .collect();
         let mono = flat_points(&Path::monotone_through(&pts));
-        assert!(mono.iter().all(|q| q.y >= -1e-3 && q.y <= 100.0 + 1e-3), "monotone curve left [0, 100]");
+        assert!(
+            mono.iter().all(|q| q.y >= -1e-3 && q.y <= 100.0 + 1e-3),
+            "monotone curve left [0, 100]"
+        );
         let cr = flat_points(&Path::smooth_through(&pts));
-        assert!(cr.iter().any(|q| q.y < -1.0 || q.y > 101.0), "Catmull-Rom should overshoot here");
+        assert!(
+            cr.iter().any(|q| q.y < -1.0 || q.y > 101.0),
+            "Catmull-Rom should overshoot here"
+        );
         // a peak stays at its height
-        let peak = [Point::new(0.0, 0.0), Point::new(10.0, 50.0), Point::new(20.0, 0.0)];
+        let peak = [
+            Point::new(0.0, 0.0),
+            Point::new(10.0, 50.0),
+            Point::new(20.0, 0.0),
+        ];
         let m = flat_points(&Path::monotone_through(&peak));
         assert!(m.iter().all(|q| q.y <= 50.0 + 1e-3));
     }
 
     #[test]
     fn closed_to_makes_a_fillable_shape() {
-        let curve = Path::monotone_through(&[Point::new(0.0, 10.0), Point::new(10.0, 4.0), Point::new(20.0, 8.0)]);
+        let curve = Path::monotone_through(&[
+            Point::new(0.0, 10.0),
+            Point::new(10.0, 4.0),
+            Point::new(20.0, 8.0),
+        ]);
         let shape = curve.closed_to(20.0);
         assert_eq!(*shape.verbs().last().unwrap(), Verb::Close);
         let b = shape.bounds();

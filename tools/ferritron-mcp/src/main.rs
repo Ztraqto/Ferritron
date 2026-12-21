@@ -14,7 +14,10 @@ fn main() {
     let token = match ensure_token(&path) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("ferritron-mcp: cannot read or create {}: {e}", path.display());
+            eprintln!(
+                "ferritron-mcp: cannot read or create {}: {e}",
+                path.display()
+            );
             std::process::exit(1);
         }
     };
@@ -24,7 +27,9 @@ fn main() {
             // Another server is the hub: relay to it.
             Ok(bridge) => serve_stdio(&|name, args| bridge.call_tool(name, args)),
             Err(e) => {
-                eprintln!("ferritron-mcp: port {port} is taken and no Ferritron hub answers there: {e}");
+                eprintln!(
+                    "ferritron-mcp: port {port} is taken and no Ferritron hub answers there: {e}"
+                );
                 std::process::exit(1);
             }
         },

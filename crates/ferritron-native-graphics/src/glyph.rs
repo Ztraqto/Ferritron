@@ -49,7 +49,11 @@ pub(crate) fn rasterize(
     }
     let dx = key.sub as f32 / SUBPIXEL_STEPS as f32;
     path.flatten(&Affine::translate(dx, 0.0), 0.1, flat);
-    let mut mask = rast.fill(flat, FillRule::NonZero, IRect::new(-4096, -4096, 4096, 4096));
+    let mut mask = rast.fill(
+        flat,
+        FillRule::NonZero,
+        IRect::new(-4096, -4096, 4096, 4096),
+    );
     darken(&mut mask.data, size);
     mask
 }
@@ -100,12 +104,20 @@ mod darken_tests {
 
 /// Outline of a glyph at `size` placed with origin `pos` in local coordinates (for glyphs drawn
 /// as plain paths, e.g. under rotation).
-pub(crate) fn outline_at(font: &FontData, face: &ttf_parser::Face<'_>, glyph: u16, size: f32, pos: Point, path: &mut Path) -> bool {
+pub(crate) fn outline_at(
+    font: &FontData,
+    face: &ttf_parser::Face<'_>,
+    glyph: u16,
+    size: f32,
+    pos: Point,
+    path: &mut Path,
+) -> bool {
     let mut tmp = Path::new();
     if !font.outline(face, glyph, size, &mut tmp) {
         return false;
     }
     path.verbs.extend_from_slice(&tmp.verbs);
-    path.pts.extend(tmp.pts.iter().map(|p| Point::new(p.x + pos.x, p.y + pos.y)));
+    path.pts
+        .extend(tmp.pts.iter().map(|p| Point::new(p.x + pos.x, p.y + pos.y)));
     true
 }

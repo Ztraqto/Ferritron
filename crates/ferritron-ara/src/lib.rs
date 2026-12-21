@@ -36,8 +36,8 @@ pub use analysis::{Note, detect_notes};
 pub use stretch::granular;
 
 use ferritron_core::__private::PluginMeta;
-use ferritron_core::abi::{AraApi, extension_slot, params_of, plugin_mut};
 use ferritron_core::Process;
+use ferritron_core::abi::{AraApi, extension_slot, params_of, plugin_mut};
 use std::ffi::{CString, c_char, c_void};
 use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -82,7 +82,9 @@ impl Source<'_> {
     /// Copies the source from `start` into `out`, mixing down to mono or
     /// spreading mono when the channel counts differ.
     pub fn copy_to(&self, start: i64, out: &mut [&mut [f32]]) {
-        let Ok(start) = usize::try_from(start) else { return };
+        let Ok(start) = usize::try_from(start) else {
+            return;
+        };
         if self.channels.is_empty() || start >= self.len {
             return;
         }
@@ -93,9 +95,16 @@ impl Source<'_> {
             }
             return;
         }
-        let scale = if self.channels() > 1 { 1.0 / self.channels() as f32 } else { 1.0 };
+        let scale = if self.channels() > 1 {
+            1.0 / self.channels() as f32
+        } else {
+            1.0
+        };
         for i in 0..n {
-            let mono = (0..self.channels()).map(|c| self.channel(c)[start + i]).sum::<f32>() * scale;
+            let mono = (0..self.channels())
+                .map(|c| self.channel(c)[start + i])
+                .sum::<f32>()
+                * scale;
             for out in out.iter_mut() {
                 out[i] = mono;
             }
@@ -123,7 +132,13 @@ pub trait AraRender: Process {
     /// Fills `out` (silent on entry) with the sound of the source from sample
     /// `start` on. Called on the audio thread for each part of a playback
     /// region inside the block; overlapping regions add up.
-    fn render_region(&mut self, params: &Self::Params, source: &Source<'_>, start: i64, out: &mut [&mut [f32]]) {
+    fn render_region(
+        &mut self,
+        params: &Self::Params,
+        source: &Source<'_>,
+        start: i64,
+        out: &mut [&mut [f32]],
+    ) {
         let _ = params;
         source.copy_to(start, out);
     }
@@ -135,7 +150,15 @@ pub trait AraRender: Process {
     /// deterministic stretch can anchor itself to the region and give the same
     /// sound however the host splits the audio into blocks. The default is a
     /// granular stretch that keeps the pitch ([`granular`]).
-    fn render_stretched(&mut self, params: &Self::Params, source: &Source<'_>, source_pos: f64, ratio: f64, region_offset: i64, out: &mut [&mut [f32]]) {
+    fn render_stretched(
+        &mut self,
+        params: &Self::Params,
+        source: &Source<'_>,
+        source_pos: f64,
+        ratio: f64,
+        region_offset: i64,
+        out: &mut [&mut [f32]],
+    ) {
         let _ = params;
         granular(source, source_pos, ratio, region_offset, out);
     }
@@ -175,17 +198,41 @@ struct CNote {
 }
 
 type PushNote = unsafe extern "C" fn(*mut c_void, *const CNote);
-type AnalyzeCallback = unsafe extern "C" fn(*const *const f32, u32, i64, f64, *mut c_void, PushNote);
+type AnalyzeCallback =
+    unsafe extern "C" fn(*const *const f32, u32, i64, f64, *mut c_void, PushNote);
 
 /// (plugin, source channels, count, samples, rate, source position, stretch ratio (0 = none), position in the region, out, out channels, frames)
-type RegionCallback = unsafe extern "C" fn(*mut c_void, *const *const f32, u32, i64, f64, f64, f64, i64, *const *mut f32, u32, u32);
+type RegionCallback = unsafe extern "C" fn(
+    *mut c_void,
+    *const *const f32,
+    u32,
+    i64,
+    f64,
+    f64,
+    f64,
+    i64,
+    *const *mut f32,
+    u32,
+    u32,
+);
 
 unsafe extern "C" {
     fn ferritron_ara_factory(config: *const Config) -> *const c_void;
     fn ferritron_ara_new_extension() -> *mut c_void;
     fn ferritron_ara_delete_extension(extension: *mut c_void);
-    fn ferritron_ara_bind(extension: *mut c_void, controller: *mut c_void, known: u32, assigned: u32) -> *const c_void;
-    fn ferritron_ara_set_rendering(extension: *mut c_void, enable: bool, sample_rate: f64, channels: u32, max_frames: u32);
+    fn ferritron_ara_bind(
+        extension: *mut c_void,
+        controller: *mut c_void,
+        known: u32,
+        assigned: u32,
+    ) -> *const c_void;
+    fn ferritron_ara_set_rendering(
+        extension: *mut c_void,
+        enable: bool,
+        sample_rate: f64,
+        channels: u32,
+        max_frames: u32,
+    );
     fn ferritron_ara_render(
         extension: *mut c_void,
         channels: *const *mut f32,
@@ -238,7 +285,11 @@ unsafe extern "C" fn get_factory<P: AraRender + PluginMeta>() -> *const c_void {
         version: strings[4].as_ptr(),
         archive_id: strings[5].as_ptr(),
         stretch: P::TIME_STRETCH,
-        analyze: if P::ANALYZES_NOTES { Some(analyze::<P>) } else { None },
+        analyze: if P::ANALYZES_NOTES {
+            Some(analyze::<P>)
+        } else {
+            None
+        },
     };
     unsafe { ferritron_ara_factory(&config) }
 }
@@ -254,7 +305,12 @@ unsafe fn extension<P: AraRender + PluginMeta>(core: *mut c_void, create: bool) 
     extension
 }
 
-unsafe extern "C" fn bind<P: AraRender + PluginMeta>(core: *mut c_void, controller: *mut c_void, known: u32, assigned: u32) -> *const c_void {
+unsafe extern "C" fn bind<P: AraRender + PluginMeta>(
+    core: *mut c_void,
+    controller: *mut c_void,
+    known: u32,
+    assigned: u32,
+) -> *const c_void {
     if core.is_null() || controller.is_null() {
         return std::ptr::null();
     }
@@ -267,10 +323,18 @@ unsafe extern "C" fn bind<P: AraRender + PluginMeta>(core: *mut c_void, controll
     unsafe { ferritron_ara_bind(extension, controller, known, assigned) }
 }
 
-unsafe extern "C" fn set_rendering<P: AraRender + PluginMeta>(core: *mut c_void, enable: bool, sample_rate: f64, channels: u32, max_frames: u32) {
+unsafe extern "C" fn set_rendering<P: AraRender + PluginMeta>(
+    core: *mut c_void,
+    enable: bool,
+    sample_rate: f64,
+    channels: u32,
+    max_frames: u32,
+) {
     let extension = unsafe { extension::<P>(core, false) };
     if !extension.is_null() {
-        unsafe { ferritron_ara_set_rendering(extension, enable, sample_rate, channels, max_frames) };
+        unsafe {
+            ferritron_ara_set_rendering(extension, enable, sample_rate, channels, max_frames)
+        };
     }
 }
 
@@ -286,7 +350,18 @@ unsafe extern "C" fn render<P: AraRender + PluginMeta>(
     if extension.is_null() || channels.is_null() {
         return false;
     }
-    unsafe { ferritron_ara_render(extension, channels, num_channels, frames, position, playing, region::<P>, core) }
+    unsafe {
+        ferritron_ara_render(
+            extension,
+            channels,
+            num_channels,
+            frames,
+            position,
+            playing,
+            region::<P>,
+            core,
+        )
+    }
 }
 
 unsafe extern "C" fn region<P: AraRender + PluginMeta>(
@@ -305,7 +380,11 @@ unsafe extern "C" fn region<P: AraRender + PluginMeta>(
     let source_channels = (source_channels as usize).min(MAX_CHANNELS);
     let out_channels = (out_channels as usize).min(MAX_CHANNELS);
     let source = Source {
-        channels: if source_channels == 0 { &[] } else { unsafe { std::slice::from_raw_parts(source, source_channels) } },
+        channels: if source_channels == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(source, source_channels) }
+        },
         len: usize::try_from(source_samples).unwrap_or(0),
         sample_rate: source_rate,
     };
@@ -318,7 +397,14 @@ unsafe extern "C" fn region<P: AraRender + PluginMeta>(
     // A panicking renderer leaves the region silent; the host keeps running.
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if ratio > 0.0 {
-            plugin.render_stretched(params, &source, start, ratio, region_offset, &mut outs[..out_channels])
+            plugin.render_stretched(
+                params,
+                &source,
+                start,
+                ratio,
+                region_offset,
+                &mut outs[..out_channels],
+            )
         } else {
             plugin.render_region(params, &source, start as i64, &mut outs[..out_channels])
         }
@@ -336,12 +422,18 @@ unsafe extern "C" fn analyze<P: AraRender + PluginMeta>(
 ) {
     let count = (source_channels as usize).min(MAX_CHANNELS);
     let source = Source {
-        channels: if count == 0 { &[] } else { unsafe { std::slice::from_raw_parts(source, count) } },
+        channels: if count == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(source, count) }
+        },
         len: usize::try_from(source_samples).unwrap_or(0),
         sample_rate: source_rate,
     };
     // A panicking analysis leaves the source without notes.
-    let Ok(notes) = catch_unwind(AssertUnwindSafe(|| P::analyze_notes(&source))) else { return };
+    let Ok(notes) = catch_unwind(AssertUnwindSafe(|| P::analyze_notes(&source))) else {
+        return;
+    };
     for n in notes {
         let note = CNote {
             frequency: n.frequency,
@@ -371,7 +463,11 @@ mod tests {
     fn sources_copy_and_convert_channels() {
         let (l, r) = ([1.0f32, 2.0, 3.0, 4.0], [3.0f32, 4.0, 5.0, 6.0]);
         let ptrs = [l.as_ptr(), r.as_ptr()];
-        let source = Source { channels: &ptrs, len: 4, sample_rate: 48_000.0 };
+        let source = Source {
+            channels: &ptrs,
+            len: 4,
+            sample_rate: 48_000.0,
+        };
         let (mut a, mut b) = ([0.0f32; 2], [0.0f32; 2]);
         source.copy_to(1, &mut [&mut a, &mut b]);
         assert_eq!((a, b), ([2.0, 3.0], [4.0, 5.0]));

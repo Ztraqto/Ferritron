@@ -33,7 +33,13 @@ pub struct Biquad64 {
 
 impl Biquad64 {
     /// Passes the signal unchanged (a zero state stays zero).
-    pub const IDENTITY: Biquad64 = Biquad64 { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 };
+    pub const IDENTITY: Biquad64 = Biquad64 {
+        b0: 1.0,
+        b1: 0.0,
+        b2: 0.0,
+        a1: 0.0,
+        a2: 0.0,
+    };
 
     /// One sample through the section.
     #[inline(always)]
@@ -75,7 +81,10 @@ pub struct CascadeSection {
 impl CascadeSection {
     /// The same coefficients on both lanes, not moving.
     pub fn both(c: Biquad64) -> Self {
-        Self { cur: [c; 2], next: [c; 2] }
+        Self {
+            cur: [c; 2],
+            next: [c; 2],
+        }
     }
 
     fn moving(&self) -> bool {
@@ -112,7 +121,9 @@ impl Default for BiquadCascade {
 impl BiquadCascade {
     /// The fastest kernel this CPU runs: FMA, else AVX, else scalar.
     pub fn new() -> Self {
-        Self { kernel: Self::best() }
+        Self {
+            kernel: Self::best(),
+        }
     }
 
     /// A given kernel; a SIMD kernel the CPU lacks falls back to the next one that it has.
@@ -154,7 +165,8 @@ impl BiquadCascade {
     fn has_fma() -> bool {
         #[cfg(target_arch = "x86_64")]
         {
-            std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma")
+            std::arch::is_x86_feature_detected!("avx2")
+                && std::arch::is_x86_feature_detected!("fma")
         }
         #[cfg(not(target_arch = "x86_64"))]
         {
@@ -168,7 +180,13 @@ impl BiquadCascade {
     ///
     /// # Panics
     /// When `state` is shorter than `sections` or the lanes differ in length.
-    pub fn process(&self, sections: &[CascadeSection], state: &mut [[State64; 2]], l: &mut [f64], r: &mut [f64]) {
+    pub fn process(
+        &self,
+        sections: &[CascadeSection],
+        state: &mut [[State64; 2]],
+        l: &mut [f64],
+        r: &mut [f64],
+    ) {
         assert!(state.len() >= sections.len() && l.len() == r.len());
         if sections.is_empty() || l.is_empty() {
             return;
@@ -182,12 +200,13 @@ impl BiquadCascade {
                 // positions of every step, made once for all the passes (making them per pass cost as much as
                 // the filtering of a 32-sample block).
                 let mut quad = [[0.0f64; 4]; x86::QUAD_LEN];
-                let quad = if l.len() <= x86::QUAD_BLOCK && sections.iter().any(CascadeSection::moving) {
-                    x86::fill_quad(&mut quad, l.len());
-                    Some(&quad[..])
-                } else {
-                    None
-                };
+                let quad =
+                    if l.len() <= x86::QUAD_BLOCK && sections.iter().any(CascadeSection::moving) {
+                        x86::fill_quad(&mut quad, l.len());
+                        Some(&quad[..])
+                    } else {
+                        None
+                    };
                 for (secs, st) in sections.chunks(PASS).zip(state.chunks_mut(PASS)) {
                     // SAFETY: the kernel was chosen for features the CPU has (`with_kernel`).
                     unsafe {
@@ -247,7 +266,13 @@ mod x86 {
         for (i, t) in tdiv[..len].iter_mut().enumerate() {
             *t = (i + 1) as f64 / len as f64;
         }
-        let t_at = |j: isize| if j >= 0 && (j as usize) < len { tdiv[j as usize] } else { 0.0 };
+        let t_at = |j: isize| {
+            if j >= 0 && (j as usize) < len {
+                tdiv[j as usize]
+            } else {
+                0.0
+            }
+        };
         for (e, q) in quad[..len + 2 * DEPTH].iter_mut().enumerate() {
             let j = e as isize - DEPTH as isize;
             *q = [t_at(j), t_at(j), t_at(j - 1), t_at(j - 1)];
@@ -256,7 +281,12 @@ mod x86 {
 
     /// Lanes of register `i`: [left of section 2i, right of 2i, left of 2i+1, right of 2i+1].
     #[inline(always)]
-    unsafe fn pack(secs: &[CascadeSection], i: usize, f: impl Fn(&CascadeSection) -> [Biquad64; 2], g: fn(&Biquad64) -> f64) -> __m256d {
+    unsafe fn pack(
+        secs: &[CascadeSection],
+        i: usize,
+        f: impl Fn(&CascadeSection) -> [Biquad64; 2],
+        g: fn(&Biquad64) -> f64,
+    ) -> __m256d {
         let id = CascadeSection::both(Biquad64::IDENTITY);
         let a = f(secs.get(2 * i).unwrap_or(&id));
         let b = f(secs.get(2 * i + 1).unwrap_or(&id));
@@ -268,17 +298,38 @@ mod x86 {
             /// One pass over the block for up to six sections of both lanes. `quad`: the interpolation positions
             /// of a short block ([`fill_quad`]), when coefficients move.
             #[target_feature(enable = $feat)]
-            pub(super) unsafe fn $name(secs: &[CascadeSection], st: &mut [[State64; 2]], l: &mut [f64], r: &mut [f64], quad: Option<&[[f64; 4]]>) {
+            pub(super) unsafe fn $name(
+                secs: &[CascadeSection],
+                st: &mut [[State64; 2]],
+                l: &mut [f64],
+                r: &mut [f64],
+                quad: Option<&[[f64; 4]]>,
+            ) {
                 unsafe {
                     let n_len = l.len();
                     let len = n_len as f64;
                     let depth = DEPTH;
-                    let fields: [fn(&Biquad64) -> f64; 5] = [|c| c.b0, |c| c.b1, |c| c.b2, |c| c.a1, |c| c.a2];
-                    let co: [[__m256d; 5]; V] = std::array::from_fn(|i| fields.map(|g| pack(secs, i, |s| s.cur, g)));
+                    let fields: [fn(&Biquad64) -> f64; 5] =
+                        [|c| c.b0, |c| c.b1, |c| c.b2, |c| c.a1, |c| c.a2];
+                    let co: [[__m256d; 5]; V] =
+                        std::array::from_fn(|i| fields.map(|g| pack(secs, i, |s| s.cur, g)));
                     // Moving registers: the end coefficients too.
-                    let mov: [bool; V] = std::array::from_fn(|i| secs.get(2 * i).is_some_and(CascadeSection::moving) || secs.get(2 * i + 1).is_some_and(CascadeSection::moving));
-                    let end: [[__m256d; 5]; V] = std::array::from_fn(|i| if mov[i] { fields.map(|g| pack(secs, i, |s| s.next, g)) } else { co[i] });
-                    let lane = |k: usize, f: fn(&State64) -> f64| -> [f64; 2] { st.get(k).filter(|_| k < secs.len()).map_or([0.0; 2], |z| [f(&z[0]), f(&z[1])]) };
+                    let mov: [bool; V] = std::array::from_fn(|i| {
+                        secs.get(2 * i).is_some_and(CascadeSection::moving)
+                            || secs.get(2 * i + 1).is_some_and(CascadeSection::moving)
+                    });
+                    let end: [[__m256d; 5]; V] = std::array::from_fn(|i| {
+                        if mov[i] {
+                            fields.map(|g| pack(secs, i, |s| s.next, g))
+                        } else {
+                            co[i]
+                        }
+                    });
+                    let lane = |k: usize, f: fn(&State64) -> f64| -> [f64; 2] {
+                        st.get(k)
+                            .filter(|_| k < secs.len())
+                            .map_or([0.0; 2], |z| [f(&z[0]), f(&z[1])])
+                    };
                     let load = |i: usize, f: fn(&State64) -> f64| {
                         let (a, b) = (lane(2 * i, f), lane(2 * i + 1, f));
                         _mm256_set_pd(b[1], b[0], a[1], a[0])
@@ -288,7 +339,11 @@ mod x86 {
                     let mut y: [__m256d; V] = [_mm256_setzero_pd(); V];
                     // Moving registers: `next - cur` once per pass (the value the lerp computes every step).
                     let delta: [[__m256d; 5]; V] = std::array::from_fn(|i| {
-                        if mov[i] { std::array::from_fn(|f| _mm256_sub_pd(end[i][f], co[i][f])) } else { [_mm256_setzero_pd(); 5] }
+                        if mov[i] {
+                            std::array::from_fn(|f| _mm256_sub_pd(end[i][f], co[i][f]))
+                        } else {
+                            [_mm256_setzero_pd(); 5]
+                        }
                     });
                     // Short blocks: the positions come from the caller's table (one load per step and register);
                     // longer blocks divide per step (moving coefficients usually come in short blocks).
@@ -298,14 +353,22 @@ mod x86 {
                     };
                     let use_quad = !quad.is_empty();
                     for n in 0..n_len + depth {
-                        let xin = if n < n_len { _mm_set_pd(r[n], l[n]) } else { _mm_setzero_pd() };
+                        let xin = if n < n_len {
+                            _mm_set_pd(r[n], l[n])
+                        } else {
+                            _mm_setzero_pd()
+                        };
                         let fast = n >= depth && n < n_len;
                         let mut i = V;
                         // Downwards, so each register still sees the outputs of the previous step.
                         while i > 0 {
                             i -= 1;
                             let x = if i == 0 {
-                                _mm256_insertf128_pd(_mm256_castpd128_pd256(xin), _mm256_castpd256_pd128(y[0]), 1)
+                                _mm256_insertf128_pd(
+                                    _mm256_castpd128_pd256(xin),
+                                    _mm256_castpd256_pd128(y[0]),
+                                    1,
+                                )
                             } else {
                                 _mm256_permute2f128_pd(y[i - 1], y[i], 0x21)
                             };
@@ -317,14 +380,26 @@ mod x86 {
                                 let t = if use_quad {
                                     _mm256_loadu_pd(quad[n + depth - 2 * i].as_ptr())
                                 } else {
-                                    let ts = |k: usize| if k > n || n - k >= n_len { 0.0 } else { ((n - k) + 1) as f64 / len };
+                                    let ts = |k: usize| {
+                                        if k > n || n - k >= n_len {
+                                            0.0
+                                        } else {
+                                            ((n - k) + 1) as f64 / len
+                                        }
+                                    };
                                     let (t0, t1) = (ts(2 * i), ts(2 * i + 1));
                                     _mm256_set_pd(t1, t1, t0, t0)
                                 };
                                 let d = delta[i];
                                 // `cur + (next - cur) t`: in the AVX kernel the same operations as `Biquad64::lerp`;
                                 // the FMA kernel fuses the last two.
-                                let lerp = |a: __m256d, d: __m256d| if $fma { _mm256_fmadd_pd(d, t, a) } else { _mm256_add_pd(a, _mm256_mul_pd(d, t)) };
+                                let lerp = |a: __m256d, d: __m256d| {
+                                    if $fma {
+                                        _mm256_fmadd_pd(d, t, a)
+                                    } else {
+                                        _mm256_add_pd(a, _mm256_mul_pd(d, t))
+                                    }
+                                };
                                 b0 = lerp(b0, d[0]);
                                 b1 = lerp(b1, d[1]);
                                 b2 = lerp(b2, d[2]);
@@ -339,14 +414,19 @@ mod x86 {
                             } else {
                                 // The same operations in the same order as `Biquad64::tick`.
                                 yy = _mm256_add_pd(_mm256_mul_pd(b0, x), z1[i]);
-                                n1 = _mm256_add_pd(_mm256_sub_pd(_mm256_mul_pd(b1, x), _mm256_mul_pd(a1, yy)), z2[i]);
+                                n1 = _mm256_add_pd(
+                                    _mm256_sub_pd(_mm256_mul_pd(b1, x), _mm256_mul_pd(a1, yy)),
+                                    z2[i],
+                                );
                                 n2 = _mm256_sub_pd(_mm256_mul_pd(b2, x), _mm256_mul_pd(a2, yy));
                             }
                             if fast {
                                 z1[i] = n1;
                                 z2[i] = n2;
                             } else {
-                                let on = |k: usize| -> i64 { if k <= n && n - k < n_len { -1 } else { 0 } };
+                                let on = |k: usize| -> i64 {
+                                    if k <= n && n - k < n_len { -1 } else { 0 }
+                                };
                                 let (lo, hi) = (on(2 * i), on(2 * i + 1));
                                 let m = _mm256_castsi256_pd(_mm256_set_epi64x(hi, hi, lo, lo));
                                 z1[i] = _mm256_blendv_pd(z1[i], n1, m);
@@ -368,8 +448,14 @@ mod x86 {
                         for half in 0..2 {
                             let k = 2 * i + half;
                             if k < secs.len() {
-                                st[k][0] = State64 { z1: a[2 * half], z2: b[2 * half] };
-                                st[k][1] = State64 { z1: a[2 * half + 1], z2: b[2 * half + 1] };
+                                st[k][0] = State64 {
+                                    z1: a[2 * half],
+                                    z2: b[2 * half],
+                                };
+                                st[k][1] = State64 {
+                                    z1: a[2 * half + 1],
+                                    z2: b[2 * half + 1],
+                                };
                             }
                         }
                     }
@@ -391,27 +477,46 @@ mod tests {
         let w0 = 2.0 * std::f64::consts::PI * f / fs;
         let (c, alpha) = (w0.cos(), w0.sin() / (2.0 * q));
         let a0 = 1.0 + alpha / a;
-        Biquad64 { b0: (1.0 + alpha * a) / a0, b1: -2.0 * c / a0, b2: (1.0 - alpha * a) / a0, a1: -2.0 * c / a0, a2: (1.0 - alpha / a) / a0 }
+        Biquad64 {
+            b0: (1.0 + alpha * a) / a0,
+            b1: -2.0 * c / a0,
+            b2: (1.0 - alpha * a) / a0,
+            a1: -2.0 * c / a0,
+            a2: (1.0 - alpha / a) / a0,
+        }
     }
 
     fn noise(n: usize, seed: u64) -> Vec<f64> {
-        let mut x = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let mut x = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         (0..n)
             .map(|_| {
-                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                x = x
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
                 ((x >> 40) as f64 / (1u64 << 24) as f64 - 0.5) * 0.5
             })
             .collect()
     }
 
     /// Section after section, one lane at a time: the reference.
-    fn reference(sections: &[CascadeSection], state: &mut [[State64; 2]], l: &mut [f64], r: &mut [f64]) {
+    fn reference(
+        sections: &[CascadeSection],
+        state: &mut [[State64; 2]],
+        l: &mut [f64],
+        r: &mut [f64],
+    ) {
         let len = l.len() as f64;
         for (k, s) in sections.iter().enumerate() {
             for (lane, x) in [&mut *l, &mut *r].into_iter().enumerate() {
                 let z = &mut state[k][lane];
                 for (i, v) in x.iter_mut().enumerate() {
-                    let c = if s.moving() { s.cur[lane].lerp(&s.next[lane], (i + 1) as f64 / len) } else { s.cur[lane] };
+                    let c = if s.moving() {
+                        s.cur[lane].lerp(&s.next[lane], (i + 1) as f64 / len)
+                    } else {
+                        s.cur[lane]
+                    };
                     *v = c.tick(z, *v);
                 }
             }
@@ -423,7 +528,12 @@ mod tests {
         (0..n)
             .map(|i| {
                 let f = 40.0 * 1.27f64.powi(i as i32 + 1); // 51 Hz .. 12 kHz for 24 sections
-                let c = bell(f, if i % 2 == 0 { 4.0 } else { -3.0 }, 0.7 + 0.1 * i as f64, 48_000.0);
+                let c = bell(
+                    f,
+                    if i % 2 == 0 { 4.0 } else { -3.0 },
+                    0.7 + 0.1 * i as f64,
+                    48_000.0,
+                );
                 let mut s = CascadeSection::both(c);
                 if i % 4 == 3 {
                     s.cur[1] = Biquad64::IDENTITY;
@@ -440,7 +550,10 @@ mod tests {
     fn run_both(kernel: CascadeKernel, n: usize, len: usize, moving: bool, states: bool) -> f64 {
         let secs = sections(n, moving);
         let cascade = BiquadCascade::with_kernel(kernel);
-        let (mut st_a, mut st_b) = (vec![[State64::default(); 2]; n], vec![[State64::default(); 2]; n]);
+        let (mut st_a, mut st_b) = (
+            vec![[State64::default(); 2]; n],
+            vec![[State64::default(); 2]; n],
+        );
         let mut worst = 0.0f64;
         // Several blocks, so the state carries over.
         for block in 0..5 {
@@ -467,7 +580,10 @@ mod tests {
                 for len in [1, 7, 32, 512] {
                     for moving in [false, true] {
                         let d = run_both(kernel, n, len, moving, true);
-                        assert_eq!(d, 0.0, "{kernel:?} {n} sections, {len} samples, moving {moving}");
+                        assert_eq!(
+                            d, 0.0,
+                            "{kernel:?} {n} sections, {len} samples, moving {moving}"
+                        );
                     }
                 }
             }
@@ -482,7 +598,10 @@ mod tests {
             for len in [7, 32, 512] {
                 for moving in [false, true] {
                     let d = run_both(CascadeKernel::Fma, n, len, moving, false);
-                    assert!(d < 1e-12, "{n} sections, {len} samples, moving {moving}: {d:e}");
+                    assert!(
+                        d < 1e-12,
+                        "{n} sections, {len} samples, moving {moving}: {d:e}"
+                    );
                     worst = worst.max(d);
                 }
             }

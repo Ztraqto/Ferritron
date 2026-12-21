@@ -4,7 +4,8 @@ description = "LV2 format adapter of the Ferritron audio plugin framework"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+# The LV2 definitions in src/sys.rs are written out from LV2 (ISC, see LICENSE-LV2).
+license = "(MIT OR Apache-2.0) AND ISC"
 authors.workspace = true
 
 # Links against `ferritron_plugin_entry`, which only plugin crates define.

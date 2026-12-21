@@ -65,6 +65,11 @@ FERRITRON_ABI_ASSERT(offsetof(ferritron_voices_api, capacity) == 0, "ferritron_v
 FERRITRON_ABI_ASSERT(sizeof(ferritron_role_api) == 16, "ferritron_role_api");
 FERRITRON_ABI_ASSERT(offsetof(ferritron_role_api, struct_size) == 0, "ferritron_role_api.struct_size");
 FERRITRON_ABI_ASSERT(offsetof(ferritron_role_api, set_role) == 8, "ferritron_role_api.set_role");
+FERRITRON_ABI_ASSERT(sizeof(ferritron_param_labels_api) == 32, "ferritron_param_labels_api");
+FERRITRON_ABI_ASSERT(offsetof(ferritron_param_labels_api, struct_size) == 0, "ferritron_param_labels_api.struct_size");
+FERRITRON_ABI_ASSERT(offsetof(ferritron_param_labels_api, name) == 8, "ferritron_param_labels_api.name");
+FERRITRON_ABI_ASSERT(offsetof(ferritron_param_labels_api, flags) == 16, "ferritron_param_labels_api.flags");
+FERRITRON_ABI_ASSERT(offsetof(ferritron_param_labels_api, format) == 24, "ferritron_param_labels_api.format");
 FERRITRON_ABI_ASSERT(sizeof(ferritron_param_point) == 16, "ferritron_param_point");
 FERRITRON_ABI_ASSERT(offsetof(ferritron_param_point, offset) == 0, "ferritron_param_point.offset");
 FERRITRON_ABI_ASSERT(offsetof(ferritron_param_point, reserved) == 4, "ferritron_param_point.reserved");
@@ -249,6 +254,11 @@ FERRITRON_ABI_ASSERT(offsetof(ferritron_voices_api, capacity) == 0, "ferritron_v
 FERRITRON_ABI_ASSERT(sizeof(ferritron_role_api) == 8, "ferritron_role_api");
 FERRITRON_ABI_ASSERT(offsetof(ferritron_role_api, struct_size) == 0, "ferritron_role_api.struct_size");
 FERRITRON_ABI_ASSERT(offsetof(ferritron_role_api, set_role) == 4, "ferritron_role_api.set_role");
+FERRITRON_ABI_ASSERT(sizeof(ferritron_param_labels_api) == 16, "ferritron_param_labels_api");
+FERRITRON_ABI_ASSERT(offsetof(ferritron_param_labels_api, struct_size) == 0, "ferritron_param_labels_api.struct_size");
+FERRITRON_ABI_ASSERT(offsetof(ferritron_param_labels_api, name) == 4, "ferritron_param_labels_api.name");
+FERRITRON_ABI_ASSERT(offsetof(ferritron_param_labels_api, flags) == 8, "ferritron_param_labels_api.flags");
+FERRITRON_ABI_ASSERT(offsetof(ferritron_param_labels_api, format) == 12, "ferritron_param_labels_api.format");
 FERRITRON_ABI_ASSERT(sizeof(ferritron_param_point) == 16, "ferritron_param_point");
 FERRITRON_ABI_ASSERT(offsetof(ferritron_param_point, offset) == 0, "ferritron_param_point.offset");
 FERRITRON_ABI_ASSERT(offsetof(ferritron_param_point, reserved) == 4, "ferritron_param_point.reserved");

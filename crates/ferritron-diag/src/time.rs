@@ -44,7 +44,9 @@ pub(crate) fn readable(t: SystemTime) -> String {
 pub(crate) fn report_id(t: SystemTime) -> String {
     use std::hash::{BuildHasher, Hash, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos()).hash(&mut h);
+    t.duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
+        .hash(&mut h);
     std::process::id().hash(&mut h);
     let v = h.finish();
     format!("{:04X}-{:04X}", (v >> 16) & 0xffff, v & 0xffff)

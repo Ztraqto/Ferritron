@@ -43,7 +43,11 @@ pub fn slangc() -> Result<PathBuf, String> {
         return Ok(PathBuf::from(path));
     }
     if let Some(dir) = std::env::var_os("SLANG_DIR") {
-        let exe = if cfg!(windows) { "slangc.exe" } else { "slangc" };
+        let exe = if cfg!(windows) {
+            "slangc.exe"
+        } else {
+            "slangc"
+        };
         return Ok(Path::new(&dir).join("bin").join(exe));
     }
     match Command::new("slangc").arg("-v").output() {
@@ -63,25 +67,58 @@ pub fn compile(name: &str, source: impl AsRef<Path>) -> Result<(), String> {
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return Err(format!("kernel name `{name}` must be an identifier"));
     }
-    let source = std::fs::canonicalize(source.as_ref()).map_err(|e| format!("{}: {e}", source.as_ref().display()))?;
+    let source = std::fs::canonicalize(source.as_ref())
+        .map_err(|e| format!("{}: {e}", source.as_ref().display()))?;
     println!("cargo::rerun-if-changed={}", source.display());
     let slangc = slangc()?;
-    let out = PathBuf::from(std::env::var_os("OUT_DIR").ok_or("OUT_DIR is not set: call compile() from a build script")?);
+    let out = PathBuf::from(
+        std::env::var_os("OUT_DIR")
+            .ok_or("OUT_DIR is not set: call compile() from a build script")?,
+    );
 
     let module = out.join("ferritron.slang");
     std::fs::write(&module, FERRITRON_SLANG).map_err(|e| e.to_string())?;
     let harness = out.join(format!("{name}.harness.slang"));
-    let text = std::fs::read_to_string(&source).map_err(|e| format!("{}: {e}", source.display()))?;
+    let text =
+        std::fs::read_to_string(&source).map_err(|e| format!("{}: {e}", source.display()))?;
     let stateful = text.contains("KernelState");
-    let harness_text = if stateful { stateful_harness(name, &module, &source) } else { harness_source(name, &module, &source) };
+    let harness_text = if stateful {
+        stateful_harness(name, &module, &source)
+    } else {
+        harness_source(name, &module, &source)
+    };
     std::fs::write(&harness, harness_text).map_err(|e| e.to_string())?;
 
     let wgsl = out.join(format!("{name}.wgsl"));
-    run(&slangc, &[&harness, Path::new("-target"), Path::new("wgsl"), Path::new("-entry"), Path::new("ferritron_main"), Path::new("-stage"), Path::new("compute"), Path::new("-o"), &wgsl])?;
+    run(
+        &slangc,
+        &[
+            &harness,
+            Path::new("-target"),
+            Path::new("wgsl"),
+            Path::new("-entry"),
+            Path::new("ferritron_main"),
+            Path::new("-stage"),
+            Path::new("compute"),
+            Path::new("-o"),
+            &wgsl,
+        ],
+    )?;
     let cpp = out.join(format!("{name}.cpp"));
     // The CPU build leaves the compute entry point out: its symbols would
     // clash between two kernels of the same crate.
-    run(&slangc, &[&harness, Path::new("-target"), Path::new("cpp"), Path::new("-D"), Path::new("FERRITRON_CPU"), Path::new("-o"), &cpp])?;
+    run(
+        &slangc,
+        &[
+            &harness,
+            Path::new("-target"),
+            Path::new("cpp"),
+            Path::new("-D"),
+            Path::new("FERRITRON_CPU"),
+            Path::new("-o"),
+            &cpp,
+        ],
+    )?;
 
     // `cargo check` for another OS: no C++ toolchain for it (see ferritron-vst3's build script).
     if std::env::var_os("FERRITRON_SKIP_NATIVE").is_some() {
@@ -200,9 +237,16 @@ export __extern_cpp float ferritron_cpu_stateful_{name}(float x, KernelArgs args
 }
 
 fn run(slangc: &Path, args: &[&Path]) -> Result<(), String> {
-    let output = Command::new(slangc).args(args).output().map_err(|e| format!("cannot run {}: {e}", slangc.display()))?;
+    let output = Command::new(slangc)
+        .args(args)
+        .output()
+        .map_err(|e| format!("cannot run {}: {e}", slangc.display()))?;
     if !output.status.success() {
-        return Err(format!("slangc failed:\n{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)));
+        return Err(format!(
+            "slangc failed:\n{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ));
     }
     Ok(())
 }

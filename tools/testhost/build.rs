@@ -13,16 +13,26 @@ fn main() {
         return;
     }
     let mut build = cc::Build::new();
-    build.cpp(true).std("c++17").flag_if_supported("/EHsc").include(sdk).file("host.cpp");
+    build
+        .cpp(true)
+        .std("c++17")
+        .flag_if_supported("/EHsc")
+        .include(sdk)
+        .file("host.cpp");
     // The format-independent ABI, for the --shared-runtime check.
-    build.include(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/ferritron-core/include"));
+    build.include(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates/ferritron-core/include"),
+    );
     // Loads VST 2 plugin libraries too when the developer has the VST 2 SDK (never fetched by Ferritron).
     if let Some(vst2) = vst2 {
         build.include(vst2).define("FERRITRON_HAVE_VST2", None);
     }
     // The CLAP checks are compiled in when the CLAP headers are available too.
     if let Some(clap) = clap {
-        build.include(clap.join("include")).define("FERRITRON_HAVE_CLAP", None);
+        build
+            .include(clap.join("include"))
+            .define("FERRITRON_HAVE_CLAP", None);
         println!("cargo::rustc-cfg=have_clap");
     }
     build.compile("ferritron_testhost");

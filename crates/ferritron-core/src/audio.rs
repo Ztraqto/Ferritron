@@ -42,7 +42,8 @@ impl<'a> AudioIo<'a> {
         let mut slices = [const { std::mem::MaybeUninit::<&mut [f32]>::uninit() }; MAX_CHANNELS];
         for (slot, &p) in slices.iter_mut().zip(&ptrs[..len]) {
             // SAFETY: `from_raw` promises valid, non-overlapping channels; `&mut self` is held for the result's lifetime.
-            *slot = std::mem::MaybeUninit::new(unsafe { std::slice::from_raw_parts_mut(p, frames) });
+            *slot =
+                std::mem::MaybeUninit::new(unsafe { std::slice::from_raw_parts_mut(p, frames) });
         }
         ChannelsMut { slices, len }
     }
@@ -56,14 +57,18 @@ impl<'a> AudioIo<'a> {
         let frames = self.frames;
         let ptrs = self.channels;
         // SAFETY: as in `channels_mut`.
-        Some(std::array::from_fn(|i| unsafe { std::slice::from_raw_parts_mut(ptrs[i], frames) }))
+        Some(std::array::from_fn(|i| unsafe {
+            std::slice::from_raw_parts_mut(ptrs[i], frames)
+        }))
     }
 
     /// Copies channel `from` into channel `to`, e.g. to spread a mono signal.
     pub fn copy_channel(&mut self, from: usize, to: usize) {
         if from != to {
             // SAFETY: both pointers are valid for `frames` samples and do not overlap.
-            unsafe { std::ptr::copy_nonoverlapping(self.channels[from], self.channels[to], self.frames) };
+            unsafe {
+                std::ptr::copy_nonoverlapping(self.channels[from], self.channels[to], self.frames)
+            };
         }
     }
 
@@ -91,14 +96,21 @@ impl<'a> std::ops::Deref for ChannelsMut<'a> {
     type Target = [&'a mut [f32]];
     fn deref(&self) -> &Self::Target {
         // SAFETY: the first `len` slots were written in `channels_mut`.
-        unsafe { std::slice::from_raw_parts(self.slices.as_ptr().cast::<&'a mut [f32]>(), self.len) }
+        unsafe {
+            std::slice::from_raw_parts(self.slices.as_ptr().cast::<&'a mut [f32]>(), self.len)
+        }
     }
 }
 
 impl<'a> std::ops::DerefMut for ChannelsMut<'a> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         // SAFETY: as in `deref`.
-        unsafe { std::slice::from_raw_parts_mut(self.slices.as_mut_ptr().cast::<&'a mut [f32]>(), self.len) }
+        unsafe {
+            std::slice::from_raw_parts_mut(
+                self.slices.as_mut_ptr().cast::<&'a mut [f32]>(),
+                self.len,
+            )
+        }
     }
 }
 

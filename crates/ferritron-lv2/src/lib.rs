@@ -13,7 +13,7 @@
 //! | Ports | |
 //! |---|---|
 //! | 0 .. n | one control input per parameter, plain values (as in the host's parameter list) |
-//! | then | `ferritron_manifest::lv2_port_plan`: effects: audio in (one port per channel), sidechain in; audio out; MIDI in (atom sequence: instruments and `midi_input`); transport (atom sequence with `time:Position`, for plugins using the 1.3.1 audio features); latency (output); freewheel (input: the host renders offline); MIDI out (atom sequence, always last: what `ctx.midi_out` writes) |
+//! | then | `ferritron_manifest::lv2_port_plan`: effects: audio in (one port per channel); sidechain in (instruments too); audio out; MIDI in (atom sequence: instruments and `midi_input`); transport (atom sequence with `time:Position`, for plugins using the 1.3.1 audio features); latency (output); freewheel (input: the host renders offline); MIDI out (atom sequence, always last: what `ctx.midi_out` writes) |
 //!
 //! LV2 ports are fixed, so the channel count is fixed too: stereo when the
 //! plugin accepts it, else the nearest count in its range.
@@ -30,7 +30,9 @@
 mod sys;
 mod ui;
 
-use ferritron_core::abi::{EXT_HOST2, EXT_LATENCY, EXT_RENDER, Event, LatencyApi, PluginApi, RenderApi};
+use ferritron_core::abi::{
+    EXT_HOST2, EXT_LATENCY, EXT_RENDER, Event, LatencyApi, PluginApi, RenderApi,
+};
 use std::ffi::{CString, c_char, c_void};
 use std::sync::OnceLock;
 use sys::*;
@@ -70,7 +72,8 @@ pub(crate) fn param_ids(api: &PluginApi) -> Vec<u32> {
     (0..count)
         .filter_map(|i| {
             let mut info = std::mem::MaybeUninit::<ferritron_core::abi::ParamInfoC>::uninit();
-            unsafe { (api.param_info)(i, info.as_mut_ptr()) }.then(|| unsafe { info.assume_init() }.id)
+            unsafe { (api.param_info)(i, info.as_mut_ptr()) }
+                .then(|| unsafe { info.assume_init() }.id)
         })
         .collect()
 }
@@ -116,9 +119,6 @@ pub(crate) struct Instance {
     controls: Vec<*const f32>,
     /// The last value seen on each control port (NaN: none yet).
     last: Vec<f32>,
-    /// Set by a successful state restore: the next `run` takes the port values as they are
-    /// (no events), so the restored state is not overwritten by the host's port values.
-    adopt_ports: bool,
     plan: Vec<ferritron_manifest::Lv2Port>,
     audio_in: Vec<*const f32>,
     sc_in: Vec<*const f32>,
@@ -171,8 +171,15 @@ struct TimeUrids {
 fn port_plan(api: &PluginApi) -> Vec<ferritron_manifest::Lv2Port> {
     let info = unsafe { &*api.info };
     let flags = info.audio_flags;
-    let sidechain = (flags & ferritron_core::abi::AUDIO_SIDECHAIN != 0).then_some(info.sidechain_channels);
-    ferritron_manifest::lv2_port_plan(is_instrument(api), info.min_channels, info.max_channels, sidechain, flags & ferritron_core::abi::AUDIO_MIDI_INPUT != 0)
+    let sidechain =
+        (flags & ferritron_core::abi::AUDIO_SIDECHAIN != 0).then_some(info.sidechain_channels);
+    ferritron_manifest::lv2_port_plan(
+        is_instrument(api),
+        info.min_channels,
+        info.max_channels,
+        sidechain,
+        flags & ferritron_core::abi::AUDIO_MIDI_INPUT != 0,
+    )
 }
 
 unsafe extern "C" fn instantiate(
@@ -181,14 +188,24 @@ unsafe extern "C" fn instantiate(
     _bundle: *const c_char,
     features: *const *const LV2_Feature,
 ) -> LV2_Handle {
-    let Some(api) = api() else { return std::ptr::null_mut() };
-    let urid = unsafe { feature(features, URID_MAP) }.and_then(|m| unsafe { (m as *const LV2_URID_Map).as_ref() });
+    let Some(api) = api() else {
+        return std::ptr::null_mut();
+    };
+    let urid = unsafe { feature(features, URID_MAP) }
+        .and_then(|m| unsafe { (m as *const LV2_URID_Map).as_ref() });
     let mut max_block = 0u32;
     if let Some(options) = unsafe { feature(features, OPTIONS) } {
-        let (max_key, nominal_key, int) = (map(urid, MAX_BLOCK_LENGTH), map(urid, NOMINAL_BLOCK_LENGTH), map(urid, ATOM_INT));
+        let (max_key, nominal_key, int) = (
+            map(urid, MAX_BLOCK_LENGTH),
+            map(urid, NOMINAL_BLOCK_LENGTH),
+            map(urid, ATOM_INT),
+        );
         let mut at = options as *const LV2_Options_Option;
         while let Some(o) = unsafe { at.as_ref() }.filter(|o| o.key != 0) {
-            if (o.key == max_key || (o.key == nominal_key && max_block == 0)) && o.kind == int && !o.value.is_null() {
+            if (o.key == max_key || (o.key == nominal_key && max_block == 0))
+                && o.kind == int
+                && !o.value.is_null()
+            {
                 max_block = unsafe { *(o.value as *const i32) }.max(0) as u32;
             }
             at = unsafe { at.add(1) };
@@ -205,15 +222,33 @@ unsafe extern "C" fn instantiate(
         api,
         instance,
         sample_rate,
-        max_block: if max_block == 0 { DEFAULT_MAX_BLOCK } else { max_block },
+        max_block: if max_block == 0 {
+            DEFAULT_MAX_BLOCK
+        } else {
+            max_block
+        },
         instrument: is_instrument(api),
         controls: vec![std::ptr::null(); n],
         last: vec![f32::NAN; n],
-        adopt_ports: false,
         ids,
-        audio_in: vec![std::ptr::null(); plan.iter().filter(|p| matches!(p, ferritron_manifest::Lv2Port::In(_))).count()],
-        sc_in: vec![std::ptr::null(); plan.iter().filter(|p| matches!(p, ferritron_manifest::Lv2Port::Sidechain(_))).count()],
-        audio_out: vec![std::ptr::null_mut(); plan.iter().filter(|p| matches!(p, ferritron_manifest::Lv2Port::Out(_))).count()],
+        audio_in: vec![
+            std::ptr::null();
+            plan.iter()
+                .filter(|p| matches!(p, ferritron_manifest::Lv2Port::In(_)))
+                .count()
+        ],
+        sc_in: vec![
+            std::ptr::null();
+            plan.iter()
+                .filter(|p| matches!(p, ferritron_manifest::Lv2Port::Sidechain(_)))
+                .count()
+        ],
+        audio_out: vec![
+            std::ptr::null_mut();
+            plan.iter()
+                .filter(|p| matches!(p, ferritron_manifest::Lv2Port::Out(_)))
+                .count()
+        ],
         plan,
         midi_in: std::ptr::null(),
         midi_out: std::ptr::null_mut(),
@@ -248,9 +283,14 @@ unsafe extern "C" fn instantiate(
         ui: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
     });
     // The editor finds its instance through this pointer (`ferritron.host.v2`).
-    let host2 = unsafe { (api.get_extension)(EXT_HOST2.as_ptr()) } as *const ferritron_core::abi::HostApi2;
+    let host2 =
+        unsafe { (api.get_extension)(EXT_HOST2.as_ptr()) } as *const ferritron_core::abi::HostApi2;
     if let Some(host2) = unsafe { host2.as_ref() } {
-        let callbacks = ferritron_core::instance::HostCallbacks2 { ctx: (&raw mut *me).cast(), edit: None, request_process: None };
+        let callbacks = ferritron_core::instance::HostCallbacks2 {
+            ctx: (&raw mut *me).cast(),
+            edit: None,
+            request_process: None,
+        };
         unsafe { (host2.attach)(instance, &callbacks) };
     }
     Box::into_raw(me).cast()
@@ -283,14 +323,15 @@ unsafe extern "C" fn activate(handle: LV2_Handle) {
     // LV2 has no speaker names: the usual layout for the channel count.
     let layout = ferritron_core::Speaker::default_layout(me.audio_out.len());
     let ids: Vec<u32> = layout.speakers().iter().map(|s| s.id()).collect();
-    let ext = unsafe { (me.api.get_extension)(c"ferritron.layout.v1".as_ptr()) } as *const ferritron_core::abi::LayoutApi;
+    let ext = unsafe { (me.api.get_extension)(c"ferritron.layout.v1".as_ptr()) }
+        as *const ferritron_core::abi::LayoutApi;
     if let Some(api) = unsafe { ext.as_ref() } {
         unsafe { (api.set)(me.instance, ids.as_ptr(), ids.len() as u32) };
     }
     unsafe { (me.api.activate)(me.instance, me.sample_rate, me.max_block) };
     // `last` is not reset here. A fresh instance starts with NaN (no port value seen yet), and
     // after that it keeps the values seen, so a host that re-sends unchanged values after
-    // deactivate/activate makes no events. A state restore is adopted in `run` (`adopt_ports`).
+    // Preserve the last control values across deactivate/activate.
 }
 
 /// Records the control port values as they are now, without events: the host's
@@ -306,7 +347,9 @@ fn adopt_control_values(me: &mut Instance) {
 /// Control port changes since the last block, as parameter events at offset 0.
 fn control_events(me: &mut Instance) {
     for i in 0..me.ids.len() {
-        let Some(&value) = (unsafe { me.controls[i].as_ref() }) else { continue };
+        let Some(&value) = (unsafe { me.controls[i].as_ref() }) else {
+            continue;
+        };
         if value.to_bits() == me.last[i].to_bits() {
             continue;
         }
@@ -320,14 +363,17 @@ fn control_events(me: &mut Instance) {
 
 /// Notes from the MIDI port (note on/off of any channel).
 fn midi_events(me: &mut Instance, frames: u32) {
-    let Some(seq) = (unsafe { me.midi_in.as_ref() }) else { return };
+    let Some(seq) = (unsafe { me.midi_in.as_ref() }) else {
+        return;
+    };
     let total = seq.atom.size as usize; // body: unit + pad + events
     let base = (seq as *const LV2_Atom_Sequence).cast::<u8>();
     let mut offset = 8usize; // after unit and pad
     while offset + size_of::<LV2_Atom_Event>() <= total {
         let event = unsafe { &*(base.add(8 + offset) as *const LV2_Atom_Event) };
         let data = unsafe { base.add(8 + offset + size_of::<LV2_Atom_Event>()) };
-        if event.body.kind == me.midi_event && event.body.size >= 2 && me.events.len() < MAX_EVENTS {
+        if event.body.kind == me.midi_event && event.body.size >= 2 && me.events.len() < MAX_EVENTS
+        {
             // Two-byte messages (program change, channel pressure) are read as two bytes.
             let len = (event.body.size as usize).min(3);
             let bytes = unsafe { std::slice::from_raw_parts(data, len) };
@@ -335,7 +381,8 @@ fn midi_events(me: &mut Instance, frames: u32) {
             // Notes need all three bytes; the conversion is the one every shim uses.
             let note = matches!(bytes[0] & 0xf0, 0x80 | 0x90);
             if (!note || len == 3)
-                && let Some(e) = Event::from_midi(at, [bytes[0], bytes[1], bytes.get(2).copied().unwrap_or(0)])
+                && let Some(e) =
+                    Event::from_midi(at, [bytes[0], bytes[1], bytes.get(2).copied().unwrap_or(0)])
             {
                 me.events.push(e);
             }
@@ -346,55 +393,96 @@ fn midi_events(me: &mut Instance, frames: u32) {
 }
 
 /// `t` moved on by `samples` at `speed` (0 = stopped) and `sample_rate`.
-fn advanced(t: &ferritron_core::transport::TransportC, samples: u64, speed: f64, sample_rate: f64) -> ferritron_core::transport::TransportC {
+fn advanced(
+    t: &ferritron_core::transport::TransportC,
+    samples: u64,
+    speed: f64,
+    sample_rate: f64,
+) -> ferritron_core::transport::TransportC {
     let mut t = *t;
-    if speed <= 0.0 || samples == 0 {
+    if !speed.is_finite() || speed == 0.0 || samples == 0 {
         return t;
     }
     let moved = samples as f64 * speed;
     if t.flags & ferritron_core::transport::TRANSPORT_POSITION_SAMPLES != 0 {
-        t.position_samples += moved.round() as i64;
+        t.position_samples = t.position_samples.saturating_add(moved.round() as i64);
     }
-    if t.flags & ferritron_core::transport::TRANSPORT_POSITION_BEATS != 0 && t.flags & ferritron_core::transport::TRANSPORT_TEMPO != 0 {
+    if t.flags & ferritron_core::transport::TRANSPORT_POSITION_BEATS != 0
+        && t.flags & ferritron_core::transport::TRANSPORT_TEMPO != 0
+    {
         t.position_beats += moved / sample_rate * t.tempo / 60.0;
+        if t.flags & ferritron_core::transport::TRANSPORT_BAR_START != 0
+            && t.numerator != 0 && t.denominator != 0
+        {
+            let bar = f64::from(t.numerator) * 4.0 / f64::from(t.denominator);
+            t.bar_start_beats += ((t.position_beats - t.bar_start_beats) / bar).floor() * bar;
+        }
     }
     t
 }
 
-/// Reads `time:Position` objects from the transport port into `me.transport`.
-fn time_events(me: &mut Instance) {
-    let Some(seq) = (unsafe { me.time_in.as_ref() }) else { return };
-    let t = me.time_urids;
+/// Apply positions due at this boundary and return the next boundary.
+fn time_events(
+    seq: Option<&LV2_Atom_Sequence>,
+    t: TimeUrids,
+    c: &mut ferritron_core::transport::TransportC,
+    speed: &mut f64,
+    cursor: &mut usize,
+    start: u32,
+) -> u32 {
+    let Some(seq) = seq else { return u32::MAX };
     let total = seq.atom.size as usize;
     let base = (seq as *const LV2_Atom_Sequence).cast::<u8>();
-    let mut offset = 8usize;
-    let mut speed = None;
+    let mut offset = *cursor;
     while offset + size_of::<LV2_Atom_Event>() <= total {
         let event = unsafe { &*(base.add(8 + offset) as *const LV2_Atom_Event) };
         let body = unsafe { base.add(8 + offset + size_of::<LV2_Atom_Event>()) };
         let size = event.body.size as usize;
-        if event.body.kind == t.object && size >= 8 && unsafe { *(body.add(4) as *const u32) } == t.position {
+        if size > total - offset - size_of::<LV2_Atom_Event>() {
+            break;
+        }
+        let frame = event.frames.clamp(0, i64::from(u32::MAX)) as u32;
+        if frame > start {
+            return frame;
+        }
+        if event.body.kind == t.object
+            && size >= 8
+            && unsafe { *(body.add(4) as *const u32) } == t.position
+        {
             // Object body: id, otype, then properties { key, context, atom { size, type }, value }.
-            let (mut at, c) = (8usize, &mut me.transport);
-            let (mut bar, mut bar_beat, mut per_bar, mut unit) = (None::<i64>, None::<f64>, None::<f64>, None::<i32>);
+            let mut at = 8usize;
+            let mut bar = None::<i64>;
+            let mut bar_beat = None::<f64>;
+            let mut per_bar = (c.numerator != 0).then_some(f64::from(c.numerator));
+            let mut unit = (c.denominator != 0).then_some(i32::from(c.denominator));
             while at + 16 <= size {
                 let prop = unsafe { body.add(at) };
                 let key = unsafe { *(prop as *const u32) };
-                let (vsize, vtype) = unsafe { (*(prop.add(8) as *const u32) as usize, *(prop.add(12) as *const u32)) };
-                let value = unsafe { prop.add(16) };
+                let (vsize, vtype) = unsafe {
+                    (
+                        *(prop.add(8) as *const u32) as usize,
+                        *(prop.add(12) as *const u32),
+                    )
+                };
+                if vsize > size - at - 16 {
+                    break;
+                }
+                let value = unsafe { body.add(at + 16) };
                 let num = |_: u32| -> Option<f64> {
                     unsafe {
                         match () {
-                            _ if vtype == t.long => Some(*(value as *const i64) as f64),
-                            _ if vtype == t.float => Some(f64::from(*(value as *const f32))),
-                            _ if vtype == t.double => Some(*(value as *const f64)),
-                            _ if vtype == t.int => Some(f64::from(*(value as *const i32))),
+                            _ if vsize == 8 && vtype == t.long => Some(*(value as *const i64) as f64),
+                            _ if vsize == 4 && vtype == t.float => Some(f64::from(*(value as *const f32))),
+                            _ if vsize == 8 && vtype == t.double => Some(*(value as *const f64)),
+                            _ if vsize == 4 && vtype == t.int => Some(f64::from(*(value as *const i32))),
                             _ => None,
                         }
                     }
                 };
                 if key == t.speed {
-                    speed = num(0);
+                    if let Some(s) = num(0).filter(|s| s.is_finite()) {
+                        *speed = s;
+                    }
                 } else if key == t.bpm {
                     if let Some(v) = num(0) {
                         c.flags |= ferritron_core::transport::TRANSPORT_TEMPO;
@@ -420,27 +508,28 @@ fn time_events(me: &mut Instance) {
                 c.flags |= ferritron_core::transport::TRANSPORT_TIME_SIGNATURE;
                 c.numerator = n.round() as u16;
                 c.denominator = d.max(1) as u16;
-            }
-            if let (Some(bar), Some(bb), Some(n), Some(d)) = (bar, bar_beat, per_bar, unit) {
-                // Positions in quarter notes: a bar is `n` beats of `4 / d` quarters.
                 let q = 4.0 / f64::from(d.max(1));
-                c.flags |= ferritron_core::transport::TRANSPORT_POSITION_BEATS | ferritron_core::transport::TRANSPORT_BAR_START;
-                c.bar_start_beats = bar as f64 * n * q;
-                c.position_beats = c.bar_start_beats + bb * q;
-            }
-            if let Some(s) = speed {
-                if s > 0.0 {
-                    c.flags |= ferritron_core::transport::TRANSPORT_PLAYING;
-                } else {
-                    c.flags &= !ferritron_core::transport::TRANSPORT_PLAYING;
+                if let Some(index) = bar {
+                    c.flags |= ferritron_core::transport::TRANSPORT_BAR_START;
+                    c.bar_start_beats = index as f64 * n * q;
                 }
+                if let Some(bb) = bar_beat
+                    && c.flags & ferritron_core::transport::TRANSPORT_BAR_START != 0
+                {
+                    c.flags |= ferritron_core::transport::TRANSPORT_POSITION_BEATS;
+                    c.position_beats = c.bar_start_beats + bb * q;
+                }
+            }
+            if *speed != 0.0 {
+                c.flags |= ferritron_core::transport::TRANSPORT_PLAYING;
+            } else {
+                c.flags &= !ferritron_core::transport::TRANSPORT_PLAYING;
             }
         }
         offset += (size_of::<LV2_Atom_Event>() + size + 7) & !7;
+        *cursor = offset;
     }
-    if let Some(s) = speed {
-        me.speed = s;
-    }
+    u32::MAX
 }
 
 /// Writes the MIDI output port for one block: an `atom:Sequence` of `midi:MidiEvent`
@@ -461,8 +550,15 @@ impl MidiSink {
     /// # Safety
     /// `seq` is null or the host's output atom buffer, valid until `run` returns.
     unsafe fn begin(seq: *mut LV2_Atom_Sequence, sequence: LV2_URID, midi: LV2_URID) -> Self {
-        let mut sink = MidiSink { seq: std::ptr::null_mut(), used: 0, capacity: 0, midi };
-        let Some(s) = (unsafe { seq.as_mut() }) else { return sink };
+        let mut sink = MidiSink {
+            seq: std::ptr::null_mut(),
+            used: 0,
+            capacity: 0,
+            midi,
+        };
+        let Some(s) = (unsafe { seq.as_mut() }) else {
+            return sink;
+        };
         if s.atom.size < 8 {
             return sink;
         }
@@ -480,7 +576,11 @@ impl MidiSink {
     fn push(&mut self, frames: i64, bytes: &[u8]) {
         // Event header (frames, atom size and type), then the body padded to 8 bytes.
         const EVENT: u32 = 8 + 8 + 8;
-        if self.seq.is_null() || bytes.is_empty() || bytes.len() > 8 || self.used.saturating_add(EVENT) > self.capacity {
+        if self.seq.is_null()
+            || bytes.is_empty()
+            || bytes.len() > 8
+            || self.used.saturating_add(EVENT) > self.capacity
+        {
             return;
         }
         // SAFETY: the room was checked above; the host's buffer lasts for the block.
@@ -517,12 +617,13 @@ unsafe extern "C" fn run(handle: LV2_Handle, frames: u32) {
     me.events.clear();
     // The MIDI output starts empty; the blocks below add to it (also when `process` is skipped).
     let mut midi_out = unsafe { MidiSink::begin(me.midi_out, me.sequence, me.midi_event) };
-    if std::mem::take(&mut me.adopt_ports) {
-        adopt_control_values(me);
+    if frames != 0 {
+        control_events(me);
+        midi_events(me, frames);
     }
-    control_events(me);
-    midi_events(me, frames);
-    time_events(me);
+    let seq = unsafe { me.time_in.as_ref() };
+    let mut cursor = 8;
+    let mut boundary = time_events(seq, me.time_urids, &mut me.transport, &mut me.speed, &mut cursor, 0);
     // Stable (parameters first at the same offset), without allocating.
     let n = me.events.len();
     ferritron_core::abi::sort_events(&mut me.events, &mut me.sort_scratch[..n]);
@@ -554,10 +655,14 @@ unsafe extern "C" fn run(handle: LV2_Handle, frames: u32) {
     // Events the plugin writes (`ctx.midi_out`, parameter changes), read back after each `process`.
     let mut out = [Event::midi(0, 0, 0, 0, 0); OUT_EVENTS];
     while start < frames {
-        let len = (frames - start).min(me.max_block);
+        if start == boundary {
+            boundary = time_events(seq, me.time_urids, &mut me.transport, &mut me.speed, &mut cursor, start);
+        }
+        let len = (frames.min(boundary) - start).min(me.max_block);
         let end = start + len;
         let first = next_event;
-        while next_event < me.events.len() && (me.events[next_event].offset < end || end == frames) {
+        while next_event < me.events.len() && (me.events[next_event].offset < end || end == frames)
+        {
             me.events[next_event].offset -= start;
             next_event += 1;
         }
@@ -565,27 +670,45 @@ unsafe extern "C" fn run(handle: LV2_Handle, frames: u32) {
         for (dst, &p) in channels.iter_mut().zip(outs) {
             *dst = unsafe { p.add(start as usize) };
         }
-        // The transport for this piece: moved on from the host's last position.
-        let piece = advanced(&me.transport, start as u64, me.speed, me.sample_rate);
+        let piece = me.transport;
         let channels = &channels[..n_out];
-        let n_sc = if sc_connected { me.sc_in.len().min(MAX) } else { 0 };
+        let n_sc = if sc_connected {
+            me.sc_in.len().min(MAX)
+        } else {
+            0
+        };
         let mut sc = [std::ptr::null::<f32>(); MAX];
         for (dst, &p) in sc.iter_mut().zip(&me.sc_in[..n_sc]) {
             *dst = unsafe { p.add(start as usize) as *const f32 };
         }
         let events = &me.events[first..next_event];
         let result = unsafe {
-            let mut d = ferritron_core::abi::ProcessData::new(channels.as_ptr(), channels.len() as u32, len, events.as_ptr(), events.len() as u32, std::ptr::null());
+            let mut d = ferritron_core::abi::ProcessData::new(
+                channels.as_ptr(),
+                channels.len() as u32,
+                len,
+                events.as_ptr(),
+                events.len() as u32,
+                std::ptr::null(),
+            );
             d.out_events = out.as_mut_ptr();
             d.out_capacity = OUT_EVENTS as u32;
             if start == 0 {
                 d.queues = queues.as_ptr();
                 d.num_queues = queues.len() as u32;
             }
-            d.sidechain = if n_sc == 0 { std::ptr::null() } else { sc.as_ptr() };
+            d.sidechain = if n_sc == 0 {
+                std::ptr::null()
+            } else {
+                sc.as_ptr()
+            };
             d.num_sidechain = n_sc as u32;
             d.transport = &piece;
-            d.flags = if me.offline { ferritron_core::abi::PROCESS_OFFLINE } else { 0 };
+            d.flags = if me.offline {
+                ferritron_core::abi::PROCESS_OFFLINE
+            } else {
+                0
+            };
             (api.process)(me.instance, &d)
         };
         let (ok, out_count) = (result.ok(), result.out_count);
@@ -596,7 +719,11 @@ unsafe extern "C" fn run(handle: LV2_Handle, frames: u32) {
                     let status = (m.status & 0xf0) | (m.channel & 0x0f);
                     // Program change and channel pressure are two-byte messages.
                     let bytes = [status, m.data1, m.data2];
-                    let len = if matches!(status & 0xf0, 0xC0 | 0xD0) { 2 } else { 3 };
+                    let len = if matches!(status & 0xf0, 0xC0 | 0xD0) {
+                        2
+                    } else {
+                        3
+                    };
                     midi_out.push((start + e.offset) as i64, &bytes[..len]);
                 }
             }
@@ -606,10 +733,9 @@ unsafe extern "C" fn run(handle: LV2_Handle, frames: u32) {
                 unsafe { std::ptr::write_bytes(c, 0, len as usize) };
             }
         }
+        me.transport = advanced(&piece, u64::from(len), me.speed, me.sample_rate);
         start = end;
     }
-    // The host sends `time:Position` when it changes; until then the position moves on.
-    me.transport = advanced(&me.transport, frames as u64, me.speed, me.sample_rate);
     if let Some(latency) = unsafe { me.latency_out.as_mut() } {
         let ext = unsafe { (api.get_extension)(EXT_LATENCY.as_ptr()) } as *const LatencyApi;
         *latency = unsafe { ext.as_ref() }.map_or(0.0, |l| unsafe { (l.get)(me.instance) } as f32);
@@ -621,27 +747,59 @@ unsafe extern "C" fn cleanup(handle: LV2_Handle) {
     unsafe { (me.api.destroy)(me.instance) };
 }
 
-unsafe extern "C" fn save(handle: LV2_Handle, store: LV2_State_Store_Function, state: LV2_State_Handle, _flags: u32, _f: *const *const LV2_Feature) -> u32 {
+unsafe extern "C" fn save(
+    handle: LV2_Handle,
+    store: LV2_State_Store_Function,
+    state: LV2_State_Handle,
+    _flags: u32,
+    _f: *const *const LV2_Feature,
+) -> u32 {
     let me = unsafe { &*(handle as *const Instance) };
-    let size = unsafe { (me.api.save_state)(me.instance, std::ptr::null_mut(), 0) };
-    let mut data = vec![0u8; size as usize];
-    let written = unsafe { (me.api.save_state)(me.instance, data.as_mut_ptr(), size) };
-    if written != size {
-        return LV2_STATE_ERR_UNKNOWN;
+    let mut size = unsafe { (me.api.save_state)(me.instance, std::ptr::null_mut(), 0) };
+    let mut data = Vec::new();
+    loop {
+        data.resize(size as usize, 0u8);
+        let written = unsafe { (me.api.save_state)(me.instance, data.as_mut_ptr(), size) };
+        if written == 0 {
+            return LV2_STATE_ERR_UNKNOWN;
+        }
+        if written <= size {
+            data.truncate(written as usize);
+            break;
+        }
+        size = written.saturating_add(written / 2);
     }
-    unsafe { store(state, me.state_key, data.as_ptr().cast(), data.len(), me.chunk, LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE) }
+    unsafe {
+        store(
+            state,
+            me.state_key,
+            data.as_ptr().cast(),
+            data.len(),
+            me.chunk,
+            LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE,
+        )
+    }
 }
 
-unsafe extern "C" fn restore(handle: LV2_Handle, retrieve: LV2_State_Retrieve_Function, state: LV2_State_Handle, _flags: u32, _f: *const *const LV2_Feature) -> u32 {
+unsafe extern "C" fn restore(
+    handle: LV2_Handle,
+    retrieve: LV2_State_Retrieve_Function,
+    state: LV2_State_Handle,
+    _flags: u32,
+    _f: *const *const LV2_Feature,
+) -> u32 {
     let me = unsafe { &mut *(handle as *mut Instance) };
     let (mut size, mut kind, mut flags) = (0usize, 0u32, 0u32);
     let data = unsafe { retrieve(state, me.state_key, &mut size, &mut kind, &mut flags) };
     if data.is_null() {
         return LV2_STATE_ERR_NO_PROPERTY;
     }
+    if size > u32::MAX as usize || kind != me.chunk {
+        return LV2_STATE_ERR_UNKNOWN;
+    }
     let ok = unsafe { (me.api.load_state)(me.instance, data.cast(), size as u32) };
     if ok {
-        me.adopt_ports = true;
+        adopt_control_values(me);
         LV2_STATE_SUCCESS
     } else {
         LV2_STATE_ERR_UNKNOWN
@@ -651,7 +809,9 @@ unsafe extern "C" fn restore(handle: LV2_Handle, retrieve: LV2_State_Retrieve_Fu
 static STATE: LV2_State_Interface = LV2_State_Interface { save, restore };
 
 unsafe extern "C" fn extension_data(uri: *const c_char) -> *const c_void {
-    if !uri.is_null() && unsafe { std::ffi::CStr::from_ptr(uri) }.to_bytes() == STATE_INTERFACE.as_bytes() {
+    if !uri.is_null()
+        && unsafe { std::ffi::CStr::from_ptr(uri) }.to_bytes() == STATE_INTERFACE.as_bytes()
+    {
         return (&raw const STATE).cast();
     }
     std::ptr::null()

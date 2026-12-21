@@ -82,7 +82,11 @@ pub const XCLANG: Sdk = Sdk {
     id: "xclang",
     name: "xclang",
     var: "XCLANG_DIR",
-    probe: &[if cfg!(windows) { "bin/xclang.exe" } else { "bin/xclang" }],
+    probe: &[if cfg!(windows) {
+        "bin/xclang.exe"
+    } else {
+        "bin/xclang"
+    }],
     source: "https://github.com/clice-io/xclang/releases",
 };
 
@@ -103,7 +107,10 @@ pub const VST2: Sdk = Sdk {
     id: "vst2",
     name: "VST 2 SDK",
     var: "VST2_SDK_DIR",
-    probe: &["pluginterfaces/vst2.x/aeffect.h", "pluginterfaces/vst2.x/aeffectx.h"],
+    probe: &[
+        "pluginterfaces/vst2.x/aeffect.h",
+        "pluginterfaces/vst2.x/aeffectx.h",
+    ],
     source: "not available from Ferritron: Steinberg no longer licenses VST 2; use the copy you already have",
 };
 
@@ -176,30 +183,52 @@ impl Settings {
     /// Reads `sdk.toml` text. Unknown SDK tables are kept (a newer Ferritron
     /// may know them); wrong values are errors.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let table: toml::Table = text.parse().map_err(|e: toml::de::Error| format!("sdk.toml: {}", e.message()))?;
+        let table: toml::Table = text
+            .parse()
+            .map_err(|e: toml::de::Error| format!("sdk.toml: {}", e.message()))?;
         let mut settings = Self::default();
         for (key, value) in &table {
             if key == "root" {
-                let root = value.as_str().ok_or("sdk.toml: `root` must be a string (a folder)")?;
+                let root = value
+                    .as_str()
+                    .ok_or("sdk.toml: `root` must be a string (a folder)")?;
                 settings.root = Some(PathBuf::from(root));
                 continue;
             }
-            let t = value.as_table().ok_or_else(|| format!("sdk.toml: `{key}` must be a table ([{key}])"))?;
+            let t = value
+                .as_table()
+                .ok_or_else(|| format!("sdk.toml: `{key}` must be a table ([{key}])"))?;
             let text = |name: &str| -> Result<Option<String>, String> {
                 match t.get(name) {
                     None => Ok(None),
-                    Some(v) => v.as_str().map(|s| Some(s.to_string())).ok_or_else(|| format!("sdk.toml: `{key}.{name}` must be a string")),
+                    Some(v) => v
+                        .as_str()
+                        .map(|s| Some(s.to_string()))
+                        .ok_or_else(|| format!("sdk.toml: `{key}.{name}` must be a string")),
                 }
             };
             let source = match text("source")? {
                 None => Source::Auto,
-                Some(s) => Source::parse(&s).ok_or_else(|| format!("sdk.toml: `{key}.source` is \"{s}\", not one of auto, env, managed, path"))?,
+                Some(s) => Source::parse(&s).ok_or_else(|| {
+                    format!(
+                        "sdk.toml: `{key}.source` is \"{s}\", not one of auto, env, managed, path"
+                    )
+                })?,
             };
             let path = text("path")?.map(PathBuf::from);
             if source == Source::Path && path.is_none() {
-                return Err(format!("sdk.toml: `{key}.source = \"path\"` needs `{key}.path`"));
+                return Err(format!(
+                    "sdk.toml: `{key}.source = \"path\"` needs `{key}.path`"
+                ));
             }
-            settings.entries.insert(key.clone(), Entry { source, version: text("version")?, path });
+            settings.entries.insert(
+                key.clone(),
+                Entry {
+                    source,
+                    version: text("version")?,
+                    path,
+                },
+            );
         }
         Ok(settings)
     }
@@ -244,13 +273,19 @@ fn slashes(path: &Path) -> String {
 /// Ferritron's data folder on this computer (`%APPDATA%\Ferritron`, ...),
 /// as plugins and the Editor use it.
 pub fn data_dir() -> Option<PathBuf> {
-    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let env = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
     if cfg!(windows) {
         env("APPDATA").map(|p| p.join("Ferritron"))
     } else if cfg!(target_os = "macos") {
         env("HOME").map(|p| p.join("Library/Application Support/Ferritron"))
     } else {
-        env("XDG_DATA_HOME").or_else(|| env("HOME").map(|p| p.join(".local/share"))).map(|p| p.join("ferritron"))
+        env("XDG_DATA_HOME")
+            .or_else(|| env("HOME").map(|p| p.join(".local/share")))
+            .map(|p| p.join("ferritron"))
     }
 }
 
@@ -266,13 +301,19 @@ pub fn default_root() -> Option<PathBuf> {
         let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
         Some(PathBuf::from(format!("{drive}\\Ferritron\\SDK")))
     } else {
-        std::env::var_os("HOME").filter(|h| !h.is_empty()).map(|h| PathBuf::from(h).join("Ferritron").join("SDK"))
+        std::env::var_os("HOME")
+            .filter(|h| !h.is_empty())
+            .map(|h| PathBuf::from(h).join("Ferritron").join("SDK"))
     }
 }
 
 /// The managed folder: `FERRITRON_SDK_ROOT`, else `root` in `sdk.toml`, else the default.
 pub fn root(settings: &Settings, env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    env("FERRITRON_SDK_ROOT").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| settings.root.clone()).or_else(default_root)
+    env("FERRITRON_SDK_ROOT")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| settings.root.clone())
+        .or_else(default_root)
 }
 
 /// The environment variable that pins `sdk`'s version for a build.
@@ -299,7 +340,12 @@ pub fn holding(sdk: &Sdk, dir: &Path) -> Option<PathBuf> {
     if has(dir) {
         return Some(dir.to_path_buf());
     }
-    let subfolders: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    let subfolders: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
     match subfolders.as_slice() {
         [only] if has(only) => Some(only.clone()),
         _ => None,
@@ -369,7 +415,10 @@ fn real_env(name: &str) -> Option<OsString> {
 impl Context<'static> {
     /// The environment and `sdk.toml` of this process.
     pub fn current() -> Result<Self, String> {
-        Ok(Self { settings: Settings::load()?, env: &real_env })
+        Ok(Self {
+            settings: Settings::load()?,
+            env: &real_env,
+        })
     }
 }
 
@@ -394,9 +443,15 @@ impl Context<'_> {
             }
             found
         };
-        if let Some(version) = (self.env)(&pin_var(sdk)).map(|v| v.to_string_lossy().into_owned()).filter(|v| !v.is_empty()) {
+        if let Some(version) = (self.env)(&pin_var(sdk))
+            .map(|v| v.to_string_lossy().into_owned())
+            .filter(|v| !v.is_empty())
+        {
             return match managed(&version, &mut tried) {
-                Some(dir) => Ok(Found { dir, origin: Origin::Pinned(version) }),
+                Some(dir) => Ok(Found {
+                    dir,
+                    origin: Origin::Pinned(version),
+                }),
                 None => Err(tried),
             };
         }
@@ -411,7 +466,12 @@ impl Context<'_> {
                 Some(v) => {
                     let found = holding(sdk, Path::new(&v));
                     if found.is_none() {
-                        tried.push(format!("{} = {} (no {})", sdk.var, Path::new(&v).display(), sdk.probe.join(", ")));
+                        tried.push(format!(
+                            "{} = {} (no {})",
+                            sdk.var,
+                            Path::new(&v).display(),
+                            sdk.probe.join(", ")
+                        ));
                     }
                     found
                 }
@@ -421,7 +481,9 @@ impl Context<'_> {
             match &entry.version {
                 Some(version) => managed(version, tried).map(|d| (d, version.clone())),
                 None => {
-                    let newest = root.as_deref().and_then(|r| installed(sdk, r).into_iter().next());
+                    let newest = root
+                        .as_deref()
+                        .and_then(|r| installed(sdk, r).into_iter().next());
                     if newest.is_none() {
                         tried.push(match &root {
                             Some(r) => format!("{} (no version there)", r.join(sdk.id).display()),
@@ -434,17 +496,38 @@ impl Context<'_> {
         };
         let found = match entry.source {
             Source::Auto => from_env(&mut tried)
-                .map(|dir| Found { dir, origin: Origin::Env(sdk.var) })
-                .or_else(|| from_managed(&mut tried).map(|(dir, v)| Found { dir, origin: Origin::Managed(v) })),
-            Source::Env => from_env(&mut tried).map(|dir| Found { dir, origin: Origin::Env(sdk.var) }),
-            Source::Managed => from_managed(&mut tried).map(|(dir, v)| Found { dir, origin: Origin::Managed(v) }),
+                .map(|dir| Found {
+                    dir,
+                    origin: Origin::Env(sdk.var),
+                })
+                .or_else(|| {
+                    from_managed(&mut tried).map(|(dir, v)| Found {
+                        dir,
+                        origin: Origin::Managed(v),
+                    })
+                }),
+            Source::Env => from_env(&mut tried).map(|dir| Found {
+                dir,
+                origin: Origin::Env(sdk.var),
+            }),
+            Source::Managed => from_managed(&mut tried).map(|(dir, v)| Found {
+                dir,
+                origin: Origin::Managed(v),
+            }),
             Source::Path => {
                 let path = entry.path.clone().unwrap_or_default();
                 let found = holding(sdk, &path);
                 if found.is_none() {
-                    tried.push(format!("{} (path in sdk.toml; no {})", path.display(), sdk.probe.join(", ")));
+                    tried.push(format!(
+                        "{} (path in sdk.toml; no {})",
+                        path.display(),
+                        sdk.probe.join(", ")
+                    ));
                 }
-                found.map(|dir| Found { dir, origin: Origin::Path })
+                found.map(|dir| Found {
+                    dir,
+                    origin: Origin::Path,
+                })
             }
         };
         found.ok_or(tried)
@@ -473,7 +556,12 @@ pub fn missing_help(sdk: &Sdk, tried: &[String]) -> String {
 
 /// For build scripts: rebuild when anything the rule reads changes.
 fn rerun_lines(sdk: &Sdk) {
-    for var in [sdk.var.to_string(), pin_var(sdk), "FERRITRON_SDK_ROOT".into(), "FERRITRON_SDK_STAMP".into()] {
+    for var in [
+        sdk.var.to_string(),
+        pin_var(sdk),
+        "FERRITRON_SDK_ROOT".into(),
+        "FERRITRON_SDK_STAMP".into(),
+    ] {
         println!("cargo::rerun-if-env-changed={var}");
     }
     // Only an existing file: a missing one would rebuild every time.
@@ -520,14 +608,18 @@ mod tests {
     }
 
     fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("ferritron-build-sdk-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("ferritron-build-sdk-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
 
     fn resolve(settings: &str, vars: &[(&str, &Path)], root: &Path) -> Result<Found, Vec<String>> {
-        let vars: Vec<(String, OsString)> = vars.iter().map(|(k, v)| (k.to_string(), v.as_os_str().to_owned())).collect();
+        let vars: Vec<(String, OsString)> = vars
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.as_os_str().to_owned()))
+            .collect();
         let root = root.as_os_str().to_owned();
         let env = move |name: &str| -> Option<OsString> {
             if name == "FERRITRON_SDK_ROOT" {
@@ -535,7 +627,11 @@ mod tests {
             }
             vars.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())
         };
-        Context { settings: Settings::parse(settings).unwrap(), env: &env }.resolve(&CLAP)
+        Context {
+            settings: Settings::parse(settings).unwrap(),
+            env: &env,
+        }
+        .resolve(&CLAP)
     }
 
     #[test]
@@ -551,20 +647,42 @@ mod tests {
         let env = [("CLAP_SDK_DIR", from_env.as_path())];
 
         // No sdk.toml (1.1): the environment variable.
-        assert_eq!(resolve("", &env, &root).unwrap().origin, Origin::Env("CLAP_SDK_DIR"));
+        assert_eq!(
+            resolve("", &env, &root).unwrap().origin,
+            Origin::Env("CLAP_SDK_DIR")
+        );
         // auto without the variable: the newest managed version (numeric order), in its subfolder.
         let found = resolve("", &[], &root).unwrap();
         assert_eq!(found.origin, Origin::Managed("1.2.10".into()));
         assert!(found.dir.ends_with("clap-195b42a"));
         // auto with a chosen version.
-        assert_eq!(resolve("[clap]\nversion = \"1.2.9\"", &[], &root).unwrap().origin, Origin::Managed("1.2.9".into()));
+        assert_eq!(
+            resolve("[clap]\nversion = \"1.2.9\"", &[], &root)
+                .unwrap()
+                .origin,
+            Origin::Managed("1.2.9".into())
+        );
         // env: only the variable.
         assert!(resolve("[clap]\nsource = \"env\"", &[], &root).is_err());
         // managed: ignores the variable.
-        assert_eq!(resolve("[clap]\nsource = \"managed\"", &env, &root).unwrap().origin, Origin::Managed("1.2.10".into()));
+        assert_eq!(
+            resolve("[clap]\nsource = \"managed\"", &env, &root)
+                .unwrap()
+                .origin,
+            Origin::Managed("1.2.10".into())
+        );
         // path.
-        let text = format!("[clap]\nsource = \"path\"\npath = \"{}\"", custom.display().to_string().replace('\\', "/"));
-        assert_eq!(resolve(&text, &env, &root).unwrap(), Found { dir: custom.clone(), origin: Origin::Path });
+        let text = format!(
+            "[clap]\nsource = \"path\"\npath = \"{}\"",
+            custom.display().to_string().replace('\\', "/")
+        );
+        assert_eq!(
+            resolve(&text, &env, &root).unwrap(),
+            Found {
+                dir: custom.clone(),
+                origin: Origin::Path
+            }
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -576,10 +694,21 @@ mod tests {
         let from_env = dir.join("env-clap");
         make(&from_env, &CLAP);
         let pin = PathBuf::from("1.2.8");
-        let env = [("CLAP_SDK_DIR", from_env.as_path()), ("FERRITRON_SDK_CLAP_VERSION", pin.as_path())];
-        assert_eq!(resolve("", &env, &root).unwrap().origin, Origin::Pinned("1.2.8".into()));
+        let env = [
+            ("CLAP_SDK_DIR", from_env.as_path()),
+            ("FERRITRON_SDK_CLAP_VERSION", pin.as_path()),
+        ];
+        assert_eq!(
+            resolve("", &env, &root).unwrap().origin,
+            Origin::Pinned("1.2.8".into())
+        );
         let missing = PathBuf::from("9.9.9");
-        let tried = resolve("", &[("FERRITRON_SDK_CLAP_VERSION", missing.as_path())], &root).unwrap_err();
+        let tried = resolve(
+            "",
+            &[("FERRITRON_SDK_CLAP_VERSION", missing.as_path())],
+            &root,
+        )
+        .unwrap_err();
         assert!(tried[0].contains("9.9.9"), "{tried:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -590,7 +719,10 @@ mod tests {
         let tried = resolve("", &[], &dir).unwrap_err();
         assert_eq!(tried.len(), 2, "{tried:?}");
         let help = missing_help(&CLAP, &tried);
-        assert!(help.contains("CLAP_SDK_DIR") && help.contains("cargo ferritron sdk fetch clap"), "{help}");
+        assert!(
+            help.contains("CLAP_SDK_DIR") && help.contains("cargo ferritron sdk fetch clap"),
+            "{help}"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -598,11 +730,32 @@ mod tests {
     fn settings_roundtrip_and_reject_mistakes() {
         let text = "root = \"C:/SDK\"\n[vst3]\nsource = \"managed\"\nversion = \"3.8.1\"\n[ara]\nsource = \"path\"\npath = \"D:/ARA\"\n";
         let settings = Settings::parse(text).unwrap();
-        assert_eq!(settings.entry("vst3"), Entry { source: Source::Managed, version: Some("3.8.1".into()), path: None });
+        assert_eq!(
+            settings.entry("vst3"),
+            Entry {
+                source: Source::Managed,
+                version: Some("3.8.1".into()),
+                path: None
+            }
+        );
         assert_eq!(Settings::parse(&settings.to_toml()).unwrap(), settings);
-        assert!(Settings::parse("[vst3]\nsource = \"web\"").unwrap_err().contains("not one of"));
-        assert!(Settings::parse("[vst3]\nsource = \"path\"").unwrap_err().contains("needs"));
-        assert_eq!(compare_versions("3.10.0", "3.9.2"), std::cmp::Ordering::Greater);
-        assert_eq!(compare_versions("1.2.10", "1.2.9"), std::cmp::Ordering::Greater);
+        assert!(
+            Settings::parse("[vst3]\nsource = \"web\"")
+                .unwrap_err()
+                .contains("not one of")
+        );
+        assert!(
+            Settings::parse("[vst3]\nsource = \"path\"")
+                .unwrap_err()
+                .contains("needs")
+        );
+        assert_eq!(
+            compare_versions("3.10.0", "3.9.2"),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(
+            compare_versions("1.2.10", "1.2.9"),
+            std::cmp::Ordering::Greater
+        );
     }
 }

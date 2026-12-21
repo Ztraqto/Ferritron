@@ -33,12 +33,20 @@ pub struct Target {
 impl Target {
     pub fn parse(triple: Option<&str>) -> Result<Self, String> {
         let Some(triple) = triple else {
-            return Ok(Self { triple: None, os: std::env::consts::OS.into(), arch: std::env::consts::ARCH.into() });
+            return Ok(Self {
+                triple: None,
+                os: std::env::consts::OS.into(),
+                arch: std::env::consts::ARCH.into(),
+            });
         };
         let arch = triple.split('-').next().unwrap_or_default();
         // The browser: WebAssembly with WASI's basics (a shim in the page provides them).
         if matches!(triple, "web" | "wasm32-wasip1") {
-            return Ok(Self { triple: Some("wasm32-wasip1".into()), os: "web".into(), arch: "wasm32".into() });
+            return Ok(Self {
+                triple: Some("wasm32-wasip1".into()),
+                os: "web".into(),
+                arch: "wasm32".into(),
+            });
         }
         // Phones and tablets: apps (standalone, and AUv3 on iOS).
         let triple = match triple {
@@ -48,12 +56,22 @@ impl Target {
         };
         if let Some(arch) = triple.strip_suffix("-linux-android") {
             if !matches!(arch, "aarch64" | "x86_64") {
-                return Err(format!("unsupported target `{triple}` (aarch64-linux-android, x86_64-linux-android)"));
+                return Err(format!(
+                    "unsupported target `{triple}` (aarch64-linux-android, x86_64-linux-android)"
+                ));
             }
-            return Ok(Self { triple: Some(triple.into()), os: "android".into(), arch: arch.into() });
+            return Ok(Self {
+                triple: Some(triple.into()),
+                os: "android".into(),
+                arch: arch.into(),
+            });
         }
         if matches!(triple, "aarch64-apple-ios" | "aarch64-apple-ios-sim") {
-            return Ok(Self { triple: Some(triple.into()), os: "ios".into(), arch: "aarch64".into() });
+            return Ok(Self {
+                triple: Some(triple.into()),
+                os: "ios".into(),
+                arch: "aarch64".into(),
+            });
         }
         let os = if triple.ends_with("-apple-darwin") {
             "macos"
@@ -62,12 +80,20 @@ impl Target {
         } else if triple.contains("-linux") {
             "linux"
         } else {
-            return Err(format!("unsupported target `{triple}` (e.g. web, android, ios, aarch64-apple-darwin, universal-apple-darwin)"));
+            return Err(format!(
+                "unsupported target `{triple}` (e.g. web, android, ios, aarch64-apple-darwin, universal-apple-darwin)"
+            ));
         };
-        if !matches!(arch, "x86_64" | "aarch64" | "universal") || (arch == "universal" && os != "macos") {
+        if !matches!(arch, "x86_64" | "aarch64" | "universal")
+            || (arch == "universal" && os != "macos")
+        {
             return Err(format!("unsupported target `{triple}`"));
         }
-        Ok(Self { triple: Some(triple.into()), os: os.into(), arch: arch.into() })
+        Ok(Self {
+            triple: Some(triple.into()),
+            os: os.into(),
+            arch: arch.into(),
+        })
     }
 
     pub fn is_macos(&self) -> bool {
@@ -103,13 +129,17 @@ impl Target {
     pub fn cargo_triples(&self) -> Vec<String> {
         match self.triple.as_deref() {
             None => Vec::new(),
-            Some("universal-apple-darwin") => UNIVERSAL_PARTS.iter().map(|t| t.to_string()).collect(),
+            Some("universal-apple-darwin") => {
+                UNIVERSAL_PARTS.iter().map(|t| t.to_string()).collect()
+            }
             Some(t) => vec![t.to_string()],
         }
     }
 
     pub fn deployment_target(&self) -> Option<String> {
-        self.is_macos().then(|| std::env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| MACOS_MINIMUM.into()))
+        self.is_macos().then(|| {
+            std::env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| MACOS_MINIMUM.into())
+        })
     }
 }
 
@@ -143,11 +173,20 @@ pub fn lipo(inputs: &[PathBuf], output: &Path) -> Result<(), String> {
     let program = if std::env::consts::OS == "macos" {
         PathBuf::from("lipo")
     } else {
-        let exe = if cfg!(windows) { "llvm-lipo.exe" } else { "llvm-lipo" };
-        xclang().map(|d| d.join("bin").join(exe)).ok().filter(|p| p.is_file()).unwrap_or_else(|| PathBuf::from(exe))
+        let exe = if cfg!(windows) {
+            "llvm-lipo.exe"
+        } else {
+            "llvm-lipo"
+        };
+        xclang()
+            .map(|d| d.join("bin").join(exe))
+            .ok()
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| PathBuf::from(exe))
     };
     if let Some(parent) = output.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
     let status = Command::new(&program)
         .arg("-create")
@@ -155,9 +194,18 @@ pub fn lipo(inputs: &[PathBuf], output: &Path) -> Result<(), String> {
         .arg("-output")
         .arg(output)
         .status()
-        .map_err(|e| format!("cannot run {} to make a universal binary: {e}", program.display()))?;
+        .map_err(|e| {
+            format!(
+                "cannot run {} to make a universal binary: {e}",
+                program.display()
+            )
+        })?;
     if !status.success() {
-        return Err(format!("{} failed to make {}", program.display(), output.display()));
+        return Err(format!(
+            "{} failed to make {}",
+            program.display(),
+            output.display()
+        ));
     }
     Ok(())
 }
@@ -176,7 +224,10 @@ pub fn c_compiler(target: &Target, triple: Option<&str>) -> Result<(PathBuf, Vec
         return Ok((xclang()?.join("bin").join(exe), args));
     }
     // On the target's own OS, `--target` only when one was given.
-    Ok((PathBuf::from(std::env::var("CC").unwrap_or_else(|_| "cc".into())), args))
+    Ok((
+        PathBuf::from(std::env::var("CC").unwrap_or_else(|_| "cc".into())),
+        args,
+    ))
 }
 
 /// Signs a macOS bundle: `codesign` on a Mac (ad hoc, or the identity in
@@ -186,7 +237,11 @@ pub fn sign_macos(root: &Path) -> Result<(), String> {
     if std::env::consts::OS == "macos" {
         return codesign(root);
     }
-    if Command::new("rcodesign").arg("--version").output().is_ok_and(|o| o.status.success()) {
+    if Command::new("rcodesign")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
         for (target, entitlements) in nested_code(root) {
             let mut cmd = Command::new("rcodesign");
             cmd.arg("sign");
@@ -198,7 +253,10 @@ pub fn sign_macos(root: &Path) -> Result<(), String> {
             if let Some(entitlements) = &entitlements {
                 cmd.arg("--entitlements-xml-path").arg(entitlements);
             }
-            let status = cmd.arg(&target).status().map_err(|e| format!("cannot run rcodesign: {e}"))?;
+            let status = cmd
+                .arg(&target)
+                .status()
+                .map_err(|e| format!("cannot run rcodesign: {e}"))?;
             if !status.success() {
                 return Err(format!("rcodesign failed for {}", target.display()));
             }
@@ -218,24 +276,42 @@ pub fn sign_macos(root: &Path) -> Result<(), String> {
 /// (an app extension's: `<out dir>/<extension name>.entitlements`), then the bundle.
 fn nested_code(root: &Path) -> Vec<(PathBuf, Option<PathBuf>)> {
     let list = |dir: PathBuf| -> Vec<PathBuf> {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
         entries.sort();
         entries
     };
-    let contents = if root.join("Contents").is_dir() { root.join("Contents") } else { root.to_path_buf() };
+    let contents = if root.join("Contents").is_dir() {
+        root.join("Contents")
+    } else {
+        root.to_path_buf()
+    };
     let mut code: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
     for item in list(contents.join("Frameworks")) {
         code.push((item, None));
     }
-    for appex in list(contents.join("PlugIns")).into_iter().filter(|p| p.extension().is_some_and(|e| e == "appex")) {
-        let entitlements = root.parent().zip(appex.file_stem()).map(|(dir, stem)| dir.join(format!("{}.entitlements", stem.to_string_lossy())));
+    for appex in list(contents.join("PlugIns"))
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "appex"))
+    {
+        let entitlements = root
+            .parent()
+            .zip(appex.file_stem())
+            .map(|(dir, stem)| dir.join(format!("{}.entitlements", stem.to_string_lossy())));
         code.push((appex, entitlements.filter(|e| e.is_file())));
     }
     code.push((contents.join("Helpers/ferritron-host"), None));
     if root.is_dir() && !contents.join("Info.plist").is_file() {
         // A plain folder (an LV2 bundle: a dylib and Turtle files) is no Apple bundle: codesign and
         // rcodesign refuse to sign it as one, so its Mach-O files are signed one by one.
-        for file in list(root.to_path_buf()).into_iter().filter(|p| p.is_file() && is_macho(p)) {
+        for file in list(root.to_path_buf())
+            .into_iter()
+            .filter(|p| p.is_file() && is_macho(p))
+        {
             code.push((file, None));
         }
     } else {
@@ -247,8 +323,13 @@ fn nested_code(root: &Path) -> Vec<(PathBuf, Option<PathBuf>)> {
 /// A Mach-O file (thin or universal), by its first four bytes.
 fn is_macho(path: &Path) -> bool {
     let mut magic = [0u8; 4];
-    std::fs::File::open(path).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut magic)).is_ok()
-        && matches!(u32::from_be_bytes(magic), 0xCFFA_EDFE | 0xCEFA_EDFE | 0xCAFE_BABE | 0xCAFE_BABF)
+    std::fs::File::open(path)
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut magic))
+        .is_ok()
+        && matches!(
+            u32::from_be_bytes(magic),
+            0xCFFA_EDFE | 0xCEFA_EDFE | 0xCAFE_BABE | 0xCAFE_BABF
+        )
 }
 
 fn codesign(root: &Path) -> Result<(), String> {
@@ -263,7 +344,10 @@ fn codesign(root: &Path) -> Result<(), String> {
         if let Some(entitlements) = &entitlements {
             cmd.arg("--entitlements").arg(entitlements);
         }
-        let status = cmd.arg(&target).status().map_err(|e| format!("cannot run codesign: {e}"))?;
+        let status = cmd
+            .arg(&target)
+            .status()
+            .map_err(|e| format!("cannot run codesign: {e}"))?;
         if !status.success() {
             return Err(format!("codesign failed for {}", target.display()));
         }
@@ -282,17 +366,33 @@ pub fn notarize(bundle: &Path) -> Result<(), String> {
         return Err(format!("{} does not exist", bundle.display()));
     }
     if std::env::consts::OS != "macos" {
-        return Err("notarizing needs a Mac (xcrun notarytool) for now; build there or in CI".into());
+        return Err(
+            "notarizing needs a Mac (xcrun notarytool) for now; build there or in CI".into(),
+        );
     }
     let credentials: Vec<String> = if let Ok(profile) = std::env::var("FERRITRON_NOTARY_PROFILE") {
         vec!["--keychain-profile".into(), profile]
     } else {
-        let var = |name: &str| std::env::var(name).map_err(|_| format!("set FERRITRON_NOTARY_PROFILE, or {name} (with the other FERRITRON_NOTARY_* keys)"));
-        vec!["--key".into(), var("FERRITRON_NOTARY_KEY")?, "--key-id".into(), var("FERRITRON_NOTARY_KEY_ID")?, "--issuer".into(), var("FERRITRON_NOTARY_ISSUER")?]
+        let var = |name: &str| {
+            std::env::var(name).map_err(|_| format!("set FERRITRON_NOTARY_PROFILE, or {name} (with the other FERRITRON_NOTARY_* keys)"))
+        };
+        vec![
+            "--key".into(),
+            var("FERRITRON_NOTARY_KEY")?,
+            "--key-id".into(),
+            var("FERRITRON_NOTARY_KEY_ID")?,
+            "--issuer".into(),
+            var("FERRITRON_NOTARY_ISSUER")?,
+        ]
     };
     // notarytool takes a zip of the bundle.
     let zip = bundle.with_extension("notarize.zip");
-    let status = Command::new("ditto").args(["-c", "-k", "--keepParent"]).arg(bundle).arg(&zip).status().map_err(|e| format!("cannot run ditto: {e}"))?;
+    let status = Command::new("ditto")
+        .args(["-c", "-k", "--keepParent"])
+        .arg(bundle)
+        .arg(&zip)
+        .status()
+        .map_err(|e| format!("cannot run ditto: {e}"))?;
     if !status.success() {
         return Err("ditto failed to zip the bundle".into());
     }
@@ -307,7 +407,11 @@ pub fn notarize(bundle: &Path) -> Result<(), String> {
     if !status.success() {
         return Err("notarization failed (see notarytool's log above)".into());
     }
-    let status = Command::new("xcrun").args(["stapler", "staple"]).arg(bundle).status().map_err(|e| format!("cannot run xcrun stapler: {e}"))?;
+    let status = Command::new("xcrun")
+        .args(["stapler", "staple"])
+        .arg(bundle)
+        .status()
+        .map_err(|e| format!("cannot run xcrun stapler: {e}"))?;
     if !status.success() {
         return Err("stapling the ticket failed".into());
     }
@@ -326,11 +430,18 @@ mod tests {
         assert_eq!(mac.cargo_triples(), ["aarch64-apple-darwin"]);
         let universal = Target::parse(Some("universal-apple-darwin")).unwrap();
         assert_eq!(universal.cargo_triples(), UNIVERSAL_PARTS);
-        assert_eq!(Target::parse(Some("x86_64-pc-windows-msvc")).unwrap().os, "windows");
+        assert_eq!(
+            Target::parse(Some("x86_64-pc-windows-msvc")).unwrap().os,
+            "windows"
+        );
         assert!(Target::parse(Some("universal-pc-windows-msvc")).is_err());
         assert!(Target::parse(Some("wasm32-unknown-unknown")).is_err());
         let android = Target::parse(Some("android")).unwrap();
-        assert!(android.is_mobile() && android.cargo_triples() == ["aarch64-linux-android"] && !android.is_unix());
+        assert!(
+            android.is_mobile()
+                && android.cargo_triples() == ["aarch64-linux-android"]
+                && !android.is_unix()
+        );
         let ios = Target::parse(Some("ios")).unwrap();
         assert!(ios.is_apple() && ios.is_mobile() && !ios.is_macos());
         assert!(Target::parse(Some("armv7-linux-android")).is_err());

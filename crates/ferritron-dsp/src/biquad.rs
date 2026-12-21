@@ -19,7 +19,13 @@ pub struct Coefs {
 
 impl Coefs {
     pub const fn passthrough() -> Self {
-        Coefs { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 }
+        Coefs {
+            b0: 1.0,
+            b1: 0.0,
+            b2: 0.0,
+            a1: 0.0,
+            a2: 0.0,
+        }
     }
 
     /// Both poles strictly inside the unit circle.
@@ -40,11 +46,20 @@ impl Coefs {
 
     /// Gain in dB at `f` Hz for sample rate `fs`.
     pub fn magnitude_db(&self, fs: f64, f: f64) -> f64 {
-        20.0 * self.magnitude(2.0 * core::f64::consts::PI * f / fs).max(1e-30).log10()
+        20.0 * self
+            .magnitude(2.0 * core::f64::consts::PI * f / fs)
+            .max(1e-30)
+            .log10()
     }
 
     fn to_f32(self) -> [f32; 5] {
-        [self.b0 as f32, self.b1 as f32, self.b2 as f32, self.a1 as f32, self.a2 as f32]
+        [
+            self.b0 as f32,
+            self.b1 as f32,
+            self.b2 as f32,
+            self.a1 as f32,
+            self.a2 as f32,
+        ]
     }
 }
 
@@ -74,7 +89,14 @@ impl Default for Biquad {
 impl Biquad {
     pub fn new(c: &Coefs) -> Self {
         let c = c.to_f32();
-        Biquad { c, d: [0.0; 5], t: c, remaining: 0, z1: 0.0, z2: 0.0 }
+        Biquad {
+            c,
+            d: [0.0; 5],
+            t: c,
+            remaining: 0,
+            z1: 0.0,
+            z2: 0.0,
+        }
     }
 
     /// Takes the coefficients at once.
@@ -173,7 +195,9 @@ impl Default for BiquadX4 {
 }
 
 fn pack(lanes: &[[f32; 5]; 4]) -> [F32x4; 5] {
-    core::array::from_fn(|i| F32x4::from_array([lanes[0][i], lanes[1][i], lanes[2][i], lanes[3][i]]))
+    core::array::from_fn(|i| {
+        F32x4::from_array([lanes[0][i], lanes[1][i], lanes[2][i], lanes[3][i]])
+    })
 }
 
 fn unpack(v: &[F32x4; 5]) -> [[f32; 5]; 4] {
@@ -184,7 +208,14 @@ fn unpack(v: &[F32x4; 5]) -> [[f32; 5]; 4] {
 impl BiquadX4 {
     pub fn new(c: &[Coefs; 4]) -> Self {
         let p = pack(&core::array::from_fn(|i| c[i].to_f32()));
-        BiquadX4 { c: p, d: [F32x4::zero(); 5], t: p, remaining: 0, z1: F32x4::zero(), z2: F32x4::zero() }
+        BiquadX4 {
+            c: p,
+            d: [F32x4::zero(); 5],
+            t: p,
+            remaining: 0,
+            z1: F32x4::zero(),
+            z2: F32x4::zero(),
+        }
     }
 
     pub fn set_coefs(&mut self, c: &[Coefs; 4]) {
@@ -257,7 +288,9 @@ impl BiquadX4 {
         let [a, b, c, d] = bufs;
         let n = a.len().min(b.len()).min(c.len()).min(d.len());
         for i in 0..n {
-            let y = self.process(F32x4::from_array([a[i], b[i], c[i], d[i]])).to_array();
+            let y = self
+                .process(F32x4::from_array([a[i], b[i], c[i], d[i]]))
+                .to_array();
             a[i] = y[0];
             b[i] = y[1];
             c[i] = y[2];
@@ -326,7 +359,10 @@ unsafe fn kernel8_avx2_impl(c: &Lanes, z1: &mut [f32; 8], z2: &mut [f32; 8], buf
         for frame in buf.chunks_exact_mut(8) {
             let x = _mm256_loadu_ps(frame.as_ptr());
             let y = _mm256_add_ps(_mm256_mul_ps(b0, x), s1);
-            let n1 = _mm256_sub_ps(_mm256_add_ps(_mm256_mul_ps(b1, x), s2), _mm256_mul_ps(a1, y));
+            let n1 = _mm256_sub_ps(
+                _mm256_add_ps(_mm256_mul_ps(b1, x), s2),
+                _mm256_mul_ps(a1, y),
+            );
             let n2 = _mm256_sub_ps(_mm256_mul_ps(b2, x), _mm256_mul_ps(a2, y));
             let m1 = _mm256_cmp_ps::<_CMP_LT_OQ>(_mm256_andnot_ps(sign, n1), floor);
             let m2 = _mm256_cmp_ps::<_CMP_LT_OQ>(_mm256_andnot_ps(sign, n2), floor);
@@ -363,7 +399,15 @@ impl BiquadX8 {
         let avx2 = cfg!(target_arch = "x86_64")
             && isa.supports(crate::Isa::Avx2)
             && crate::isa::detect().supports(crate::Isa::Avx2);
-        BiquadX8 { c: p, d: [[0.0; 8]; 5], t: p, remaining: 0, z1: [0.0; 8], z2: [0.0; 8], avx2 }
+        BiquadX8 {
+            c: p,
+            d: [[0.0; 8]; 5],
+            t: p,
+            remaining: 0,
+            z1: [0.0; 8],
+            z2: [0.0; 8],
+            avx2,
+        }
     }
 
     /// True when the block methods run the 256-bit AVX2 kernel.
@@ -423,12 +467,22 @@ impl BiquadX8 {
                     }
                 }
             }
-            kernel8_portable(&self.c, &mut self.z1, &mut self.z2, &mut buf[done * 8..done * 8 + 8]);
+            kernel8_portable(
+                &self.c,
+                &mut self.z1,
+                &mut self.z2,
+                &mut buf[done * 8..done * 8 + 8],
+            );
             done += 1;
         }
         if done < frames {
             let k: Kernel8 = self.kernel();
-            k(&self.c, &mut self.z1, &mut self.z2, &mut buf[done * 8..frames * 8]);
+            k(
+                &self.c,
+                &mut self.z1,
+                &mut self.z2,
+                &mut buf[done * 8..frames * 8],
+            );
         }
     }
 
@@ -470,7 +524,12 @@ impl BiquadX8 {
 /// Same arithmetic as [`BiquadX8`]'s kernels, so the results are the same.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-unsafe fn kernel8_many_avx2<const N: usize>(c: [&Lanes; N], z1: [&mut [f32; 8]; N], z2: [&mut [f32; 8]; N], bufs: [&mut [f32]; N]) {
+unsafe fn kernel8_many_avx2<const N: usize>(
+    c: [&Lanes; N],
+    z1: [&mut [f32; 8]; N],
+    z2: [&mut [f32; 8]; N],
+    bufs: [&mut [f32]; N],
+) {
     use core::arch::x86_64::*;
     unsafe {
         let ld = |v: &[f32; 8]| _mm256_loadu_ps(v.as_ptr());
@@ -491,7 +550,10 @@ unsafe fn kernel8_many_avx2<const N: usize>(c: [&Lanes; N], z1: [&mut [f32; 8]; 
                 let [b0, b1, b2, a1, a2] = co[g];
                 let x = _mm256_loadu_ps(p);
                 let y = _mm256_add_ps(_mm256_mul_ps(b0, x), s1[g]);
-                let n1 = _mm256_sub_ps(_mm256_add_ps(_mm256_mul_ps(b1, x), s2[g]), _mm256_mul_ps(a1, y));
+                let n1 = _mm256_sub_ps(
+                    _mm256_add_ps(_mm256_mul_ps(b1, x), s2[g]),
+                    _mm256_mul_ps(a1, y),
+                );
                 let n2 = _mm256_sub_ps(_mm256_mul_ps(b2, x), _mm256_mul_ps(a2, y));
                 let m1 = _mm256_cmp_ps::<_CMP_LT_OQ>(_mm256_andnot_ps(sign, n1), floor);
                 let m2 = _mm256_cmp_ps::<_CMP_LT_OQ>(_mm256_andnot_ps(sign, n2), floor);
@@ -520,19 +582,35 @@ impl BiquadX8 {
             let mut i = 0;
             while i < filters.len() {
                 let take = (filters.len() - i).min(3);
-                let ready = filters[i..i + take].iter().all(|f| f.avx2 && f.remaining == 0) && bufs[i..i + take].iter().all(|b| b.len() == bufs[i].len());
+                let ready = filters[i..i + take]
+                    .iter()
+                    .all(|f| f.avx2 && f.remaining == 0)
+                    && bufs[i..i + take].iter().all(|b| b.len() == bufs[i].len());
                 if take >= 2 && ready {
                     let (fs, bs) = (&mut filters[i..i + take], &mut bufs[i..i + take]);
                     // SAFETY: every filter of the group selected AVX2 (`with_isa` checked the CPU).
                     unsafe {
                         match (fs, bs) {
-                            ([a, b], [x, y]) => kernel8_many_avx2::<2>([&a.c, &b.c], [&mut a.z1, &mut b.z1], [&mut a.z2, &mut b.z2], [&mut **x, &mut **y]),
-                            ([a, b, c], [x, y, z]) => kernel8_many_avx2::<3>([&a.c, &b.c, &c.c], [&mut a.z1, &mut b.z1, &mut c.z1], [&mut a.z2, &mut b.z2, &mut c.z2], [&mut **x, &mut **y, &mut **z]),
+                            ([a, b], [x, y]) => kernel8_many_avx2::<2>(
+                                [&a.c, &b.c],
+                                [&mut a.z1, &mut b.z1],
+                                [&mut a.z2, &mut b.z2],
+                                [&mut **x, &mut **y],
+                            ),
+                            ([a, b, c], [x, y, z]) => kernel8_many_avx2::<3>(
+                                [&a.c, &b.c, &c.c],
+                                [&mut a.z1, &mut b.z1, &mut c.z1],
+                                [&mut a.z2, &mut b.z2, &mut c.z2],
+                                [&mut **x, &mut **y, &mut **z],
+                            ),
                             _ => unreachable!(),
                         }
                     }
                 } else {
-                    for (f, b) in filters[i..i + take].iter_mut().zip(bufs[i..i + take].iter_mut()) {
+                    for (f, b) in filters[i..i + take]
+                        .iter_mut()
+                        .zip(bufs[i..i + take].iter_mut())
+                    {
                         f.process_interleaved(b);
                     }
                 }
@@ -620,7 +698,13 @@ mod tests {
     fn x4_block_and_lane_setters() {
         let cs = set();
         let mut x4 = BiquadX4::new(&cs);
-        let mut b: Vec<Vec<f32>> = (0..4).map(|l| (0..100).map(|i| ((i * (l + 3)) % 17) as f32 / 17.0 - 0.5).collect()).collect();
+        let mut b: Vec<Vec<f32>> = (0..4)
+            .map(|l| {
+                (0..100)
+                    .map(|i| ((i * (l + 3)) % 17) as f32 / 17.0 - 0.5)
+                    .collect()
+            })
+            .collect();
         let mut s: Vec<Biquad> = cs.iter().map(Biquad::new).collect();
         let want: Vec<Vec<f32>> = b
             .iter()
@@ -631,7 +715,9 @@ mod tests {
                 v
             })
             .collect();
-        let [b0, b1, b2, b3] = &mut b[..] else { unreachable!() };
+        let [b0, b1, b2, b3] = &mut b[..] else {
+            unreachable!()
+        };
         x4.process_block([b0, b1, b2, b3]);
         for l in 0..4 {
             for i in 0..100 {
@@ -724,7 +810,11 @@ mod tests {
                 at += chunk;
             }
             assert_eq!(at, frames);
-            let worst = buf.iter().zip(&want).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+            let worst = buf
+                .iter()
+                .zip(&want)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
             assert!(worst <= 1e-6, "{isa:?}: {worst}");
             assert!(!x8.is_interpolating());
         }
@@ -735,8 +825,13 @@ mod tests {
         let cs = set8();
         let mut x8 = BiquadX8::new(&cs);
         let mut sc: Vec<Biquad> = cs.iter().map(Biquad::new).collect();
-        let mut b: Vec<Vec<f32>> =
-            (0..8).map(|l| (0..200).map(|i| ((i * (l + 3)) % 19) as f32 / 19.0 - 0.5).collect()).collect();
+        let mut b: Vec<Vec<f32>> = (0..8)
+            .map(|l| {
+                (0..200)
+                    .map(|i| ((i * (l + 3)) % 19) as f32 / 19.0 - 0.5)
+                    .collect()
+            })
+            .collect();
         let want: Vec<Vec<f32>> = b
             .iter()
             .enumerate()
@@ -775,7 +870,9 @@ mod tests {
         let mut rng = Rng(11);
         let input: Vec<f32> = (0..n * 8).map(|_| rng.next()).collect();
         let mut sc: Vec<Biquad> = cs.iter().map(Biquad::new).collect();
-        let mut chans: Vec<Vec<f32>> = (0..8).map(|l| (0..n).map(|i| input[i * 8 + l]).collect()).collect();
+        let mut chans: Vec<Vec<f32>> = (0..8)
+            .map(|l| (0..n).map(|i| input[i * 8 + l]).collect())
+            .collect();
         let reps = 1000;
         let t0 = Instant::now();
         for _ in 0..reps {
@@ -813,7 +910,9 @@ mod tests {
         let cs = set();
         let n = 4096usize;
         let mut rng = Rng(7);
-        let input: Vec<Vec<f32>> = (0..4).map(|_| (0..n).map(|_| rng.next()).collect()).collect();
+        let input: Vec<Vec<f32>> = (0..4)
+            .map(|_| (0..n).map(|_| rng.next()).collect())
+            .collect();
         let mut sc: Vec<Biquad> = cs.iter().map(Biquad::new).collect();
         let mut x4 = BiquadX4::new(&cs);
         let reps = 2000;
@@ -833,14 +932,19 @@ mod tests {
             for l in 0..4 {
                 bufs[l].copy_from_slice(&input[l]);
             }
-            let [a, b, c, d] = &mut bufs[..] else { unreachable!() };
+            let [a, b, c, d] = &mut bufs[..] else {
+                unreachable!()
+            };
             x4.process_block(black_box([a, b, c, d]));
         }
         let simd = t1.elapsed();
         black_box(&bufs);
         let ratio = scalar.as_secs_f64() / simd.as_secs_f64();
         println!("scalar x4: {scalar:?}, BiquadX4: {simd:?}, speed-up {ratio:.2}x");
-        assert!(ratio > 1.0, "BiquadX4 should beat four scalar filters, got {ratio:.2}x");
+        assert!(
+            ratio > 1.0,
+            "BiquadX4 should beat four scalar filters, got {ratio:.2}x"
+        );
     }
 
     #[test]
@@ -849,7 +953,13 @@ mod tests {
         for groups in [1usize, 2, 3, 5] {
             let mut a: Vec<BiquadX8> = (0..groups).map(|_| BiquadX8::new(&cs)).collect();
             let mut b = a.clone();
-            let mut bufs_a: Vec<Vec<f32>> = (0..groups).map(|g| (0..8 * 300).map(|i| ((i * (g + 3)) % 23) as f32 / 23.0 - 0.5).collect()).collect();
+            let mut bufs_a: Vec<Vec<f32>> = (0..groups)
+                .map(|g| {
+                    (0..8 * 300)
+                        .map(|i| ((i * (g + 3)) % 23) as f32 / 23.0 - 0.5)
+                        .collect()
+                })
+                .collect();
             let mut bufs_b = bufs_a.clone();
             for (f, buf) in a.iter_mut().zip(bufs_a.iter_mut()) {
                 f.process_interleaved(buf);

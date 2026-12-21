@@ -13,15 +13,23 @@ pub struct Locale {
 /// names a real parameter (or enum choice).
 pub fn collect(manifest_dir: &Path, manifest: &Manifest) -> Result<Vec<Locale>, String> {
     let root = manifest_dir.join("locales");
-    let Ok(entries) = std::fs::read_dir(&root) else { return Ok(Vec::new()) };
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return Ok(Vec::new());
+    };
     let mut locales = Vec::new();
     for entry in entries.flatten() {
         if !entry.path().is_dir() {
             continue;
         }
         let language = entry.file_name().to_string_lossy().into_owned();
-        if language.is_empty() || !language.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-            return Err(format!("locales/{language}: folder names must be language tags such as `ja` or `pt-BR`"));
+        if language.is_empty()
+            || !language
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(format!(
+                "locales/{language}: folder names must be language tags such as `ja` or `pt-BR`"
+            ));
         }
         let mut files: Vec<PathBuf> = std::fs::read_dir(entry.path())
             .map_err(|e| format!("cannot read locales/{language}: {e}"))?
@@ -31,9 +39,14 @@ pub fn collect(manifest_dir: &Path, manifest: &Manifest) -> Result<Vec<Locale>, 
             .collect();
         files.sort();
         for file in &files {
-            let shown = format!("locales/{language}/{}", file.file_name().unwrap().to_string_lossy());
-            let source = std::fs::read_to_string(file).map_err(|e| format!("cannot read {shown}: {e}"))?;
-            check(&source, manifest).map_err(|(offset, msg)| format!("{shown}:{}: {msg}", line_of(&source, offset)))?;
+            let shown = format!(
+                "locales/{language}/{}",
+                file.file_name().unwrap().to_string_lossy()
+            );
+            let source =
+                std::fs::read_to_string(file).map_err(|e| format!("cannot read {shown}: {e}"))?;
+            check(&source, manifest)
+                .map_err(|(offset, msg)| format!("{shown}:{}: {msg}", line_of(&source, offset)))?;
         }
         if !files.is_empty() {
             locales.push(Locale { language, files });
@@ -53,9 +66,13 @@ fn check(source: &str, manifest: &Manifest) -> Result<(), (usize, String)> {
         (e.pos.start, format!("invalid Fluent syntax: {}", e.kind))
     })?;
     for entry in &resource.body {
-        let fluent_syntax::ast::Entry::Message(message) = entry else { continue };
+        let fluent_syntax::ast::Entry::Message(message) = entry else {
+            continue;
+        };
         let id = message.id.name;
-        let Some(rest) = id.strip_prefix("param-") else { continue };
+        let Some(rest) = id.strip_prefix("param-") else {
+            continue;
+        };
         let offset = id.as_ptr() as usize - source.as_ptr() as usize;
         let known = manifest.params.iter().any(|p| p.key == rest)
             || rest.rsplit_once('-').is_some_and(|(key, index)| {
@@ -65,7 +82,12 @@ fn check(source: &str, manifest: &Manifest) -> Result<(), (usize, String)> {
                 })
             });
         if !known {
-            return Err((offset, format!("`{id}` does not match any parameter in the project file (use `param-<key>` or `param-<key>-<choice index>`)")));
+            return Err((
+                offset,
+                format!(
+                    "`{id}` does not match any parameter in the project file (use `param-<key>` or `param-<key>-<choice index>`)"
+                ),
+            ));
         }
     }
     Ok(())
@@ -88,8 +110,14 @@ fn messages(source: &str) -> Vec<(String, String)> {
                 for element in message.value?.elements {
                     match element {
                         PatternElement::TextElement { value } => text.push_str(value),
-                        PatternElement::Placeable { expression: Expression::Inline(InlineExpression::StringLiteral { value }) } => text.push_str(value),
-                        PatternElement::Placeable { expression: Expression::Inline(InlineExpression::VariableReference { id }) } => {
+                        PatternElement::Placeable {
+                            expression:
+                                Expression::Inline(InlineExpression::StringLiteral { value }),
+                        } => text.push_str(value),
+                        PatternElement::Placeable {
+                            expression:
+                                Expression::Inline(InlineExpression::VariableReference { id }),
+                        } => {
                             text.push_str("{$");
                             text.push_str(id.name);
                             text.push('}');
@@ -110,16 +138,30 @@ pub fn generate(locales: &[Locale], self_ty: &str, extra_methods: &str) -> Strin
     // Proc macros cannot watch folders, so new .ftl or UI files would go
     // unnoticed. `cargo ferritron bundle` sets this variable to the file list;
     // reading it makes cargo rebuild when the list changes.
-    writeln!(w, "const _: ::core::option::Option<&str> = ::core::option_env!(\"FERRITRON_ASSETS_STAMP\");").unwrap();
+    writeln!(
+        w,
+        "const _: ::core::option::Option<&str> = ::core::option_env!(\"FERRITRON_ASSETS_STAMP\");"
+    )
+    .unwrap();
     // The messages are taken out of the Fluent files here, at build time (performance plan LD-1):
     // the plugin gets a ready table (`ferritron_core::i18n::PREPARSED`) and parses nothing when
     // it loads. The files are still included, unused, so editing one rebuilds the plugin.
     for locale in locales {
         for f in &locale.files {
-            writeln!(w, "const _: &str = ::core::include_str!({:?});", f.display().to_string()).unwrap();
+            writeln!(
+                w,
+                "const _: &str = ::core::include_str!({:?});",
+                f.display().to_string()
+            )
+            .unwrap();
         }
     }
-    writeln!(w, "static __FERRITRON_LOCALES: [(&str, &str); {}] = [", locales.len()).unwrap();
+    writeln!(
+        w,
+        "static __FERRITRON_LOCALES: [(&str, &str); {}] = [",
+        locales.len()
+    )
+    .unwrap();
     for locale in locales {
         let mut table = String::from('\u{1}');
         for f in &locale.files {

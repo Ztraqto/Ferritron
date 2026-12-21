@@ -23,12 +23,23 @@ fn main() {
     }
     let class = format!("FerritronAUView_{hash:016x}");
     println!("cargo::rustc-env=FERRITRON_AU_VIEW_CLASS={class}");
-    for framework in ["AudioToolbox", "AudioUnit", "CoreAudio", "CoreFoundation", "Foundation", "AppKit"] {
+    for framework in [
+        "AudioToolbox",
+        "AudioUnit",
+        "CoreAudio",
+        "CoreFoundation",
+        "Foundation",
+        "AppKit",
+    ] {
         println!("cargo::rustc-link-lib=framework={framework}");
     }
     // `cargo check` for macOS from another OS has no Objective-C toolchain.
     if std::env::var_os("FERRITRON_SKIP_NATIVE").is_some() {
         return;
     }
-    cc::Build::new().file("objc/view_factory.m").flag("-fobjc-arc").define("FERRITRON_AU_VIEW_CLASS", class.as_str()).compile("ferritron_au_view");
+    cc::Build::new()
+        .file("objc/view_factory.m")
+        .flag("-fobjc-arc")
+        .define("FERRITRON_AU_VIEW_CLASS", class.as_str())
+        .compile("ferritron_au_view");
 }

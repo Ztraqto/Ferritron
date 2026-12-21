@@ -60,7 +60,10 @@
 //! `[view] preload = false` starts it only when an editor opens.
 
 // Linux has no web view yet: the shared code is unused there.
-#![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code, clippy::extra_unused_type_parameters))]
+#![cfg_attr(
+    not(any(windows, target_os = "macos")),
+    allow(dead_code, clippy::extra_unused_type_parameters)
+)]
 
 use ferritron_core::__private::PluginMeta;
 use ferritron_core::abi::ViewApi;
@@ -88,7 +91,11 @@ pub trait WebAssets {
 pub fn preload<P: WebAssets>(created: bool) {
     #[cfg(any(windows, target_os = "macos"))]
     if P::PRELOAD {
-        if created { imp::retain() } else { imp::release() }
+        if created {
+            imp::retain()
+        } else {
+            imp::release()
+        }
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     let _ = created;
@@ -96,7 +103,11 @@ pub fn preload<P: WebAssets>(created: bool) {
 
 /// The `ferritron.view.v1` table for plugin `P`: default size and resize limits
 /// in logical pixels.
-pub const fn view_api<P: Process + PluginMeta + WebAssets>(size: (u32, u32), min: (u32, u32), max: (u32, u32)) -> ViewApi {
+pub const fn view_api<P: Process + PluginMeta + WebAssets>(
+    size: (u32, u32),
+    min: (u32, u32),
+    max: (u32, u32),
+) -> ViewApi {
     ViewApi {
         width: size.0,
         height: size.1,
@@ -142,17 +153,31 @@ fn json_str(s: &str) -> String {
 }
 
 fn json_num(v: f64) -> String {
-    if v.is_finite() { format!("{v}") } else { "0".into() }
+    if v.is_finite() {
+        format!("{v}")
+    } else {
+        "0".into()
+    }
 }
 
 /// `ferritron.instance`: the instance's identity and track, or `null`.
 fn instance_json(instance: Option<&ferritron_core::InstanceHandle>) -> String {
-    let Some(instance) = instance else { return "null".into() };
+    let Some(instance) = instance else {
+        return "null".into();
+    };
     let track = instance.track();
-    let name = track.name.as_deref().map_or_else(|| "null".into(), json_str);
-    let color = track.color.map_or_else(|| "null".into(), |[r, g, b]| format!("[{r},{g},{b}]"));
+    let name = track
+        .name
+        .as_deref()
+        .map_or_else(|| "null".into(), json_str);
+    let color = track
+        .color
+        .map_or_else(|| "null".into(), |[r, g, b]| format!("[{r},{g},{b}]"));
     let index = track.index.map_or_else(|| "null".into(), |i| i.to_string());
-    format!("{{\"id\":{},\"track\":{{\"name\":{name},\"color\":{color},\"index\":{index}}}}}", json_str(&instance.id().to_string()))
+    format!(
+        "{{\"id\":{},\"track\":{{\"name\":{name},\"color\":{color},\"index\":{index}}}}}",
+        json_str(&instance.id().to_string())
+    )
 }
 
 /// What the UI needs to show one parameter in its current state.
@@ -164,8 +189,15 @@ fn param_json<P: Process + PluginMeta>(index: usize, info: &ParamInfo, normalize
         ParamKind::Int { min, max } => ("int", min as f64, max as f64, String::new()),
         ParamKind::Bool => ("bool", 0.0, 1.0, String::new()),
         ParamKind::Enum { choices } => {
-            let names: Vec<String> = (0..choices.len()).map(|n| json_str(&localized.format(index, info, n as f64))).collect();
-            ("enum", 0.0, (choices.len().max(1) - 1) as f64, format!(",\"choices\":[{}]", names.join(",")))
+            let names: Vec<String> = (0..choices.len())
+                .map(|n| json_str(&localized.format(index, info, n as f64)))
+                .collect();
+            (
+                "enum",
+                0.0,
+                (choices.len().max(1) - 1) as f64,
+                format!(",\"choices\":[{}]", names.join(",")),
+            )
         }
     };
     format!(
@@ -281,26 +313,41 @@ fn base64_into(bytes: &[u8], out: &mut Vec<u8>) {
     let rest = chunks.remainder();
     for c in chunks {
         let n = (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32;
-        out.extend_from_slice(&[T[(n >> 18) as usize & 63], T[(n >> 12) as usize & 63], T[(n >> 6) as usize & 63], T[n as usize & 63]]);
+        out.extend_from_slice(&[
+            T[(n >> 18) as usize & 63],
+            T[(n >> 12) as usize & 63],
+            T[(n >> 6) as usize & 63],
+            T[n as usize & 63],
+        ]);
     }
     if !rest.is_empty() {
         let n = (rest[0] as u32) << 16 | (*rest.get(1).unwrap_or(&0) as u32) << 8;
-        out.extend_from_slice(&[T[(n >> 18) as usize & 63], T[(n >> 12) as usize & 63], if rest.len() > 1 { T[(n >> 6) as usize & 63] } else { b'=' }, b'=']);
+        out.extend_from_slice(&[
+            T[(n >> 18) as usize & 63],
+            T[(n >> 12) as usize & 63],
+            if rest.len() > 1 {
+                T[(n >> 6) as usize & 63]
+            } else {
+                b'='
+            },
+            b'=',
+        ]);
     }
 }
 
 /// The policy every page of the editor is served with: everything from the plugin itself;
 /// inline scripts and styles stay allowed (the bridge and most UI pages use them).
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
-pub(crate) const CONTENT_SECURITY_POLICY: &str =
-    "default-src 'self' ferritron:; script-src 'self' ferritron: 'unsafe-inline'; style-src 'self' ferritron: 'unsafe-inline'; img-src 'self' ferritron: data: blob:; font-src 'self' ferritron: data:; connect-src 'self' ferritron:; frame-src 'none'; object-src 'none'; base-uri 'none'";
+pub(crate) const CONTENT_SECURITY_POLICY: &str = "default-src 'self' ferritron:; script-src 'self' ferritron: 'unsafe-inline'; style-src 'self' ferritron: 'unsafe-inline'; img-src 'self' ferritron: data: blob:; font-src 'self' ferritron: data:; connect-src 'self' ferritron:; frame-src 'none'; object-src 'none'; base-uri 'none'";
 
 /// Whether `url` is one of the editor's own pages: `http(s)://ferritron.localhost/...`
 /// (WebView2) or `ferritron://localhost/...` (WebKit). The scheme and the host are compared
 /// exactly; user information (`a@b`) is refused (security hardening SC-1).
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub(crate) fn own_page(url: &str) -> bool {
-    let Some((scheme, rest)) = url.split_once("://") else { return false };
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.contains('@') || authority.contains('\\') {
         return false;
@@ -433,7 +480,10 @@ mod tests {
                 push_stream_script(&mut script, "spectrum", &values);
                 len += std::hint::black_box(&script).len();
             }
-            println!("{n} values: {:.1} us per script ({len})", t.elapsed().as_secs_f64() * 1e6 / 2000.0);
+            println!(
+                "{n} values: {:.1} us per script ({len})",
+                t.elapsed().as_secs_f64() * 1e6 / 2000.0
+            );
         }
     }
 
@@ -448,7 +498,10 @@ mod tests {
     #[test]
     fn a_stream_script_carries_little_endian_floats() {
         // 1.0f32 = 00 00 80 3F
-        assert_eq!(stream_script("spectrum", &[1.0]), "ferritron._stream(\"spectrum\",\"AACAPw==\");");
+        assert_eq!(
+            stream_script("spectrum", &[1.0]),
+            "ferritron._stream(\"spectrum\",\"AACAPw==\");"
+        );
     }
 
     #[test]
@@ -457,19 +510,28 @@ mod tests {
         let escaped = json_str(&input);
         // Quotes and backslashes are escaped; no raw newline or `<` survives.
         assert!(escaped.starts_with(r#""a\"b\\c"#), "{escaped}");
-        assert!(!escaped.contains('<') && !escaped.contains('\n'), "{escaped}");
+        assert!(
+            !escaped.contains('<') && !escaped.contains('\n'),
+            "{escaped}"
+        );
         assert_eq!(json_num(f64::NAN), "0");
     }
     #[test]
     fn extras_js_behaves_in_node() {
         // The browser-side logic (theme, settings, streams, dialogs without a host) with stand-ins
         // for the browser. Skipped (loudly) when node is not installed.
-        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("extras.test.js");
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src")
+            .join("extras.test.js");
         match std::process::Command::new("node").arg(&script).output() {
             Ok(out) => {
                 let text = String::from_utf8_lossy(&out.stdout);
-                assert!(out.status.success(), "{text}
-{}", String::from_utf8_lossy(&out.stderr));
+                assert!(
+                    out.status.success(),
+                    "{text}
+{}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
                 assert!(text.contains("all passed"), "{text}");
             }
             Err(e) => eprintln!("node is not available ({e}): extras.test.js was not run"),
@@ -478,10 +540,17 @@ mod tests {
 
     #[test]
     fn the_android_bridge_carries_the_same_extras() {
-        let android = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ferritron-standalone/android/bridge.js");
+        let android = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ferritron-standalone/android/bridge.js");
         let text = std::fs::read_to_string(&android).expect("the Android bridge");
-        assert!(text.ends_with(EXTRAS), "crates/ferritron-standalone/android/bridge.js must end with extras.js");
-        assert!(text.contains("plugin: {"), "the bridge names the plugin (settings are per plugin)");
+        assert!(
+            text.ends_with(EXTRAS),
+            "crates/ferritron-standalone/android/bridge.js must end with extras.js"
+        );
+        assert!(
+            text.contains("plugin: {"),
+            "the bridge names the plugin (settings are per plugin)"
+        );
     }
 
     #[test]
@@ -490,12 +559,19 @@ mod tests {
         let gui = std::fs::read_to_string(wam.join("web/gui.js")).unwrap();
         let manifest = std::fs::read_to_string(wam.join("Cargo.toml")).unwrap();
         assert!(gui.contains("extras.js") && manifest.contains("ferritron-web/src/extras.js"));
-        assert!(EXTRAS.contains("f.onStream") && !EXTRAS.contains('`'), "extras.js stays free of backticks (it is pasted into templates)");
+        assert!(
+            EXTRAS.contains("f.onStream") && !EXTRAS.contains('`'),
+            "extras.js stays free of backticks (it is pasted into templates)"
+        );
     }
 
     #[test]
     fn the_bridge_names_the_dialog_message_the_host_side_reads() {
         assert!(BRIDGE.contains("dialog:${n}:${kind}") && BRIDGE.contains("_dialog(n, path)"));
-        assert!(BRIDGE.contains("__PLUGIN__") && BRIDGE.contains("openFile") && BRIDGE.contains("saveFile"));
+        assert!(
+            BRIDGE.contains("__PLUGIN__")
+                && BRIDGE.contains("openFile")
+                && BRIDGE.contains("saveFile")
+        );
     }
 }

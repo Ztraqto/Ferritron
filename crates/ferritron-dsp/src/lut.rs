@@ -17,8 +17,16 @@ impl Lut {
         assert!(hi > lo, "Lut range must be increasing");
         let size = size.max(2).next_power_of_two();
         let step = (hi as f64 - lo as f64) / size as f64;
-        let table = (0..=size).map(|i| f((lo as f64 + step * i as f64) as f32)).collect();
-        Lut { table, lo, hi, scale: (size as f64 / (hi as f64 - lo as f64)) as f32, size }
+        let table = (0..=size)
+            .map(|i| f((lo as f64 + step * i as f64) as f32))
+            .collect();
+        Lut {
+            table,
+            lo,
+            hi,
+            scale: (size as f64 / (hi as f64 - lo as f64)) as f32,
+            size,
+        }
     }
 
     pub fn size(&self) -> usize {

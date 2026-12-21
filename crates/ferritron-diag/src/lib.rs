@@ -82,7 +82,10 @@ pub struct Section {
 
 impl Section {
     pub fn new(title: impl Into<String>) -> Self {
-        Self { title: title.into(), rows: Vec::new() }
+        Self {
+            title: title.into(),
+            rows: Vec::new(),
+        }
     }
 
     /// Adds a plain row.
@@ -91,8 +94,17 @@ impl Section {
     }
 
     /// Adds a row with a mark (OK / CHECK / FAIL at its right).
-    pub fn mark(&mut self, key: impl Into<String>, value: impl Into<String>, mark: Mark) -> &mut Self {
-        self.rows.push(Row { key: key.into(), value: value.into(), mark });
+    pub fn mark(
+        &mut self,
+        key: impl Into<String>,
+        value: impl Into<String>,
+        mark: Mark,
+    ) -> &mut Self {
+        self.rows.push(Row {
+            key: key.into(),
+            value: value.into(),
+            mark,
+        });
         self
     }
 }
@@ -160,7 +172,16 @@ impl Report {
 
     /// A report as if made at `created` (tests).
     pub fn at(product: &str, version: &str, created: SystemTime) -> Self {
-        let slug: String = product.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+        let slug: String = product
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
         Self {
             title: format!("{product} Diagnostic Report"),
             product: product.to_string(),
@@ -176,12 +197,21 @@ impl Report {
 
     /// "Athena-LX 1.0.0".
     pub fn product_line(&self) -> String {
-        if self.version.is_empty() { self.product.clone() } else { format!("{} {}", self.product, self.version) }
+        if self.version.is_empty() {
+            self.product.clone()
+        } else {
+            format!("{} {}", self.product, self.version)
+        }
     }
 
     /// The line under the title: the product, when, the report ID.
     pub fn subtitle(&self) -> String {
-        format!("{}  |  Created {}  |  Report ID {}", self.product_line(), time::readable(self.created), self.id)
+        format!(
+            "{}  |  Created {}  |  Report ID {}",
+            self.product_line(),
+            time::readable(self.created),
+            self.id
+        )
     }
 
     /// Adds a line to the summary at the top.
@@ -198,7 +228,12 @@ impl Report {
 
     /// The result: the worst finding (none, or only notes: OK).
     pub fn overall(&self) -> Mark {
-        self.findings.iter().map(|(m, _)| *m).max().filter(|m| *m > Mark::Ok).unwrap_or(Mark::Ok)
+        self.findings
+            .iter()
+            .map(|(m, _)| *m)
+            .max()
+            .filter(|m| *m > Mark::Ok)
+            .unwrap_or(Mark::Ok)
     }
 
     /// Puts `text` first in the summary when nothing needs a look (call it last).
@@ -218,7 +253,10 @@ impl Report {
     /// what kind of build this is ("development build", "release build").
     pub fn add_header(&mut self, sys: &System, build: &str) -> &mut Self {
         let mut s = Section::new("Report");
-        s.row("Product", format!("{} ({}, {build})", self.product_line(), sys.format));
+        s.row(
+            "Product",
+            format!("{} ({}, {build})", self.product_line(), sys.format),
+        );
         s.row("Created", time::readable(self.created));
         s.row("Report ID", self.id.clone());
         self.push(s)
@@ -234,7 +272,10 @@ impl Report {
         match sys.memory {
             Some(m) if m < 4 << 30 => {
                 pc.mark("Memory", gib(m), Mark::Warn);
-                self.finding(Mark::Warn, format!("Only {} of memory is installed.", gib(m)));
+                self.finding(
+                    Mark::Warn,
+                    format!("Only {} of memory is installed.", gib(m)),
+                );
             }
             Some(m) => {
                 pc.row("Memory", gib(m));
@@ -250,7 +291,11 @@ impl Report {
         host.row("Host application", sys.host_line());
         host.row("Executable", sys.host_file.clone());
         if sys.format == "Unknown" {
-            host.mark("Plugin format", "unknown (not loaded from a plugin bundle)", Mark::Warn);
+            host.mark(
+                "Plugin format",
+                "unknown (not loaded from a plugin bundle)",
+                Mark::Warn,
+            );
         } else {
             host.row("Plugin format", sys.format.clone());
         }
@@ -264,7 +309,11 @@ impl Report {
         match g {
             Some(g) => {
                 if g.cpu_fallback {
-                    s.mark("Renderer", "CPU (no usable GPU for the editor window)", Mark::Warn);
+                    s.mark(
+                        "Renderer",
+                        "CPU (no usable GPU for the editor window)",
+                        Mark::Warn,
+                    );
                     self.finding(Mark::Warn, "The editor draws on the CPU because no GPU could present to its window (slower drawing).");
                 } else if g.cpu_forced {
                     s.row("Renderer", "CPU (asked for with FERRITRON_GPU_VIEW=cpu)");
@@ -296,36 +345,87 @@ impl Report {
     /// A section titled `title` for one instance: the plugin's own `rows` first (its settings),
     /// then how it has been processing (from [`RunStats::snapshot`]). Findings for late blocks and a
     /// high load name the section by `label` ("Instance 2").
-    pub fn add_run(&mut self, title: &str, label: &str, run: &RunFacts, rows: &[(&str, String)]) -> &mut Self {
+    pub fn add_run(
+        &mut self,
+        title: &str,
+        label: &str,
+        run: &RunFacts,
+        rows: &[(&str, String)],
+    ) -> &mut Self {
         let mut s = Section::new(title);
         if run.activations == 0 {
             s.row("State", "not activated by the host yet");
         } else {
-            s.row("Audio", format!("{:.0} Hz, blocks up to {} samples (last {}){}", run.sample_rate, run.max_block, run.last_frames, if run.offline { ", offline render" } else { "" }));
+            s.row(
+                "Audio",
+                format!(
+                    "{:.0} Hz, blocks up to {} samples (last {}){}",
+                    run.sample_rate,
+                    run.max_block,
+                    run.last_frames,
+                    if run.offline { ", offline render" } else { "" }
+                ),
+            );
             if run.sample_rate < 44_100.0 || run.sample_rate > 192_000.0 {
-                self.finding(Mark::Info, format!("{label} runs at an unusual sample rate ({:.0} Hz).", run.sample_rate));
+                self.finding(
+                    Mark::Info,
+                    format!(
+                        "{label} runs at an unusual sample rate ({:.0} Hz).",
+                        run.sample_rate
+                    ),
+                );
             }
         }
         for (k, v) in rows {
             s.row(*k, v.clone());
         }
         if run.blocks > 0 {
-            s.row("Audio processed", format!("{} ({} blocks, {} activation{})", duration(run.audio_seconds()), run.blocks, run.activations, if run.activations == 1 { "" } else { "s" }));
+            s.row(
+                "Audio processed",
+                format!(
+                    "{} ({} blocks, {} activation{})",
+                    duration(run.audio_seconds()),
+                    run.blocks,
+                    run.activations,
+                    if run.activations == 1 { "" } else { "s" }
+                ),
+            );
             let avg = run.avg_load() * 100.0;
             let peak = f64::from(run.peak_ppm) / 1e4;
             let busy = avg > 50.0;
-            s.mark("DSP load (one core)", format!("average {avg:.1}%, highest block {peak:.0}%"), if busy { Mark::Warn } else { Mark::Ok });
+            s.mark(
+                "DSP load (one core)",
+                format!("average {avg:.1}%, highest block {peak:.0}%"),
+                if busy { Mark::Warn } else { Mark::Ok },
+            );
             if busy {
-                self.finding(Mark::Warn, format!("{label} uses {avg:.0}% of one core on average."));
+                self.finding(
+                    Mark::Warn,
+                    format!("{label} uses {avg:.0}% of one core on average."),
+                );
             }
             if run.overruns > 0 {
-                s.mark("Late blocks", format!("{} block(s) took longer than real time", run.overruns), Mark::Warn);
-                self.finding(Mark::Warn, format!("{label}: {} block(s) took longer than real time (possible dropouts).", run.overruns));
+                s.mark(
+                    "Late blocks",
+                    format!("{} block(s) took longer than real time", run.overruns),
+                    Mark::Warn,
+                );
+                self.finding(
+                    Mark::Warn,
+                    format!(
+                        "{label}: {} block(s) took longer than real time (possible dropouts).",
+                        run.overruns
+                    ),
+                );
             } else {
                 s.mark("Late blocks", "none", Mark::Ok);
             }
             if run.non_finite > 0 {
-                s.mark("Output", format!("{} block(s) had non-finite samples", run.non_finite), Mark::Fail);
+                s.mark(
+                    "Output",
+                    format!("{} block(s) had non-finite samples", run.non_finite),
+                    Mark::Fail,
+                );
                 self.finding(Mark::Fail, format!("{label}: the output had non-finite samples (NaN or infinity) in {} block(s).", run.non_finite));
             } else if run.checks_output {
                 s.mark("Output", "always finite", Mark::Ok);
@@ -341,15 +441,26 @@ impl Report {
     pub fn add_self_test(&mut self, t: &SelfTest, min_speed_x: f64) -> &mut Self {
         let mut s = Section::new("Self-test (offline, on a copy)");
         for c in &t.checks {
-            s.mark(c.name.clone(), c.detail.clone(), if c.ok { Mark::Ok } else { Mark::Fail });
+            s.mark(
+                c.name.clone(),
+                c.detail.clone(),
+                if c.ok { Mark::Ok } else { Mark::Fail },
+            );
             if !c.ok {
-                self.finding(Mark::Fail, format!("Self-test failed: {} - {}", c.name, c.detail));
+                self.finding(
+                    Mark::Fail,
+                    format!("Self-test failed: {} - {}", c.name, c.detail),
+                );
             }
         }
         if let Some((label, x)) = &t.speed {
             let slow = *x > 0.0 && *x < min_speed_x;
             let one_core = if *x > 0.0 { 100.0 / x } else { 0.0 };
-            s.mark(label.clone(), format!("{x:.0}x real time (about {one_core:.1}% of one core)"), if slow { Mark::Warn } else { Mark::Info });
+            s.mark(
+                label.clone(),
+                format!("{x:.0}x real time (about {one_core:.1}% of one core)"),
+                if slow { Mark::Warn } else { Mark::Info },
+            );
             if slow {
                 self.finding(Mark::Warn, format!("This computer runs the plugin at only {x:.0}x real time: little headroom for many instances."));
             }
@@ -377,11 +488,22 @@ impl Report {
         }
         let panics = lines.iter().filter(|l| l.source == "panic").count();
         for l in lines.iter().skip(lines.len().saturating_sub(max)) {
-            let mark = if l.source == "panic" { Mark::Warn } else { Mark::Info };
-            s.mark(format!("+{:.3} s", l.at), format!("[{}] {}", l.source, l.message), mark);
+            let mark = if l.source == "panic" {
+                Mark::Warn
+            } else {
+                Mark::Info
+            };
+            s.mark(
+                format!("+{:.3} s", l.at),
+                format!("[{}] {}", l.source, l.message),
+                mark,
+            );
         }
         if panics > 0 {
-            self.finding(Mark::Warn, format!("The log holds {panics} panic(s) caught in the plugin's code (see Log)."));
+            self.finding(
+                Mark::Warn,
+                format!("The log holds {panics} panic(s) caught in the plugin's code (see Log)."),
+            );
         }
         self.push(s)
     }
@@ -423,40 +545,69 @@ impl Report {
         o.push_str(&format!("  \"product\": {},\n", q(&self.product)));
         o.push_str(&format!("  \"version\": {},\n", q(&self.version)));
         o.push_str(&format!("  \"id\": {},\n", q(&self.id)));
-        o.push_str(&format!("  \"created\": {},\n", q(&time::iso(self.created))));
+        o.push_str(&format!(
+            "  \"created\": {},\n",
+            q(&time::iso(self.created))
+        ));
         o.push_str(&format!("  \"result\": {},\n", q(self.overall().word())));
         o.push_str("  \"findings\": [");
         for (i, (m, t)) in self.findings.iter().enumerate() {
             o.push_str(if i == 0 { "\n" } else { ",\n" });
-            o.push_str(&format!("    {{\"mark\": {}, \"text\": {}}}", q(m.word()), q(t)));
+            o.push_str(&format!(
+                "    {{\"mark\": {}, \"text\": {}}}",
+                q(m.word()),
+                q(t)
+            ));
         }
-        o.push_str(if self.findings.is_empty() { "],\n" } else { "\n  ],\n" });
+        o.push_str(if self.findings.is_empty() {
+            "],\n"
+        } else {
+            "\n  ],\n"
+        });
         o.push_str("  \"sections\": [");
         for (i, s) in self.sections.iter().enumerate() {
             o.push_str(if i == 0 { "\n" } else { ",\n" });
             o.push_str(&format!("    {{\"title\": {}, \"rows\": [", q(&s.title)));
             for (j, r) in s.rows.iter().enumerate() {
                 o.push_str(if j == 0 { "\n" } else { ",\n" });
-                o.push_str(&format!("      {{\"key\": {}, \"value\": {}, \"mark\": {}}}", q(&r.key), q(&r.value), q(r.mark.word())));
+                o.push_str(&format!(
+                    "      {{\"key\": {}, \"value\": {}, \"mark\": {}}}",
+                    q(&r.key),
+                    q(&r.value),
+                    q(r.mark.word())
+                ));
             }
             o.push_str(if s.rows.is_empty() { "]}" } else { "\n    ]}" });
         }
-        o.push_str(if self.sections.is_empty() { "]\n" } else { "\n  ]\n" });
+        o.push_str(if self.sections.is_empty() {
+            "]\n"
+        } else {
+            "\n  ]\n"
+        });
         o.push_str("}\n");
         o.into_bytes()
     }
 
     /// The PDF, with the JSON data attached.
     pub fn to_pdf(&self) -> Vec<u8> {
-        let name = format!("{}.json", self.schema.split('/').next().unwrap_or("diagnostics"));
+        let name = format!(
+            "{}.json",
+            self.schema.split('/').next().unwrap_or("diagnostics")
+        );
         pdf::render(self, &self.to_json(), &name)
     }
 
     /// Writes the PDF to `path` (".pdf" is added when missing) and returns where it went.
     pub fn write_pdf(&self, path: &Path) -> Result<PathBuf, String> {
         let mut path = path.to_path_buf();
-        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
-            let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+        if !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+        {
+            let mut name = path
+                .file_name()
+                .map(|n| n.to_os_string())
+                .unwrap_or_default();
             name.push(".pdf");
             path.set_file_name(name);
         }
@@ -468,8 +619,21 @@ impl Report {
 /// "<product>-diagnostics-YYYYMMDD-HHMM.pdf" (UTC), with the product's spaces as "-".
 pub fn suggested_file_name(product: &str, now: SystemTime) -> String {
     let compact = time::compact(now);
-    let product: String = product.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
-    format!("{product}-diagnostics-{}-{}.pdf", &compact[..8], &compact[8..12])
+    let product: String = product
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!(
+        "{product}-diagnostics-{}-{}.pdf",
+        &compact[..8],
+        &compact[8..12]
+    )
 }
 
 /// Shows `path` selected in the file manager (Explorer, Finder; on Linux its folder).
@@ -479,7 +643,10 @@ pub fn reveal(path: &Path) -> Result<(), String> {
         // Explorer reads `/select,"<path>"` itself; the standard quoting of a path with spaces
         // (`"/select,C: b"`) makes it open Documents instead.
         #[cfg(windows)]
-        std::os::windows::process::CommandExt::raw_arg(&mut c, format!("/select,\"{}\"", path.display()));
+        std::os::windows::process::CommandExt::raw_arg(
+            &mut c,
+            format!("/select,\"{}\"", path.display()),
+        );
         c
     } else if cfg!(target_os = "macos") {
         let mut c = std::process::Command::new("open");
@@ -545,12 +712,41 @@ mod tests {
             host_version: Some("12.1.5".into()),
             format: "VST3".into(),
         };
-        let mut r = Report::at("Test Plug", "1.0.0", UNIX_EPOCH + Duration::from_secs(1_795_000_000));
+        let mut r = Report::at(
+            "Test Plug",
+            "1.0.0",
+            UNIX_EPOCH + Duration::from_secs(1_795_000_000),
+        );
         r.add_header(&sys, "release build").add_system(&sys);
-        r.add_graphics(Some(&Graphics { adapter: "Test GPU".into(), backend: "Dx12".into(), device_type: "DiscreteGpu".into(), ..Default::default() }), &[("Language", "ja".into())]);
-        let run = RunFacts { sample_rate: 48_000.0, max_block: 512, activations: 1, blocks: 9375, frames: 4_800_000, busy_ns: 2_000_000_000, peak_ppm: 180_000, ..Default::default() };
-        r.add_run("Instance 1 (this editor)", "Instance 1", &run, &[("Mode", "Natural".into())]);
-        let t = SelfTest { checks: vec![Check::pass("Limiter", "ceiling held")], speed: Some(("Speed".into(), 120.0)) };
+        r.add_graphics(
+            Some(&Graphics {
+                adapter: "Test GPU".into(),
+                backend: "Dx12".into(),
+                device_type: "DiscreteGpu".into(),
+                ..Default::default()
+            }),
+            &[("Language", "ja".into())],
+        );
+        let run = RunFacts {
+            sample_rate: 48_000.0,
+            max_block: 512,
+            activations: 1,
+            blocks: 9375,
+            frames: 4_800_000,
+            busy_ns: 2_000_000_000,
+            peak_ppm: 180_000,
+            ..Default::default()
+        };
+        r.add_run(
+            "Instance 1 (this editor)",
+            "Instance 1",
+            &run,
+            &[("Mode", "Natural".into())],
+        );
+        let t = SelfTest {
+            checks: vec![Check::pass("Limiter", "ceiling held")],
+            speed: Some(("Speed".into(), 120.0)),
+        };
         r.add_self_test(&t, 10.0);
         r.note_if_clean("No problems found.");
         r
@@ -563,7 +759,9 @@ mod tests {
         assert_eq!(r.findings[0].1, "No problems found.");
         assert_eq!(r.schema, "test-plug-diagnostics/1");
         let json = String::from_utf8(r.to_json()).unwrap();
-        assert!(json.contains("\"result\": \"ok\"") && json.contains("Ableton Live 12 Suite 12.1.5"));
+        assert!(
+            json.contains("\"result\": \"ok\"") && json.contains("Ableton Live 12 Suite 12.1.5")
+        );
         // balanced brackets, no trailing commas
         assert_eq!(json.matches('{').count(), json.matches('}').count());
         assert!(!json.contains(",\n  ]") && !json.contains(",]"));
@@ -576,36 +774,97 @@ mod tests {
         assert!(pdf.starts_with(b"%PDF-1.7") && pdf.ends_with(b"%%EOF\n"));
         // the xref offsets point at the objects
         let tail = String::from_utf8_lossy(&pdf[pdf.len() - 40..]).into_owned();
-        let xref_at: usize = tail.rsplit("startxref\n").next().unwrap().lines().next().unwrap().parse().unwrap();
+        let xref_at: usize = tail
+            .rsplit("startxref\n")
+            .next()
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
         assert!(pdf[xref_at..].starts_with(b"xref"));
         let table = String::from_utf8_lossy(&pdf[xref_at..]).into_owned();
-        for (n, line) in table.lines().skip(3).take_while(|l| l.ends_with(" n ")).enumerate() {
+        for (n, line) in table
+            .lines()
+            .skip(3)
+            .take_while(|l| l.ends_with(" n "))
+            .enumerate()
+        {
             let at: usize = line[..10].parse().unwrap();
-            assert!(pdf[at..].starts_with(format!("{} 0 obj", n + 1).as_bytes()), "object {}", n + 1);
+            assert!(
+                pdf[at..].starts_with(format!("{} 0 obj", n + 1).as_bytes()),
+                "object {}",
+                n + 1
+            );
         }
     }
 
     #[test]
     fn problems_become_findings() {
         let mut r = Report::new("X", "1");
-        let run = RunFacts { sample_rate: 48_000.0, activations: 1, blocks: 10, frames: 4800, busy_ns: 1, overruns: 3, non_finite: 1, checks_output: true, ..Default::default() };
+        let run = RunFacts {
+            sample_rate: 48_000.0,
+            activations: 1,
+            blocks: 10,
+            frames: 4800,
+            busy_ns: 1,
+            overruns: 3,
+            non_finite: 1,
+            checks_output: true,
+            ..Default::default()
+        };
         r.add_run("Instance 1", "Instance 1", &run, &[]);
-        r.add_graphics(Some(&Graphics { cpu_fallback: true, ..Default::default() }), &[]);
-        r.add_self_test(&SelfTest { checks: vec![Check::fail("Band", "non-finite output")], speed: Some(("Speed".into(), 4.0)) }, 10.0);
+        r.add_graphics(
+            Some(&Graphics {
+                cpu_fallback: true,
+                ..Default::default()
+            }),
+            &[],
+        );
+        r.add_self_test(
+            &SelfTest {
+                checks: vec![Check::fail("Band", "non-finite output")],
+                speed: Some(("Speed".into(), 4.0)),
+            },
+            10.0,
+        );
         r.note_if_clean("clean");
         assert_eq!(r.overall(), Mark::Fail);
         assert!(r.findings.iter().all(|(_, t)| t != "clean"));
-        assert!(r.findings.iter().any(|(m, t)| *m == Mark::Warn && t.contains("longer than real time")));
-        assert!(r.findings.iter().any(|(m, t)| *m == Mark::Warn && t.contains("CPU")));
-        assert!(r.findings.iter().any(|(m, t)| *m == Mark::Warn && t.contains("4x real time")));
-        assert!(r.findings.iter().any(|(m, t)| *m == Mark::Fail && t.contains("NaN")));
+        assert!(
+            r.findings
+                .iter()
+                .any(|(m, t)| *m == Mark::Warn && t.contains("longer than real time"))
+        );
+        assert!(
+            r.findings
+                .iter()
+                .any(|(m, t)| *m == Mark::Warn && t.contains("CPU"))
+        );
+        assert!(
+            r.findings
+                .iter()
+                .any(|(m, t)| *m == Mark::Warn && t.contains("4x real time"))
+        );
+        assert!(
+            r.findings
+                .iter()
+                .any(|(m, t)| *m == Mark::Fail && t.contains("NaN"))
+        );
     }
 
     #[test]
     fn file_names_and_json_strings() {
         let t = UNIX_EPOCH + Duration::from_secs(1_763_683_200 + 3600 + 120);
-        assert_eq!(suggested_file_name("Athena-LX", t), "Athena-LX-diagnostics-20251121-0102.pdf");
-        assert_eq!(suggested_file_name("My Plug", t), "My-Plug-diagnostics-20251121-0102.pdf");
+        assert_eq!(
+            suggested_file_name("Athena-LX", t),
+            "Athena-LX-diagnostics-20251121-0102.pdf"
+        );
+        assert_eq!(
+            suggested_file_name("My Plug", t),
+            "My-Plug-diagnostics-20251121-0102.pdf"
+        );
         assert_eq!(json_string("a\"b\\c\nd\u{1}"), "\"a\\\"b\\\\c\\nd\\u0001\"");
     }
 
@@ -621,11 +880,22 @@ mod tests {
 
     #[test]
     fn the_log_and_the_text_form() {
-        ferritron_core::log::record("gpu-view", "no GPU adapter can present to this window, so the editor draws on the CPU");
+        ferritron_core::log::record(
+            "gpu-view",
+            "no GPU adapter can present to this window, so the editor draws on the CPU",
+        );
         let mut r = sample();
         r.add_log(50);
-        let log = r.sections.iter().find(|s| s.title == "Log").expect("a Log section");
-        assert!(log.rows.iter().any(|row| row.value.contains("[gpu-view] no GPU adapter")));
+        let log = r
+            .sections
+            .iter()
+            .find(|s| s.title == "Log")
+            .expect("a Log section");
+        assert!(
+            log.rows
+                .iter()
+                .any(|row| row.value.contains("[gpu-view] no GPU adapter"))
+        );
         let text = r.to_text();
         assert!(text.starts_with(&r.title));
         assert!(text.contains("== Log ==") && text.contains("[gpu-view] no GPU adapter"));

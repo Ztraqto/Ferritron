@@ -13,7 +13,7 @@
 //! - With nobody to serve (no watch, no notify handler), it sleeps and audio does not wake it.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::thread::Thread;
 use std::time::Duration;
 
@@ -50,7 +50,9 @@ pub(crate) fn wake() {
 #[inline]
 pub(crate) fn activity() {
     if STATE.load(Ordering::SeqCst) == SLEEPING
-        && STATE.compare_exchange(SLEEPING, RUNNING, Ordering::SeqCst, Ordering::Relaxed).is_ok()
+        && STATE
+            .compare_exchange(SLEEPING, RUNNING, Ordering::SeqCst, Ordering::Relaxed)
+            .is_ok()
         && let Some(t) = THREAD.get()
     {
         t.unpark();
@@ -80,7 +82,10 @@ pub(crate) fn start() {
             if !crate::os_module::pin_current_module() {
                 return;
             }
-            if let Ok(handle) = std::thread::Builder::new().name(crate::util::thread_name("ferritron-pump", "fr-p")).spawn(serve) {
+            if let Ok(handle) = std::thread::Builder::new()
+                .name(crate::util::thread_name("ferritron-pump", "fr-p"))
+                .spawn(serve)
+            {
                 let _ = THREAD.set(handle.thread().clone());
             }
         }
@@ -112,7 +117,10 @@ fn serve() {
         let audio = now != blocks;
         blocks = now;
         if audio || waiting {
-            std::thread::park_timeout(due.map_or(PERIOD, |d| d.saturating_duration_since(std::time::Instant::now()).min(PERIOD)));
+            std::thread::park_timeout(due.map_or(PERIOD, |d| {
+                d.saturating_duration_since(std::time::Instant::now())
+                    .min(PERIOD)
+            }));
             continue;
         }
         // Audio has stopped and nothing waits: sleep until a block or `wake`. Blocks counted

@@ -84,7 +84,12 @@ impl GpuEditor for Editor {
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("gpu-view"),
             layout: None,
-            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs"), buffers: &[], compilation_options: Default::default() },
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
             fragment: Some(wgpu::FragmentState {
                 module: &module,
                 entry_point: Some("fs"),
@@ -100,13 +105,28 @@ impl GpuEditor for Editor {
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() }],
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniforms.as_entire_binding(),
+            }],
         });
-        Self { pipeline, uniforms, bind_group, dragging: false, hover: false, typed: String::new() }
+        Self {
+            pipeline,
+            uniforms,
+            bind_group,
+            dragging: false,
+            hover: false,
+            typed: String::new(),
+        }
     }
 
     fn render(&mut self, gpu: &Gpu, frame: &Frame, ui: &Ui) {
-        let look = [frame.width as f32, frame.height as f32, ui.normalized("gain") as f32, if self.hover { 1.0 } else { 0.0 }];
+        let look = [
+            frame.width as f32,
+            frame.height as f32,
+            ui.normalized("gain") as f32,
+            if self.hover { 1.0 } else { 0.0 },
+        ];
         let bytes: Vec<u8> = look.iter().flat_map(|v| v.to_le_bytes()).collect();
         gpu.queue.write_buffer(&self.uniforms, 0, &bytes);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
@@ -117,7 +137,10 @@ impl GpuEditor for Editor {
                     view: &frame.target,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 ..Default::default()
             });
@@ -131,13 +154,27 @@ impl GpuEditor for Editor {
     fn wants_key(&self, key: Key, _modifiers: Modifiers) -> bool {
         matches!(
             key,
-            Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::Enter | Key::Escape | Key::Backspace | Key::Character('0'..='9') | Key::Other(_)
+            Key::Left
+                | Key::Right
+                | Key::Up
+                | Key::Down
+                | Key::Home
+                | Key::Enter
+                | Key::Escape
+                | Key::Backspace
+                | Key::Character('0'..='9')
+                | Key::Other(_)
         )
     }
 
     fn input(&mut self, event: &Input, ui: &Ui) -> bool {
         match *event {
-            Input::Key { key, pressed: true, modifiers, .. } => {
+            Input::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } => {
                 let step = if modifiers.shift { 0.1 } else { 1.0 };
                 let gain = ui.value("gain");
                 match key {
@@ -166,7 +203,13 @@ impl GpuEditor for Editor {
             }
             Input::Move { x, y, .. } => {
                 let hover = (y / ui.height() - 0.5).abs() < 0.12;
-                ui.set_cursor(if self.dragging { Cursor::ResizeHorizontal } else if hover { Cursor::Hand } else { Cursor::Arrow });
+                ui.set_cursor(if self.dragging {
+                    Cursor::ResizeHorizontal
+                } else if hover {
+                    Cursor::Hand
+                } else {
+                    Cursor::Arrow
+                });
                 if self.dragging {
                     ui.set_normalized("gain", Self::at(x, ui));
                 } else if hover == self.hover {
@@ -181,7 +224,9 @@ impl GpuEditor for Editor {
                 ui.end("gain");
             }
             Input::DoubleClick { .. } => ui.edit("gain", 0.0),
-            Input::Wheel { delta, .. } => ui.edit("gain", (ui.value("gain") + delta).clamp(-60.0, 12.0)),
+            Input::Wheel { delta, .. } => {
+                ui.edit("gain", (ui.value("gain") + delta).clamp(-60.0, 12.0))
+            }
             _ => return false,
         }
         true
@@ -210,6 +255,9 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn loads_state_saved_by_1_4_0() {
-    let n = ferritron::testing::check_fixture::<GpuGain>(include_str!("../../../tests/fixtures/1.4.0/gpu-view.json")).unwrap_or_else(|e| panic!("{e}"));
+    let n = ferritron::testing::check_fixture::<GpuGain>(include_str!(
+        "../../../tests/fixtures/1.4.0/gpu-view.json"
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
     assert!(n > 0);
 }

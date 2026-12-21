@@ -20,7 +20,9 @@ unsafe extern "C" {
 #[unsafe(no_mangle)]
 pub extern "system" fn GetPluginFactory() -> *mut c_void {
     // SAFETY: the plugin's table is 'static.
-    let Some(api) = (unsafe { ferritron_plugin_entry().as_ref() }) else { return std::ptr::null_mut() };
+    let Some(api) = (unsafe { ferritron_plugin_entry().as_ref() }) else {
+        return std::ptr::null_mut();
+    };
     let api = ferritron_core::reload::resolve(api);
     unsafe { ferritron_vst3_get_factory(api) }
 }

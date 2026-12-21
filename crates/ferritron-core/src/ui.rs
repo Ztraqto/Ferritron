@@ -37,7 +37,12 @@ mod imp {
 
     #[link(name = "user32")]
     unsafe extern "system" {
-        fn SetTimer(hwnd: *mut c_void, id: usize, ms: u32, proc_: Option<unsafe extern "system" fn(*mut c_void, u32, usize, u32)>) -> usize;
+        fn SetTimer(
+            hwnd: *mut c_void,
+            id: usize,
+            ms: u32,
+            proc_: Option<unsafe extern "system" fn(*mut c_void, u32, usize, u32)>,
+        ) -> usize;
         fn KillTimer(hwnd: *mut c_void, id: usize) -> i32;
     }
 
@@ -67,7 +72,10 @@ mod imp {
             if id == 0 {
                 return None;
             }
-            TICKS.with(|t| t.borrow_mut().insert(id, std::rc::Rc::new(RefCell::new(tick))));
+            TICKS.with(|t| {
+                t.borrow_mut()
+                    .insert(id, std::rc::Rc::new(RefCell::new(tick)))
+            });
             Some(Self(id))
         }
 
@@ -142,9 +150,23 @@ mod imp {
         pub fn new(ms: u32, tick: Box<dyn FnMut()>) -> Option<Self> {
             let tick = std::rc::Rc::into_raw(std::rc::Rc::new(std::cell::RefCell::new(tick)));
             let interval = ms.max(1) as f64 / 1000.0;
-            let mut context = CFRunLoopTimerContext { version: 0, info: tick as *mut c_void, retain: None, release: None, copy_description: None };
+            let mut context = CFRunLoopTimerContext {
+                version: 0,
+                info: tick as *mut c_void,
+                retain: None,
+                release: None,
+                copy_description: None,
+            };
             let timer = unsafe {
-                CFRunLoopTimerCreate(std::ptr::null(), CFAbsoluteTimeGetCurrent() + interval, interval, 0, 0, on_timer, &mut context)
+                CFRunLoopTimerCreate(
+                    std::ptr::null(),
+                    CFAbsoluteTimeGetCurrent() + interval,
+                    interval,
+                    0,
+                    0,
+                    on_timer,
+                    &mut context,
+                )
             };
             if timer.is_null() {
                 drop(unsafe { std::rc::Rc::from_raw(tick) });

@@ -16,7 +16,10 @@ use wry::{WebContext, WebView, WebViewId};
 /// Traces editor timings to stderr when `FERRITRON_TRACE` is set.
 fn trace(started: std::time::Instant, what: &str) {
     if ferritron_core::util::dev_env("FERRITRON_TRACE").is_some() {
-        eprintln!("ferritron: web view {what} {:.1} ms after open", started.elapsed().as_secs_f64() * 1e3);
+        eprintln!(
+            "ferritron: web view {what} {:.1} ms after open",
+            started.elapsed().as_secs_f64() * 1e3
+        );
     }
 }
 
@@ -42,7 +45,9 @@ mod platform {
     }
 
     pub fn handle(parent: *mut c_void) -> Option<RawWindowHandle> {
-        Some(RawWindowHandle::Win32(Win32WindowHandle::new(NonZeroIsize::new(parent as isize)?)))
+        Some(RawWindowHandle::Win32(Win32WindowHandle::new(
+            NonZeroIsize::new(parent as isize)?,
+        )))
     }
 
     /// WebView2 already renders at the window's DPI. When the host asks for a
@@ -50,12 +55,19 @@ mod platform {
     pub fn zoom_for(parent: *mut c_void, scale: f64) -> f64 {
         let dpi = unsafe { GetDpiForWindow(parent) };
         let window_scale = if dpi == 0 { 1.0 } else { dpi as f64 / 96.0 };
-        if scale > 0.0 { scale / window_scale } else { 1.0 }
+        if scale > 0.0 {
+            scale / window_scale
+        } else {
+            1.0
+        }
     }
 
     /// Sizes are physical pixels.
     pub fn bounds(width: u32, height: u32) -> wry::Rect {
-        wry::Rect { position: wry::dpi::PhysicalPosition::new(0, 0).into(), size: wry::dpi::PhysicalSize::new(width, height).into() }
+        wry::Rect {
+            position: wry::dpi::PhysicalPosition::new(0, 0).into(),
+            size: wry::dpi::PhysicalSize::new(width, height).into(),
+        }
     }
 
     /// One folder per host program. WebView2 shares a browser process per
@@ -63,9 +75,23 @@ mod platform {
     /// (`ERROR_INVALID_STATE`) when two programs with different options use
     /// the same folder, for example two DAWs open at once.
     pub(crate) fn data_directory() -> Option<std::path::PathBuf> {
-        let base = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Ferritron").join("WebView2");
-        let host = std::env::current_exe().ok().and_then(|exe| exe.file_stem().map(|s| s.to_string_lossy().into_owned()));
-        let host: String = host.unwrap_or_else(|| "host".into()).chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).collect();
+        let base = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+            .join("Ferritron")
+            .join("WebView2");
+        let host = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.file_stem().map(|s| s.to_string_lossy().into_owned()));
+        let host: String = host
+            .unwrap_or_else(|| "host".into())
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
         Some(base.join(host))
     }
 
@@ -78,9 +104,16 @@ mod platform {
         let builder = match crate::environment::get() {
             Some(env) => wry::WebViewBuilder::new().with_environment(env),
             None => {
-                let folder = data_directory()
-                    .map(|d| d.with_file_name(format!("{}-{}", d.file_name().unwrap_or_default().to_string_lossy(), std::process::id())));
-                wry::WebViewBuilder::new_with_web_context(context.insert(wry::WebContext::new(folder)))
+                let folder = data_directory().map(|d| {
+                    d.with_file_name(format!(
+                        "{}-{}",
+                        d.file_name().unwrap_or_default().to_string_lossy(),
+                        std::process::id()
+                    ))
+                });
+                wry::WebViewBuilder::new_with_web_context(
+                    context.insert(wry::WebContext::new(folder)),
+                )
             }
         };
         // Reload, print, find, ...: browser keys that have no place in an editor.
@@ -100,6 +133,11 @@ mod platform {
     pub fn release() {
         crate::environment::release();
     }
+
+    /// An editor closed.
+    pub fn release_now() {
+        crate::environment::release_now();
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -109,7 +147,9 @@ mod platform {
     use std::ptr::NonNull;
 
     pub fn handle(parent: *mut c_void) -> Option<RawWindowHandle> {
-        Some(RawWindowHandle::AppKit(AppKitWindowHandle::new(NonNull::new(parent)?)))
+        Some(RawWindowHandle::AppKit(AppKitWindowHandle::new(
+            NonNull::new(parent)?,
+        )))
     }
 
     /// WebKit renders at the screen's backing scale; sizes are points.
@@ -119,7 +159,10 @@ mod platform {
 
     /// Sizes are points (logical).
     pub fn bounds(width: u32, height: u32) -> wry::Rect {
-        wry::Rect { position: wry::dpi::LogicalPosition::new(0, 0).into(), size: wry::dpi::LogicalSize::new(width, height).into() }
+        wry::Rect {
+            position: wry::dpi::LogicalPosition::new(0, 0).into(),
+            size: wry::dpi::LogicalSize::new(width, height).into(),
+        }
     }
 
     /// WKWebView keeps its data per app (the host's): nothing to choose or share.
@@ -132,12 +175,14 @@ mod platform {
     pub fn retain_now() {}
 
     pub fn release() {}
+
+    pub fn release_now() {}
 }
 
-pub(crate) use platform::{release, retain, retain_now};
 #[cfg(windows)]
 pub(crate) use platform::data_directory;
 use platform::{bounds, zoom_for};
+pub(crate) use platform::{release, release_now, retain, retain_now};
 
 struct Parent(RawWindowHandle);
 
@@ -215,14 +260,20 @@ impl View {
             |slot, normalized| {
                 let (index, info) = params[slot];
                 let state = describe(index, info, normalized);
-                script.push_str(&format!("(p=>ferritron._update({},p.value,p.normalized,p.text))({state});", json_str(info.key)));
+                script.push_str(&format!(
+                    "(p=>ferritron._update({},p.value,p.normalized,p.text))({state});",
+                    json_str(info.key)
+                ));
             },
         );
         if let Some(instance) = &self.instance {
             let revision = instance.revision();
             if revision != self.revision {
                 self.revision = revision;
-                script.push_str(&format!("ferritron._instance({});", super::instance_json(Some(instance))));
+                script.push_str(&format!(
+                    "ferritron._instance({});",
+                    super::instance_json(Some(instance))
+                ));
             }
             for message in instance.take_posted() {
                 script.push_str(&format!("ferritron._message({});", json_str(&message)));
@@ -238,7 +289,12 @@ impl View {
         if self.refreshes % (1000 / REFRESH_MS).max(1) == 0 {
             self.settings.refresh();
         }
-        let changed = std::mem::take(&mut *self.settings_changed.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        let changed = std::mem::take(
+            &mut *self
+                .settings_changed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
         for (key, value) in changed {
             let value = value.map_or("undefined".to_string(), |v| v.to_string());
             script.push_str(&format!("ferritron._setting({},{value});", json_str(&key)));
@@ -264,7 +320,8 @@ impl View {
         }
         if let Some(json) = message.strip_prefix("settings:") {
             // [key, value] sets, [key] removes.
-            if let Ok(serde_json::Value::Array(entry)) = serde_json::from_str::<serde_json::Value>(json)
+            if let Ok(serde_json::Value::Array(entry)) =
+                serde_json::from_str::<serde_json::Value>(json)
                 && let Some(key) = entry.first().and_then(|k| k.as_str())
             {
                 match entry.get(1) {
@@ -282,15 +339,27 @@ impl View {
                     let _open = DialogOpen::new(&self.in_dialog);
                     super::dialog::ask(&request, self.parent)
                 };
-                let _ = self.webview.evaluate_script(&super::dialog::answer_script(request.id, path.as_deref()));
+                let _ = self
+                    .webview
+                    .evaluate_script(&super::dialog::answer_script(request.id, path.as_deref()));
             }
             return;
         }
         let mut parts = message.split(':');
-        let (Some(kind), Some(id)) = (parts.next(), parts.next().and_then(|s| s.parse::<u32>().ok())) else { return };
+        let (Some(kind), Some(id)) = (
+            parts.next(),
+            parts.next().and_then(|s| s.parse::<u32>().ok()),
+        ) else {
+            return;
+        };
         // The plugin's own parameters come first, at their index; the built-in switches after.
-        let found = (self.id_index)(id).and_then(|i| self.params.get(i)).filter(|(_, info)| info.id == id);
-        let Some(&(_, info)) = found.or_else(|| self.params.iter().find(|(_, info)| info.id == id)) else { return };
+        let found = (self.id_index)(id)
+            .and_then(|i| self.params.get(i))
+            .filter(|(_, info)| info.id == id);
+        let Some(&(_, info)) = found.or_else(|| self.params.iter().find(|(_, info)| info.id == id))
+        else {
+            return;
+        };
         let host = &self.host;
         unsafe {
             match kind {
@@ -317,48 +386,87 @@ fn serve<P: WebAssets>(_id: WebViewId, request: Request<Vec<u8>>) -> Response<Co
             .header("Content-Security-Policy", super::CONTENT_SECURITY_POLICY)
             .body(Cow::Borrowed(*data))
             .unwrap(),
-        None => Response::builder().status(404).body(Cow::Borrowed(&b"not found"[..])).unwrap(),
+        None => Response::builder()
+            .status(404)
+            .body(Cow::Borrowed(&b"not found"[..]))
+            .unwrap(),
     }
 }
 
-fn create<P: Process + PluginMeta + WebAssets>(parent: *mut c_void, host: ViewHost, width: u32, height: u32, scale: f64) -> Option<Box<View>> {
+fn create<P: Process + PluginMeta + WebAssets>(
+    parent: *mut c_void,
+    host: ViewHost,
+    width: u32,
+    height: u32,
+    scale: f64,
+) -> Option<Box<View>> {
     let started = std::time::Instant::now();
     let parent_handle = Parent(platform::handle(parent)?);
     // Built-in switches the editor may show: bypass and (with `[quality]`)
     // quality; never AI Access, which only the user turns on.
-    let params: Vec<(usize, &'static ParamInfo)> =
-        ferritron_core::abi::all_params::<P>().filter(|(_, info)| info.key != "ferritron.mcp").collect();
+    let params: Vec<(usize, &'static ParamInfo)> = ferritron_core::abi::all_params::<P>()
+        .filter(|(_, info)| info.key != "ferritron.mcp")
+        .collect();
     let own = P::Params::infos().len();
     // The shim's object for the instance is the view host's context.
     let instance = ferritron_core::InstanceHandle::for_shim_ctx(host.ctx);
     let revision = instance.as_ref().map_or(0, |i| i.revision());
-    let last: Vec<f64> = params.iter().map(|(_, i)| unsafe { (host.get_param)(host.ctx, i.id) }).collect();
+    let last: Vec<f64> = params
+        .iter()
+        .map(|(_, i)| unsafe { (host.get_param)(host.ctx, i.id) })
+        .collect();
     let json = |range: &dyn Fn(usize) -> bool| -> String {
         let entries: Vec<String> = params
             .iter()
             .zip(&last)
             .filter(|((index, _), _)| range(*index))
-            .map(|(&(index, info), &normalized)| format!("{}:{}", json_str(info.key), param_json::<P>(index, info, normalized)))
+            .map(|(&(index, info), &normalized)| {
+                format!(
+                    "{}:{}",
+                    json_str(info.key),
+                    param_json::<P>(index, info, normalized)
+                )
+            })
             .collect();
         format!("{{{}}}", entries.join(","))
     };
     let localized = P::localized();
-    let messages: Vec<String> = localized.ui_messages().iter().map(|(k, v)| format!("{}:{}", json_str(k), json_str(v))).collect();
+    let messages: Vec<String> = localized
+        .ui_messages()
+        .iter()
+        .map(|(k, v)| format!("{}:{}", json_str(k), json_str(v)))
+        .collect();
     let settings = ferritron_core::settings::<P>();
-    let initial: serde_json::Map<String, serde_json::Value> =
-        settings.keys().into_iter().filter_map(|k| Some((k.clone(), settings.get(&k)?))).collect();
-    let bridge = format!("{BRIDGE}
+    let initial: serde_json::Map<String, serde_json::Value> = settings
+        .keys()
+        .into_iter()
+        .filter_map(|k| Some((k.clone(), settings.get(&k)?)))
+        .collect();
+    let bridge = format!(
+        "{BRIDGE}
 {}
-ferritron._settingsHost({});", super::EXTRAS, serde_json::Value::Object(initial));
+ferritron._settingsHost({});",
+        super::EXTRAS,
+        serde_json::Value::Object(initial)
+    );
     let bridge = bridge
         .replace("__PARAMS__", &json(&|index| index < own))
         .replace("__BUILTINS__", &json(&|index| index >= own))
         .replace("__MESSAGES__", &format!("{{{}}}", messages.join(",")))
         .replace("__LANGUAGE__", &json_str(&localized.language))
-        .replace("__PLUGIN__", &format!("{{\"id\":{},\"name\":{},\"vendor\":{}}}", json_str(P::INFO.id), json_str(P::INFO.name), json_str(P::INFO.vendor)))
+        .replace(
+            "__PLUGIN__",
+            &format!(
+                "{{\"id\":{},\"name\":{},\"vendor\":{}}}",
+                json_str(P::INFO.id),
+                json_str(P::INFO.name),
+                json_str(P::INFO.vendor)
+            ),
+        )
         .replace("__INSTANCE__", &super::instance_json(instance.as_ref()));
 
-    let view_cell: std::rc::Rc<RefCell<*const View>> = std::rc::Rc::new(RefCell::new(std::ptr::null()));
+    let view_cell: std::rc::Rc<RefCell<*const View>> =
+        std::rc::Rc::new(RefCell::new(std::ptr::null()));
     let ipc_target = view_cell.clone();
     let mut context = None;
     let mut builder = platform::builder(&mut context)
@@ -371,7 +479,9 @@ ferritron._settingsHost({});", super::EXTRAS, serde_json::Value::Object(initial)
             }
             let view = *ipc_target.borrow();
             if !view.is_null() {
-                let _ = catch_unwind(AssertUnwindSafe(|| unsafe { (*view).handle_message(request.body()) }));
+                let _ = catch_unwind(AssertUnwindSafe(|| unsafe {
+                    (*view).handle_message(request.body())
+                }));
             }
         })
         .with_on_page_load_handler(move |event, _| {
@@ -415,7 +525,10 @@ ferritron._settingsHost({});", super::EXTRAS, serde_json::Value::Object(initial)
     let settings_changed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let queue = settings_changed.clone();
     let settings_watch = settings.on_change(move |key, value| {
-        queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((key.to_string(), value.cloned()));
+        queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((key.to_string(), value.cloned()));
     });
     let mut view = Box::new(View {
         timer: None,
@@ -468,17 +581,21 @@ pub(crate) unsafe extern "C" fn open<P: Process + PluginMeta + WebAssets>(
     let host = unsafe { *host };
     // An open editor keeps the shared browser environment.
     retain_now();
-    match catch_unwind(AssertUnwindSafe(|| create::<P>(parent, host, width, height, scale))) {
+    match catch_unwind(AssertUnwindSafe(|| {
+        create::<P>(parent, host, width, height, scale)
+    })) {
         Ok(Some(view)) => Box::into_raw(view).cast(),
         _ => {
-            release();
+            release_now();
             std::ptr::null_mut()
         }
     }
 }
 
 pub(crate) unsafe extern "C" fn set_size(view: *mut c_void, width: u32, height: u32, scale: f64) {
-    let Some(view) = (unsafe { (view as *mut View).as_mut() }) else { return };
+    let Some(view) = (unsafe { (view as *mut View).as_mut() }) else {
+        return;
+    };
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let _ = view.webview.set_bounds(bounds(width, height));
         let zoom = zoom_for(view.parent, scale);
@@ -496,7 +613,7 @@ pub(crate) unsafe extern "C" fn close(view: *mut c_void) {
     let mut view = unsafe { Box::from_raw(view as *mut View) };
     view.timer = None;
     let _ = catch_unwind(AssertUnwindSafe(move || drop(view)));
-    release();
+    release_now();
 }
 
 impl Drop for View {

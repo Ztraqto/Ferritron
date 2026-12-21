@@ -39,12 +39,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 /// `ParamInfo::normalize` that survives a panic in a plugin's own scale (`scale = "custom"`):
 /// `fallback` is used instead. Such a panic must not unwind into the host.
 fn normalize_or(info: &ParamInfo, plain: f64, fallback: f64) -> f64 {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| info.normalize(plain))).unwrap_or(fallback)
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| info.normalize(plain)))
+        .unwrap_or(fallback)
 }
 
 /// `ParamInfo::denormalize` that survives a panic in a plugin's own scale (`scale = "custom"`).
 fn denormalize_or(info: &ParamInfo, normalized: f64, fallback: f64) -> f64 {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| info.denormalize(normalized))).unwrap_or(fallback)
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        info.denormalize(normalized)
+    }))
+    .unwrap_or(fallback)
 }
 
 /// `ferritron_host_callbacks` (`ferritron.host.v1`): the shim's way to tell
@@ -257,6 +261,7 @@ pub(crate) struct Link {
     pub(crate) wake: AtomicBool,
     store: Mutex<BTreeMap<String, Vec<u8>>>,
     revision: AtomicU64,
+    restores: AtomicU64,
     handler: Mutex<Option<Handler>>,
     outbox: Mutex<VecDeque<String>>,
     /// Work for the host's main thread (`abi::REQUEST_*`), taken by shims.
@@ -288,6 +293,24 @@ pub(crate) struct Link {
     pub(crate) blocks: AtomicU64,
     /// Data the plugin attached for its editor, by type (`InstanceHandle::attach`).
     shared: Mutex<std::collections::HashMap<std::any::TypeId, Arc<dyn Any + Send + Sync>>>,
+    /// (2.2) This instance's own parameter names and value texts (`InstanceHandle::set_param_label`).
+    pub(crate) labels: Mutex<Labels>,
+    /// (2.2) Ear Safety: on, cut, resumed (`crate::ear_safety`).
+    pub(crate) ear: crate::ear_safety::Flags,
+}
+
+/// A function that writes a parameter's value as text for one instance: `(index, plain)`;
+/// `None` uses the project file's text.
+pub type ParamTextFn = Arc<dyn Fn(usize, f64) -> Option<String> + Send + Sync>;
+
+/// (2.2) An instance's own parameter names, hidden parameters and value texts.
+#[derive(Default)]
+pub(crate) struct Labels {
+    /// By parameter index: the name to show instead of the project file's.
+    pub(crate) names: std::collections::HashMap<usize, String>,
+    /// By parameter index: hidden from the host's lists for this instance.
+    pub(crate) hidden: std::collections::HashSet<usize>,
+    pub(crate) text: Option<ParamTextFn>,
 }
 
 /// Parameter values waiting to be applied together at the start of a block.
@@ -326,7 +349,11 @@ impl Link {
         crate::pump::activity();
     }
 
-    pub(crate) fn new<P: Process>(plugin_id: &'static str, params: Arc<P::Params>, presets: &'static [crate::presets::Preset]) -> Arc<Self> {
+    pub(crate) fn new<P: Process>(
+        plugin_id: &'static str,
+        params: Arc<P::Params>,
+        presets: &'static [crate::presets::Preset],
+    ) -> Arc<Self> {
         let link = Arc::new(Self {
             plugin_id,
             id: AtomicU64::new(InstanceId::random().0),
@@ -339,10 +366,14 @@ impl Link {
             wake: AtomicBool::new(false),
             store: Mutex::new(BTreeMap::new()),
             revision: AtomicU64::new(0),
+            restores: AtomicU64::new(0),
             handler: Mutex::new(None),
             outbox: Mutex::new(VecDeque::new()),
             main_requests: std::sync::atomic::AtomicU32::new(0),
-            bulk: Mutex::new(Bulk { pending: false, values: Vec::new() }),
+            bulk: Mutex::new(Bulk {
+                pending: false,
+                values: Vec::new(),
+            }),
             bulk_pending: AtomicBool::new(false),
             editors: Arc::new(std::sync::atomic::AtomicU32::new(0)),
             notifications: crate::notify::NotifyQueue::new(),
@@ -356,6 +387,8 @@ impl Link {
             program_applied: AtomicU64::new(0f64.to_bits()),
             blocks: AtomicU64::new(0),
             shared: Mutex::new(std::collections::HashMap::new()),
+            labels: Mutex::new(Labels::default()),
+            ear: crate::ear_safety::Flags::new(crate::ear_safety::enabled_for(plugin_id)),
         });
         // Data streams keep their writes only while an editor is open.
         if let Some(hub) = link.params.stream_hub() {
@@ -375,9 +408,14 @@ impl Link {
         self.revision.fetch_add(1, Ordering::AcqRel);
         // Only while a watch exists: find this link's `Arc` among the live ones.
         if crate::watch::any() {
-            let me = lock(&REGISTRY).iter().filter_map(Weak::upgrade).find(|l| std::ptr::eq(&**l, self));
+            let me = lock(&REGISTRY)
+                .iter()
+                .filter_map(Weak::upgrade)
+                .find(|l| std::ptr::eq(&**l, self));
             if let Some(link) = me {
-                crate::watch::emit(move || crate::watch::InstanceEvent::Changed(InstanceHandle(link)));
+                crate::watch::emit(move || {
+                    crate::watch::InstanceEvent::Changed(InstanceHandle(link))
+                });
             }
         }
     }
@@ -385,15 +423,19 @@ impl Link {
     /// Any thread (the audio thread included): if the "Program" parameter was set to another
     /// preset, asks the main thread to load it. Lock-free.
     pub(crate) fn check_program(&self) {
-        if !self.presets.is_empty() && self.program.get().to_bits() != self.program_applied.load(Ordering::Acquire) {
-            self.main_requests.fetch_or(crate::abi::REQUEST_NOTIFY, Ordering::Release);
+        if !self.presets.is_empty()
+            && self.program.get().to_bits() != self.program_applied.load(Ordering::Acquire)
+        {
+            self.main_requests
+                .fetch_or(crate::abi::REQUEST_NOTIFY, Ordering::Release);
         }
     }
 
     /// The "Program" parameter now says `index` and that preset is (being) loaded.
     pub(crate) fn set_program(&self, index: f64) {
         self.program.store(index);
-        self.program_applied.store(index.to_bits(), Ordering::Release);
+        self.program_applied
+            .store(index.to_bits(), Ordering::Release);
     }
 
     /// Main thread: loads the preset the "Program" parameter was set to, if it changed.
@@ -409,6 +451,13 @@ impl Link {
         }
     }
 
+    pub(crate) fn cancel_bulk(&self) {
+        let mut bulk = lock(&self.bulk);
+        bulk.values.fill(f64::NAN);
+        bulk.pending = false;
+        self.bulk_pending.store(false, Ordering::Release);
+    }
+
     /// Audio thread, at the start of a block: applies values set with
     /// `load_values` all at once. Never blocks (a handle holding the lock
     /// just delays the values to the next block) and never allocates.
@@ -417,7 +466,9 @@ impl Link {
         if !self.bulk_pending.load(Ordering::Acquire) {
             return false;
         }
-        let Ok(mut bulk) = self.bulk.try_lock() else { return false };
+        let Ok(mut bulk) = self.bulk.try_lock() else {
+            return false;
+        };
         if !bulk.pending {
             self.bulk_pending.store(false, Ordering::Release);
             return false;
@@ -544,7 +595,12 @@ impl Link {
         let taken = lock(&REGISTRY)
             .iter()
             .filter_map(Weak::upgrade)
-            .any(|other| !std::ptr::eq(&*other, self) && other.plugin_id == self.plugin_id && other.id() == id && other.alive.load(Ordering::Acquire));
+            .any(|other| {
+                !std::ptr::eq(&*other, self)
+                    && other.plugin_id == self.plugin_id
+                    && other.id() == id
+                    && other.alive.load(Ordering::Acquire)
+            });
         if !taken {
             self.id.store(id, Ordering::Release);
             self.changed();
@@ -557,6 +613,7 @@ impl Link {
 
     pub(crate) fn replace_store(&self, store: BTreeMap<String, Vec<u8>>) {
         *lock(&self.store) = store;
+        self.restores.fetch_add(1, Ordering::Release);
         self.changed();
     }
 
@@ -586,12 +643,19 @@ impl Link {
     pub(crate) fn edited(&self, id: u32, normalized: f64) {
         let host = lock(&self.host);
         match *host {
-            Host::V2(HostCallbacks2 { ctx, edit: Some(edit), .. }) => unsafe {
+            Host::V2(HostCallbacks2 {
+                ctx,
+                edit: Some(edit),
+                ..
+            }) => unsafe {
                 edit(ctx, EDIT_BEGIN, id, normalized);
                 edit(ctx, EDIT_PERFORM, id, normalized);
                 edit(ctx, EDIT_END, id, normalized);
             },
-            Host::V1(HostCallbacks { ctx, edited: Some(edited) }) => unsafe { edited(ctx, id, normalized) },
+            Host::V1(HostCallbacks {
+                ctx,
+                edited: Some(edited),
+            }) => unsafe { edited(ctx, id, normalized) },
             _ => {}
         }
     }
@@ -599,7 +663,12 @@ impl Link {
     fn wake(&self) {
         self.wake.store(true, Ordering::Release);
         let host = lock(&self.host);
-        if let Host::V2(HostCallbacks2 { ctx, request_process: Some(request), .. }) = *host {
+        if let Host::V2(HostCallbacks2 {
+            ctx,
+            request_process: Some(request),
+            ..
+        }) = *host
+        {
             unsafe { request(ctx) };
         }
     }
@@ -619,7 +688,11 @@ impl Eq for InstanceHandle {}
 
 impl fmt::Debug for InstanceHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("InstanceHandle").field("plugin", &self.0.plugin_id).field("id", &self.id()).field("alive", &self.is_alive()).finish()
+        f.debug_struct("InstanceHandle")
+            .field("plugin", &self.0.plugin_id)
+            .field("id", &self.id())
+            .field("alive", &self.is_alive())
+            .finish()
     }
 }
 
@@ -633,6 +706,42 @@ impl InstanceHandle {
     /// The plugin's `id` from the project file.
     pub fn plugin_id(&self) -> &'static str {
         self.0.plugin_id
+    }
+
+    /// (2.2) Whether Ear Safety watches this instance's output (see [`crate::ear_safety`]).
+    pub fn ear_safety(&self) -> bool {
+        self.0.ear.on.load(Ordering::Relaxed)
+    }
+
+    /// (2.2) Turns Ear Safety on or off for every instance of this plugin in the process, and
+    /// keeps the choice in the plugin's settings (the next instances start with it). Turning it
+    /// off also lifts a cut. Not for the audio thread (writes the settings file).
+    pub fn set_ear_safety(&self, on: bool) {
+        crate::settings::settings_for(self.0.plugin_id).set(crate::ear_safety::SETTING, on);
+        for handle in instances_of(self.0.plugin_id)
+            .into_iter()
+            .chain([self.clone()])
+        {
+            handle.0.ear.on.store(on, Ordering::Relaxed);
+            if !on {
+                handle.0.ear.resume.store(true, Ordering::Release);
+            }
+            handle.wake();
+        }
+    }
+
+    /// (2.2) Whether Ear Safety cut this instance's output (it stays silent until
+    /// [`resume_ear_safety`](Self::resume_ear_safety)).
+    pub fn ear_safety_tripped(&self) -> bool {
+        self.0.ear.tripped.load(Ordering::Acquire)
+    }
+
+    /// (2.2) Lets the output through again after Ear Safety cut it (it fades back in; the
+    /// measure starts over). Any thread.
+    pub fn resume_ear_safety(&self) {
+        self.0.ear.resume.store(true, Ordering::Release);
+        self.0.ear.tripped.store(false, Ordering::Release);
+        self.0.wake.store(true, Ordering::Release);
     }
 
     /// False once the instance was destroyed.
@@ -663,9 +772,21 @@ impl InstanceHandle {
         if open {
             if self.0.editors.fetch_add(1, AcqRel) == 0 {
                 crate::watch::editor_open_changed(self, true);
+                // the data streams' buffers exist only while an editor is open
+                if let Some(hub) = self.0.params.stream_hub() {
+                    hub.editors_changed();
+                }
             }
-        } else if self.0.editors.try_update(AcqRel, Ordering::Acquire, |n| n.checked_sub(1)) == Ok(1) {
+        } else if self
+            .0
+            .editors
+            .try_update(AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
+            == Ok(1)
+        {
             crate::watch::editor_open_changed(self, false);
+            if let Some(hub) = self.0.params.stream_hub() {
+                hub.editors_changed();
+            }
         }
     }
 
@@ -688,7 +809,11 @@ impl InstanceHandle {
 
     /// The streams the plugin declared under `[streams]`: `(name, len, kind)`.
     pub fn streams(&self) -> Vec<(&'static str, usize, crate::stream::StreamKind)> {
-        self.0.params.stream_hub().map(|h| h.list()).unwrap_or_default()
+        self.0
+            .params
+            .stream_hub()
+            .map(|h| h.list())
+            .unwrap_or_default()
     }
 
     /// A reader of data stream `name` (the newest values the audio thread wrote while an
@@ -712,13 +837,22 @@ impl InstanceHandle {
 
     /// The value attached with [`attach`](Self::attach), if any.
     pub fn shared<T: Any + Send + Sync>(&self) -> Option<Arc<T>> {
-        lock(&self.0.shared).get(&std::any::TypeId::of::<T>()).cloned()?.downcast::<T>().ok()
+        lock(&self.0.shared)
+            .get(&std::any::TypeId::of::<T>())
+            .cloned()?
+            .downcast::<T>()
+            .ok()
     }
 
     /// A number that grows whenever the instance's identity, track or store
     /// changes, or it is destroyed: cheap to poll from an editor.
     pub fn revision(&self) -> u64 {
         self.0.revision.load(Ordering::Acquire)
+    }
+
+    /// Changes when a host state load replaces the store, independent of local edits.
+    pub fn restore_revision(&self) -> u64 {
+        self.0.restores.load(Ordering::Acquire)
     }
 
     /// The instance's typed parameters, if it is an instance of `P`.
@@ -743,7 +877,11 @@ impl InstanceHandle {
 
     /// The plain value of the parameter at `index`; lock-free, any thread. `None` out of range.
     pub fn value_at(&self, index: usize) -> Option<f64> {
-        (index < self.0.params.infos().len()).then(|| self.0.pending_value(index).unwrap_or_else(|| self.0.params.cell(index).get()))
+        (index < self.0.params.infos().len()).then(|| {
+            self.0
+                .pending_value(index)
+                .unwrap_or_else(|| self.0.params.cell(index).get())
+        })
     }
 
     /// The value of the parameter at `index` as 0..1; lock-free, any thread.
@@ -754,13 +892,20 @@ impl InstanceHandle {
 
     /// The plain value (e.g. dB) of parameter `key`; lock-free, any thread.
     pub fn value(&self, key: &str) -> Option<f64> {
-        self.index(key).map(|i| self.0.pending_value(i).unwrap_or_else(|| self.0.params.cell(i).get()))
+        self.index(key).map(|i| {
+            self.0
+                .pending_value(i)
+                .unwrap_or_else(|| self.0.params.cell(i).get())
+        })
     }
 
     /// The value of parameter `key` as 0..1; lock-free, any thread.
     pub fn normalized(&self, key: &str) -> Option<f64> {
         self.index(key).map(|i| {
-            let plain = self.0.pending_value(i).unwrap_or_else(|| self.0.params.cell(i).get());
+            let plain = self
+                .0
+                .pending_value(i)
+                .unwrap_or_else(|| self.0.params.cell(i).get());
             normalize_or(&self.0.params.infos()[i], plain, 0.0)
         })
     }
@@ -792,14 +937,77 @@ impl InstanceHandle {
         // Values waiting to be applied count as a move for editors (`pending_value`).
         self.0.params.changes().bump();
         self.0.params_moved();
-        self.0.main_requests.fetch_or(crate::abi::REQUEST_VALUES, Ordering::Release);
+        self.0
+            .main_requests
+            .fetch_or(crate::abi::REQUEST_VALUES, Ordering::Release);
+        self.0.changed();
+        self.0.wake();
+    }
+
+    /// (2.2) This instance's own name for the parameter at `index` (position in the project
+    /// file), or `None` for the project file's; `hidden` keeps it out of the host's parameter
+    /// lists (it is still saved and automatable). For plugins whose parameters stand for
+    /// something only known at run time, such as a plugin hosting another one: declare slots
+    /// (`[params.slot] repeat = N`) and name them here. The host is told on its main thread
+    /// (VST3 `restartComponent(kParamTitlesChanged)`, CLAP `rescan(INFO | TEXT)`); several
+    /// changes in a row are told once. Shims without the `ferritron.param-labels.v1` extension,
+    /// process isolation and WebAssembly isolation keep the project file's names. Any thread
+    /// except the audio thread.
+    pub fn set_param_label(&self, index: usize, name: Option<&str>, hidden: bool) {
+        if index >= self.0.params.infos().len() {
+            return;
+        }
+        {
+            let mut labels = lock(&self.0.labels);
+            let before = (
+                labels.names.get(&index).cloned(),
+                labels.hidden.contains(&index),
+            );
+            match name {
+                Some(n) => labels.names.insert(index, n.to_string()),
+                None => labels.names.remove(&index),
+            };
+            if hidden {
+                labels.hidden.insert(index);
+            } else {
+                labels.hidden.remove(&index);
+            }
+            if before == (name.map(str::to_string), hidden) {
+                return;
+            }
+        }
+        self.labels_changed();
+    }
+
+    /// (2.2) The name set with [`set_param_label`](Self::set_param_label), if any.
+    pub fn param_label(&self, index: usize) -> Option<String> {
+        lock(&self.0.labels).names.get(&index).cloned()
+    }
+
+    /// (2.2) This instance's own text for parameter values (`f(index, plain)`; `None` from it
+    /// uses the project file's text), or `None` to stop. The host is told as by
+    /// [`set_param_label`](Self::set_param_label). Called on the host's main thread; keep it quick.
+    pub fn set_param_text(&self, f: Option<ParamTextFn>) {
+        lock(&self.0.labels).text = f;
+        self.labels_changed();
+    }
+
+    /// (2.2) Tells the host again that names or texts changed (for a text function whose answers
+    /// changed).
+    pub fn labels_changed(&self) {
+        self.0
+            .main_requests
+            .fetch_or(crate::abi::REQUEST_LABELS, Ordering::Release);
         self.0.changed();
         self.0.wake();
     }
 
     /// Like [`load_values`](Self::load_values) with parameter keys.
     pub fn load_values_by_key(&self, values: &[(&str, f64)]) {
-        let pairs: Vec<(usize, f64)> = values.iter().filter_map(|&(key, v)| Some((self.index(key)?, v))).collect();
+        let pairs: Vec<(usize, f64)> = values
+            .iter()
+            .filter_map(|&(key, v)| Some((self.index(key)?, v)))
+            .collect();
         self.load_values(&pairs);
     }
 
@@ -826,7 +1034,11 @@ impl InstanceHandle {
     /// Like [`set`](Self::set), with a value from 0 to 1.
     pub fn set_normalized(&self, key: &str, normalized: f64) {
         if let Some(i) = self.index(key) {
-            let plain = denormalize_or(&self.0.params.infos()[i], normalized, self.0.params.cell(i).get());
+            let plain = denormalize_or(
+                &self.0.params.infos()[i],
+                normalized,
+                self.0.params.cell(i).get(),
+            );
             self.set(key, plain);
         }
     }
@@ -901,7 +1113,9 @@ impl InstanceHandle {
         if !self.0.notifications.push(code) {
             return false;
         }
-        self.0.main_requests.fetch_or(crate::abi::REQUEST_NOTIFY, Ordering::Release);
+        self.0
+            .main_requests
+            .fetch_or(crate::abi::REQUEST_NOTIFY, Ordering::Release);
         crate::pump::wake();
         true
     }
@@ -938,7 +1152,9 @@ impl InstanceHandle {
         if let Some(mut handler) = handler {
             for &code in &codes[..n] {
                 // A handler that panics is dropped (not put back), and the rest of the codes are not delivered.
-                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(code, self))).is_err() {
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(code, self)))
+                    .is_err()
+                {
                     return;
                 }
             }
@@ -956,7 +1172,9 @@ impl InstanceHandle {
         let handler = lock(&self.0.handler).take();
         if let Some(mut handler) = handler {
             // A handler that panics is dropped (not put back).
-            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(message, self))).is_err() {
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(message, self)))
+                .is_err()
+            {
                 return;
             }
             let mut slot = lock(&self.0.handler);
@@ -977,7 +1195,11 @@ impl InstanceHandle {
     /// not link the editor to its instance (editor in its own process).
     #[doc(hidden)]
     pub fn for_shim_ctx(ctx: *mut c_void) -> Option<Self> {
-        lock(&SHIM_CTX).iter().find(|(c, _)| *c == ctx as usize).and_then(|(_, w)| w.upgrade()).map(Self)
+        lock(&SHIM_CTX)
+            .iter()
+            .find(|(c, _)| *c == ctx as usize)
+            .and_then(|(_, w)| w.upgrade())
+            .map(Self)
     }
 }
 
@@ -1037,13 +1259,22 @@ pub fn instances_of(plugin_id: &str) -> Vec<InstanceHandle> {
 
 /// Every live instance (any plugin), in creation order.
 pub(crate) fn all_live() -> Vec<InstanceHandle> {
-    lock(&REGISTRY).iter().filter_map(Weak::upgrade).filter(|l| l.alive.load(Ordering::Acquire)).map(InstanceHandle).collect()
+    lock(&REGISTRY)
+        .iter()
+        .filter_map(Weak::upgrade)
+        .filter(|l| l.alive.load(Ordering::Acquire))
+        .map(InstanceHandle)
+        .collect()
 }
 
 /// Milliseconds since the first call, never 0.
 pub(crate) fn clock_ms() -> u64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64
+        + 1
 }
 
 /// A shim that has not polled for this long is taken as one that never polls
@@ -1056,7 +1287,11 @@ pub(crate) fn activity_total() -> u64 {
     lock(&REGISTRY)
         .iter()
         .filter_map(Weak::upgrade)
-        .map(|l| l.blocks.load(Ordering::SeqCst).wrapping_add(l.params_epoch()))
+        .map(|l| {
+            l.blocks
+                .load(Ordering::SeqCst)
+                .wrapping_add(l.params_epoch())
+        })
         .fold(0, u64::wrapping_add)
 }
 
@@ -1068,12 +1303,17 @@ pub(crate) fn notify_pass() -> bool {
     let mut waiting = false;
     let links: Vec<Arc<Link>> = lock(&REGISTRY).iter().filter_map(Weak::upgrade).collect();
     for link in links {
-        if !link.alive.load(Ordering::Acquire) || link.polls_on_demand.load(Ordering::Relaxed) || link.polled.load(Ordering::Acquire) || link.main_requests.load(Ordering::Acquire) & crate::abi::REQUEST_NOTIFY == 0 {
+        if !link.alive.load(Ordering::Acquire)
+            || link.polls_on_demand.load(Ordering::Relaxed)
+            || link.polled.load(Ordering::Acquire)
+            || link.main_requests.load(Ordering::Acquire) & crate::abi::REQUEST_NOTIFY == 0
+        {
             continue;
         }
         let polled = link.last_poll.load(Ordering::Acquire);
         if now.saturating_sub(polled) > POLL_GRACE_MS {
-            link.main_requests.fetch_and(!crate::abi::REQUEST_NOTIFY, Ordering::AcqRel);
+            link.main_requests
+                .fetch_and(!crate::abi::REQUEST_NOTIFY, Ordering::AcqRel);
             InstanceHandle(link).deliver_notifications();
         } else {
             waiting = true;
@@ -1109,28 +1349,34 @@ pub(crate) fn write_store(out: &mut Vec<u8>, store: &BTreeMap<String, Vec<u8>>) 
 
 /// Reads a store block written by [`write_store`]; empty if there is none
 /// or it is damaged.
+#[cfg(any(test, fuzzing))]
 pub(crate) fn read_store(data: &[u8]) -> BTreeMap<String, Vec<u8>> {
+    parse_store(data).unwrap_or_default()
+}
+
+pub(crate) fn parse_store(data: &[u8]) -> Option<BTreeMap<String, Vec<u8>>> {
+    fn take<'a>(input: &mut &'a [u8], len: usize) -> Option<&'a [u8]> {
+        let (bytes, rest) = input.split_at_checked(len)?;
+        *input = rest;
+        Some(bytes)
+    }
+
+    fn length(input: &mut &[u8]) -> Option<usize> {
+        Some(u32::from_le_bytes(take(input, 4)?.try_into().ok()?) as usize)
+    }
+
     let mut store = BTreeMap::new();
-    if data.len() < 8 || data[..4] != STORE_MAGIC {
-        return store;
+    if data.is_empty() {
+        return Some(store);
     }
-    let mut at = 4;
-    let take_u32 = |at: &mut usize| -> Option<u32> {
-        let bytes = data.get(*at..*at + 4)?;
-        *at += 4;
-        Some(u32::from_le_bytes(bytes.try_into().ok()?))
-    };
-    let Some(count) = take_u32(&mut at) else { return store };
-    for _ in 0..count {
-        let Some(len) = take_u32(&mut at) else { return BTreeMap::new() };
-        let Some(key) = data.get(at..at + len as usize).and_then(|k| std::str::from_utf8(k).ok()) else { return BTreeMap::new() };
-        at += len as usize;
-        let Some(len) = take_u32(&mut at) else { return BTreeMap::new() };
-        let Some(value) = data.get(at..at + len as usize) else { return BTreeMap::new() };
-        at += len as usize;
-        store.insert(key.to_string(), value.to_vec());
+    let mut input = data.strip_prefix(&STORE_MAGIC)?;
+    for _ in 0..length(&mut input)? {
+        let len = length(&mut input)?;
+        let key = std::str::from_utf8(take(&mut input, len)?).ok()?;
+        let len = length(&mut input)?;
+        store.insert(key.to_owned(), take(&mut input, len)?.to_vec());
     }
-    store
+    Some(store)
 }
 
 #[cfg(test)]

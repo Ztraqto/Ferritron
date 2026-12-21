@@ -48,7 +48,12 @@ pub struct Display {
 
 impl Display {
     const fn of(kind: DisplayKind) -> Display {
-        Display { kind, digits: 0, inf_at: f64::NAN, template: "" }
+        Display {
+            kind,
+            digits: 0,
+            inf_at: f64::NAN,
+            template: "",
+        }
     }
     pub const fn db() -> Display {
         Display::of(DisplayKind::Db)
@@ -69,7 +74,12 @@ impl Display {
         Display::of(DisplayKind::Ratio)
     }
     pub const fn template(template: &'static str) -> Display {
-        Display { kind: DisplayKind::Template, digits: 0, inf_at: f64::NAN, template }
+        Display {
+            kind: DisplayKind::Template,
+            digits: 0,
+            inf_at: f64::NAN,
+            template,
+        }
     }
     pub const fn with_digits(mut self, digits: u8) -> Display {
         self.digits = digits;
@@ -87,13 +97,21 @@ impl Display {
     }
 
     fn write(&self, v: f64, out: &mut dyn Write) -> std::fmt::Result {
-        let digits = if self.digits == 0 { 6 } else { self.digits as usize };
+        let digits = if self.digits == 0 {
+            6
+        } else {
+            self.digits as usize
+        };
         match self.kind {
             DisplayKind::Db => {
                 if !self.inf_at.is_nan() && v <= self.inf_at {
                     return out.write_str("-INF dB");
                 }
-                let decimals = if self.digits == 0 { 1 } else { self.digits as usize };
+                let decimals = if self.digits == 0 {
+                    1
+                } else {
+                    self.digits as usize
+                };
                 write!(out, "{v:.decimals$} dB")
             }
             DisplayKind::Hz => {
@@ -124,7 +142,9 @@ impl Display {
                 out.write_char('x')
             }
             DisplayKind::Note => {
-                const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+                const NAMES: [&str; 12] = [
+                    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+                ];
                 let nearest = v.round();
                 let cents = ((v - nearest) * 100.0).round() as i32;
                 let n = nearest as i64;
@@ -197,12 +217,20 @@ fn significant(v: f64, digits: usize, out: &mut dyn Write) -> std::fmt::Result {
     if !v.is_finite() {
         return write!(out, "{v}");
     }
-    let magnitude = if v == 0.0 { 0 } else { v.abs().log10().floor() as i64 + 1 };
+    let magnitude = if v == 0.0 {
+        0
+    } else {
+        v.abs().log10().floor() as i64 + 1
+    };
     let decimals = (digits as i64 - magnitude).clamp(0, 12) as usize;
     let mut buf = StackText::default();
     write!(buf, "{v:.decimals$}")?;
     let s = buf.as_str();
-    let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { s };
+    let s = if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        s
+    };
     // "-0" is just "0"
     out.write_str(if s == "-0" { "0" } else { s })
 }
@@ -215,7 +243,10 @@ struct StackText {
 
 impl Default for StackText {
     fn default() -> Self {
-        StackText { bytes: [0; 40], len: 0 }
+        StackText {
+            bytes: [0; 40],
+            len: 0,
+        }
     }
 }
 
@@ -300,7 +331,10 @@ fn parse_note(text: &str) -> Option<f64> {
     let rest: String = chars.collect();
     let rest = rest.trim();
     // octave: an optional '-' and digits
-    let end = rest.char_indices().find(|(i, c)| !(c.is_ascii_digit() || (*i == 0 && *c == '-'))).map_or(rest.len(), |(i, _)| i);
+    let end = rest
+        .char_indices()
+        .find(|(i, c)| !(c.is_ascii_digit() || (*i == 0 && *c == '-')))
+        .map_or(rest.len(), |(i, _)| i);
     let octave: i64 = rest[..end].parse().ok()?;
     let cents_text = rest[end..].trim();
     let cents = if cents_text.is_empty() {
@@ -375,7 +409,9 @@ fn template_parts(template: &str) -> Option<Vec<Part<'_>>> {
 }
 
 fn write_template(template: &str, v: f64, out: &mut dyn Write) -> std::fmt::Result {
-    let Some(parts) = template_parts(template) else { return write!(out, "{v}") };
+    let Some(parts) = template_parts(template) else {
+        return write!(out, "{v}");
+    };
     for p in parts {
         match p {
             Part::Text(t) => out.write_str(t)?,
@@ -408,7 +444,17 @@ fn parse_template(template: &str, text: &str) -> Option<f64> {
     }
     let (v, suffix) = split_number(rest)?;
     let suffix = suffix.trim();
-    let allowed = parts.iter().rev().find_map(|p| if let Part::Text(t) = p { Some(t.trim()) } else { None }).unwrap_or("");
+    let allowed = parts
+        .iter()
+        .rev()
+        .find_map(|p| {
+            if let Part::Text(t) = p {
+                Some(t.trim())
+            } else {
+                None
+            }
+        })
+        .unwrap_or("");
     (suffix.is_empty() || suffix.eq_ignore_ascii_case(allowed)).then_some(v)
 }
 
@@ -440,7 +486,11 @@ mod tests {
         assert_eq!(show(d, -6.0), "-6.0 dB");
         assert_eq!(show(d, 0.0), "0.0 dB");
         assert_eq!(show(d, -60.0), "-INF dB");
-        assert_eq!(show(Display::db(), -60.0), "-60.0 dB", "no floor unless asked");
+        assert_eq!(
+            show(Display::db(), -60.0),
+            "-60.0 dB",
+            "no floor unless asked"
+        );
         assert_eq!(show(Display::db().with_digits(2), 3.456), "3.46 dB");
         assert_eq!(value(d, "-6"), Some(-6.0));
         assert_eq!(value(d, "-6.5 dB"), Some(-6.5));
@@ -456,12 +506,24 @@ mod tests {
         assert_eq!(show(d, 20.5), "20.5 Hz");
         assert_eq!(show(d, 999.0), "999 Hz");
         assert_eq!(show(d, 1000.0), "1 kHz");
-        assert_eq!(show(d, 999.999_999_9), "1 kHz", "a value a hair under 1000 (a normalized round trip) shows as 1 kHz");
+        assert_eq!(
+            show(d, 999.999_999_9),
+            "1 kHz",
+            "a value a hair under 1000 (a normalized round trip) shows as 1 kHz"
+        );
         assert_eq!(show(d, 1250.0), "1.25 kHz");
         assert_eq!(show(d, 20000.0), "20 kHz");
         assert_eq!(show(d, 12345.678), "12.3457 kHz");
         assert_eq!(show(d.with_digits(3), 12345.678), "12.3 kHz");
-        for (text, hz) in [("1k", 1000.0), ("2k", 2000.0), ("1.5kHz", 1500.0), ("1.5 KHZ", 1500.0), ("440", 440.0), ("440 Hz", 440.0), ("0.5k", 500.0)] {
+        for (text, hz) in [
+            ("1k", 1000.0),
+            ("2k", 2000.0),
+            ("1.5kHz", 1500.0),
+            ("1.5 KHZ", 1500.0),
+            ("440", 440.0),
+            ("440 Hz", 440.0),
+            ("0.5k", 500.0),
+        ] {
             assert_eq!(value(d, text), Some(hz), "{text}");
         }
         assert_eq!(value(d, "k"), None);
@@ -503,7 +565,17 @@ mod tests {
         assert_eq!(show(d, 70.0 - 0.2), "A#4-20");
         assert_eq!(show(d, 12.0), "C0");
         assert_eq!(show(d, 0.0), "C-1");
-        for (text, v) in [("C4", 60.0), ("A4", 69.0), ("c#3+13", 49.13), ("A#5 + 20", 82.2), ("Db3", 49.0), ("Bb2 - 5", 45.95), ("E-1", 4.0), ("60", 60.0), ("69.5", 69.5)] {
+        for (text, v) in [
+            ("C4", 60.0),
+            ("A4", 69.0),
+            ("c#3+13", 49.13),
+            ("A#5 + 20", 82.2),
+            ("Db3", 49.0),
+            ("Bb2 - 5", 45.95),
+            ("E-1", 4.0),
+            ("60", 60.0),
+            ("69.5", 69.5),
+        ] {
             let got = value(d, text).unwrap_or(f64::NAN);
             assert!((got - v).abs() < 1e-9, "{text}: {got} vs {v}");
         }
@@ -533,8 +605,15 @@ mod tests {
         let pc = Display::template("%d%%");
         assert_eq!(show(pc, 50.0), "50%");
         assert_eq!(value(pc, "50%"), Some(50.0));
-        assert!(template_is_valid("%.1f dB") && template_is_valid("%d") && template_is_valid("x%%y %f"));
-        assert!(!template_is_valid("no number") && !template_is_valid("%.f") && !template_is_valid("%d %d") && !template_is_valid("%s"));
+        assert!(
+            template_is_valid("%.1f dB") && template_is_valid("%d") && template_is_valid("x%%y %f")
+        );
+        assert!(
+            !template_is_valid("no number")
+                && !template_is_valid("%.f")
+                && !template_is_valid("%d %d")
+                && !template_is_valid("%s")
+        );
     }
 
     #[test]

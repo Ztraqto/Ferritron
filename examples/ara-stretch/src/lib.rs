@@ -25,6 +25,9 @@ impl AraRender for Stretch {
 #[cfg(test)]
 #[test]
 fn loads_state_saved_by_1_4_0() {
-    let n = ferritron::testing::check_fixture::<Stretch>(include_str!("../../../tests/fixtures/1.4.0/ara-stretch.json")).unwrap_or_else(|e| panic!("{e}"));
+    let n = ferritron::testing::check_fixture::<Stretch>(include_str!(
+        "../../../tests/fixtures/1.4.0/ara-stretch.json"
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
     assert!(n > 0);
 }

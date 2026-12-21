@@ -62,9 +62,14 @@ impl Shared {
             midi_out: Ring::new(MIDI_OUT_MESSAGES),
         });
         // Editors find their instance through this pointer (the view host's ctx).
-        let host2 = unsafe { (api.get_extension)(EXT_HOST2.as_ptr()) } as *const ferritron_core::abi::HostApi2;
+        let host2 = unsafe { (api.get_extension)(EXT_HOST2.as_ptr()) }
+            as *const ferritron_core::abi::HostApi2;
         if let Some(host2) = unsafe { host2.as_ref() } {
-            let callbacks = ferritron_core::instance::HostCallbacks2 { ctx: shared.ctx(), edit: None, request_process: None };
+            let callbacks = ferritron_core::instance::HostCallbacks2 {
+                ctx: shared.ctx(),
+                edit: None,
+                request_process: None,
+            };
             unsafe { (host2.attach)(instance, &callbacks) };
         }
         if let Some(state) = state_path(api).and_then(|p| std::fs::read(p).ok()) {
@@ -84,10 +89,19 @@ impl Shared {
 
     /// A MIDI message from any thread; notes on and off are kept.
     pub fn midi(&self, bytes: &[u8]) {
-        let [status, key, velocity, ..] = *bytes else { return };
+        let [status, key, velocity, ..] = *bytes else {
+            return;
+        };
         // The conversion every shim uses; only notes are kept here.
-        let Some(event) = Event::from_midi(0, [status, key, velocity]).filter(|e| e.kind != ferritron_core::abi::EVENT_MIDI) else { return };
-        let mut notes = self.notes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(event) = Event::from_midi(0, [status, key, velocity])
+            .filter(|e| e.kind != ferritron_core::abi::EVENT_MIDI)
+        else {
+            return;
+        };
+        let mut notes = self
+            .notes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if notes.len() < MAX_NOTES {
             notes.push(event);
         }
@@ -107,7 +121,9 @@ impl Shared {
 
     /// Saves the plugin's state for the next start.
     pub fn save(&self) {
-        let Some(path) = state_path(self.api) else { return };
+        let Some(path) = state_path(self.api) else {
+            return;
+        };
         let size = unsafe { (self.api.save_state)(self.instance, std::ptr::null_mut(), 0) };
         let mut data = vec![0u8; size as usize];
         if unsafe { (self.api.save_state)(self.instance, data.as_mut_ptr(), size) } == size {
@@ -141,7 +157,9 @@ pub fn data_dir() -> Option<PathBuf> {
     } else if cfg!(any(target_os = "macos", target_os = "ios")) {
         env("HOME").map(|p| p.join("Library/Application Support/Ferritron"))
     } else {
-        env("XDG_DATA_HOME").or_else(|| env("HOME").map(|p| p.join(".local/share"))).map(|p| p.join("ferritron"))
+        env("XDG_DATA_HOME")
+            .or_else(|| env("HOME").map(|p| p.join(".local/share")))
+            .map(|p| p.join("ferritron"))
     }
 }
 
@@ -231,7 +249,14 @@ impl Renderer {
         let channels = [left.as_mut_ptr(), right.as_mut_ptr()];
         // Only notes here: the app's parameter changes go through `set_param`.
         let result = unsafe {
-            let mut d = ferritron_core::abi::ProcessData::new(channels.as_ptr(), 2, n as u32, self.events.as_ptr(), self.events.len() as u32, std::ptr::null());
+            let mut d = ferritron_core::abi::ProcessData::new(
+                channels.as_ptr(),
+                2,
+                n as u32,
+                self.events.as_ptr(),
+                self.events.len() as u32,
+                std::ptr::null(),
+            );
             d.out_events = self.out.as_mut_ptr();
             d.out_capacity = MAX_OUT as u32;
             (shared.api.process)(shared.instance, &d)
@@ -256,7 +281,14 @@ impl Renderer {
                 _ => continue,
             };
             // Data bytes are 7 bits; the status byte carries the channel.
-            let message = MidiMessage { len, bytes: [(midi.status & 0xf0) | (midi.channel & 0x0f), midi.data1 & 0x7f, midi.data2 & 0x7f] };
+            let message = MidiMessage {
+                len,
+                bytes: [
+                    (midi.status & 0xf0) | (midi.channel & 0x0f),
+                    midi.data1 & 0x7f,
+                    midi.data2 & 0x7f,
+                ],
+            };
             shared.midi_out.push(message);
         }
     }
@@ -274,11 +306,20 @@ unsafe impl<T: Send> Sync for Ring<T> {}
 
 impl<T: Copy + Default> Ring<T> {
     fn new(len: usize) -> Self {
-        Self { data: (0..len).map(|_| std::cell::UnsafeCell::new(T::default())).collect(), read: AtomicUsize::new(0), write: AtomicUsize::new(0) }
+        Self {
+            data: (0..len)
+                .map(|_| std::cell::UnsafeCell::new(T::default()))
+                .collect(),
+            read: AtomicUsize::new(0),
+            write: AtomicUsize::new(0),
+        }
     }
 
     fn push(&self, value: T) {
-        let (w, r) = (self.write.load(Ordering::Relaxed), self.read.load(Ordering::Acquire));
+        let (w, r) = (
+            self.write.load(Ordering::Relaxed),
+            self.read.load(Ordering::Acquire),
+        );
         let next = (w + 1) % self.data.len();
         if next == r {
             return; // full: the consumer stopped reading
@@ -288,12 +329,16 @@ impl<T: Copy + Default> Ring<T> {
     }
 
     pub(crate) fn pop(&self) -> Option<T> {
-        let (r, w) = (self.read.load(Ordering::Relaxed), self.write.load(Ordering::Acquire));
+        let (r, w) = (
+            self.read.load(Ordering::Relaxed),
+            self.write.load(Ordering::Acquire),
+        );
         if r == w {
             return None;
         }
         let frame = unsafe { *self.data[r].get() };
-        self.read.store((r + 1) % self.data.len(), Ordering::Release);
+        self.read
+            .store((r + 1) % self.data.len(), Ordering::Release);
         Some(frame)
     }
 }
@@ -319,6 +364,13 @@ pub mod view_host {
     pub unsafe extern "C" fn end(_ctx: *mut c_void, _id: u32) {}
 
     pub fn for_shared(s: &Shared) -> ferritron_core::abi::ViewHost {
-        ferritron_core::abi::ViewHost { ctx: s.ctx(), get_param: get, begin_edit: begin, perform_edit: perform, end_edit: end, request_resize: None }
+        ferritron_core::abi::ViewHost {
+            ctx: s.ctx(),
+            get_param: get,
+            begin_edit: begin,
+            perform_edit: perform,
+            end_edit: end,
+            request_resize: None,
+        }
     }
 }

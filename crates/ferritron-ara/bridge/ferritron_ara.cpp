@@ -57,10 +57,22 @@ public:
 
 	~AudioSource() override { joinAnalysis(); }
 
+	// New content: the samples are read again and the notes found again.
 	void updateCache() {
 		joinAnalysis(); // the analysis reads the old samples
 		_notesState = 0;
 		_notes.clear();
+		loadSamples();
+	}
+
+	// Reads the whole source into memory; the notes found so far stay (the content is the same).
+	// `swap` runs the step that makes the new samples visible (to keep renderers out of it).
+	void loadSamples() {
+		loadSamples([](auto set) { set(); });
+	}
+
+	template <typename Swap>
+	void loadSamples(Swap swap) {
 		const auto channels = static_cast<size_t>(getChannelCount());
 		const auto samples = static_cast<size_t>(getSampleCount());
 		std::shared_ptr<std::vector<float>> cache;
@@ -71,9 +83,11 @@ public:
 		} catch (const std::exception&) {
 			// Not enough memory for the whole file (or a size that does not fit): the source
 			// counts as empty, so its regions are silent. The host keeps running.
-			_cache = std::make_shared<std::vector<float>>();
-			_cachedChannels = channels;
-			_cachedSamples = 0;
+			swap([&] {
+				_cache = std::make_shared<std::vector<float>>();
+				_cachedChannels = channels;
+				_cachedSamples = 0;
+			});
 			return;
 		}
 		for (size_t c = 0; c < channels; ++c)
@@ -82,15 +96,23 @@ public:
 		ARA::PlugIn::HostAudioReader reader{this};
 		if (samples > 0)
 			reader.readAudioSamples(0, static_cast<ARA::ARASampleCount>(samples), pointers.data());
-		_cache = std::move(cache);
-		_cachedChannels = channels;
-		_cachedSamples = samples;
+		swap([&] {
+			_cache = std::move(cache);
+			_cachedChannels = channels;
+			_cachedSamples = samples;
+		});
 	}
 
 	void clearCache() {
 		joinAnalysis();
 		_notesState = 0;
 		_notes.clear();
+		releaseSamples();
+	}
+
+	// Frees the samples (the host no longer lets them be read) but keeps the notes. A running
+	// analysis keeps its own reference and finishes; renderers must be kept out by the caller.
+	void releaseSamples() {
 		_cache.reset();
 		_cachedChannels = _cachedSamples = 0;
 	}
@@ -214,11 +236,19 @@ public:
 
 protected:
 	void willBeginEditing() noexcept override {
+		_editing = true;
+		keepRenderersOut();
+	}
+	void didEndEditing() noexcept override {
+		_editing = false;
+		_renderersMayAccess.store(true, std::memory_order_release);
+	}
+
+	void keepRenderersOut() noexcept {
 		_renderersMayAccess.store(false, std::memory_order_release);
 		while (_renderersAccessing.load(std::memory_order_acquire) > 0)
 			std::this_thread::yield();
 	}
-	void didEndEditing() noexcept override { _renderersMayAccess.store(true, std::memory_order_release); }
 
 	// Ferritron keeps no per-object data in the document archive yet; the
 	// plugin's parameters travel with the format's own state.
@@ -249,9 +279,30 @@ protected:
 
 	void didEnableAudioSourceSamplesAccess(ARA::PlugIn::AudioSource* source, bool enable) noexcept override {
 		auto* s = static_cast<AudioSource*>(source);
-		if (enable && !s->cached())
-			s->updateCache();
-		if (enable && s->notesWanted())
+		if (!enable) {
+			// The whole file was kept as floats (about 115 MB for 5 minutes of 48 kHz stereo):
+			// free it until the host lets it be read again. Renderers skip a source without
+			// access, but one may be reading it right now, so they are kept out meanwhile.
+			if (s->cached()) {
+				if (!_editing)
+					keepRenderersOut();
+				s->releaseSamples();
+				if (!_editing)
+					_renderersMayAccess.store(true, std::memory_order_release);
+			}
+			return;
+		}
+		if (!s->cached()) {
+			// read first, then keep renderers out only while the new samples are put in place
+			s->loadSamples([this](auto set) {
+				if (!_editing)
+					keepRenderersOut();
+				set();
+				if (!_editing)
+					_renderersMayAccess.store(true, std::memory_order_release);
+			});
+		}
+		if (s->notesWanted())
 			startNotes(s);
 	}
 
@@ -309,6 +360,7 @@ private:
 
 	std::atomic<bool> _renderersMayAccess{true};
 	std::atomic<int> _renderersAccessing{0};
+	bool _editing = false; // main thread only
 };
 
 void PlaybackRenderer::render(float* const* output, ARA::ARAChannelCount channels, ARA::ARASamplePosition position,

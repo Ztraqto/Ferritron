@@ -280,13 +280,26 @@ mod backend {
             F32x4(o)
         }
         pub fn and(self, o: Self) -> Self {
-            Self([self.0[0] & o.0[0], self.0[1] & o.0[1], self.0[2] & o.0[2], self.0[3] & o.0[3]])
+            Self([
+                self.0[0] & o.0[0],
+                self.0[1] & o.0[1],
+                self.0[2] & o.0[2],
+                self.0[3] & o.0[3],
+            ])
         }
         pub fn or(self, o: Self) -> Self {
-            Self([self.0[0] | o.0[0], self.0[1] | o.0[1], self.0[2] | o.0[2], self.0[3] | o.0[3]])
+            Self([
+                self.0[0] | o.0[0],
+                self.0[1] | o.0[1],
+                self.0[2] | o.0[2],
+                self.0[3] | o.0[3],
+            ])
         }
         pub fn bitmask(self) -> u32 {
-            (self.0[0] as u32) | ((self.0[1] as u32) << 1) | ((self.0[2] as u32) << 2) | ((self.0[3] as u32) << 3)
+            (self.0[0] as u32)
+                | ((self.0[1] as u32) << 1)
+                | ((self.0[2] as u32) << 2)
+                | ((self.0[3] as u32) << 3)
         }
     }
 }
@@ -444,10 +457,18 @@ mod tests {
             assert_eq!((-x).lane(i), -a[i]);
             assert_eq!((x * 2.0).lane(i), a[i] * 2.0);
         }
-        assert_eq!(v([4.0, 9.0, 16.0, 0.0]).sqrt().to_array(), [2.0, 3.0, 4.0, 0.0]);
+        assert_eq!(
+            v([4.0, 9.0, 16.0, 0.0]).sqrt().to_array(),
+            [2.0, 3.0, 4.0, 0.0]
+        );
         assert_eq!(
             x.mul_add(y, y).to_array(),
-            [a[0] * b[0] + b[0], a[1] * b[1] + b[1], a[2] * b[2] + b[2], a[3] * b[3] + b[3]]
+            [
+                a[0] * b[0] + b[0],
+                a[1] * b[1] + b[1],
+                a[2] * b[2] + b[2],
+                a[3] * b[3] + b[3]
+            ]
         );
         let mut z = x;
         z += y;
@@ -470,7 +491,10 @@ mod tests {
         assert!(x.lt(y).any() && !x.lt(y).all());
         assert!(x.lt(F32x4::splat(9.0)).all());
         assert!(!x.gt(F32x4::splat(9.0)).any());
-        assert_eq!(x.masked(x.gt(F32x4::splat(2.5))).to_array(), [0.0, 0.0, 3.0, 4.0]);
+        assert_eq!(
+            x.masked(x.gt(F32x4::splat(2.5))).to_array(),
+            [0.0, 0.0, 3.0, 4.0]
+        );
     }
 
     #[test]

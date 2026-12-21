@@ -13,7 +13,10 @@ pub struct ParamWatch {
 impl ParamWatch {
     /// Starts from `values` (what the editor shows now).
     pub fn new(values: Vec<f64>) -> Self {
-        Self { last: values, epoch: None }
+        Self {
+            last: values,
+            epoch: None,
+        }
     }
 
     /// The values of the last check.
@@ -24,7 +27,12 @@ impl ParamWatch {
     /// Reads every value with `get(slot)` and calls `changed(slot, value)` for those
     /// that differ from the last check. Returns whether any did. `epoch` is the
     /// instance's epoch, read **before** the values (None when unknown: always read).
-    pub fn check(&mut self, epoch: Option<u64>, mut get: impl FnMut(usize) -> f64, mut changed: impl FnMut(usize, f64)) -> bool {
+    pub fn check(
+        &mut self,
+        epoch: Option<u64>,
+        mut get: impl FnMut(usize) -> f64,
+        mut changed: impl FnMut(usize, f64),
+    ) -> bool {
         if epoch.is_some() && epoch == self.epoch {
             return false;
         }

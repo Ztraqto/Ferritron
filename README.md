@@ -15,6 +15,23 @@ Rust で書かれた、シンプルで速く、拡張しやすいオーディオ
 > clap-validator（失敗 0）に合格しています。設計とロードマップは
 > [docs/architecture.md](docs/architecture.md) を参照してください。
 
+## 2.5.0 Alpha 8 の新機能
+
+2.1.0 Alpha 6 からの新機能です（2.2.0 Alpha 7 は単独では公開していないため、ここに含めています）。破壊的変更はありません。
+詳しくは [CHANGELOG.md](CHANGELOG.md) の「2.5.0 Alpha 8」と「2.2.0 Alpha 7」を参照してください。
+
+| 機能 | 内容 | 使い方・詳細 | 状況 |
+|---|---|---|---|
+| ZKR のエディタ | FNG の後継の描画ライブラリ ZKR で、画面を `.zkr` ファイルに書いてエディタを作れます。パラメータ、オートメーション、DPI、GPU / CPU の描画、外部 3D、`.zkr` をその場で反映する Development Mode | `[view] editor = "ZkrAdapter<Editor>"`、[docs/zkr.md](docs/zkr.md) | 2.5.0 Alpha 8 |
+| 外部ウィンドウ | エディタとは別のウィンドウをいくつでも開けます。枠あり・枠なし、最小・最大の大きさ、常に手前、吸着（ウィンドウ同士、エディタ、画面の端）、モニタごとの DPI | `Ui::open_window`、[docs/external-windows.md](docs/external-windows.md)、`examples/gpu-windows` | 2.5.0 Alpha 8。Windows はテスト済み、macOS は型確認のみ |
+| 入力デバイスを自分で開くプラグイン | スタンドアロンが既定の入力を開かなくなります | `Process::OWNS_INPUT` | 2.5.0 Alpha 8 |
+| FNG のメモリ削減 | 1800×1050 のエディタで CPU 描画 105 → 約 16 MB、GPU 描画 397 → 約 146 MB | 変更不要 | 2.2.0 Alpha 7 |
+| ベイク | 動かない部分を 1 回だけ描いて残し、毎フレームは動く部分だけを描きます | `FngEditor::draw_still` | 2.2.0 Alpha 7 |
+| エディタ以外のメモリ削減 | Web エディタの先行起動は 5 分使われなければ終了。ARA、AI Access、データストリームなども使わないメモリを解放 | 変更不要（`[view] preload = false` で先行起動なし） | 2.2.0 Alpha 7 |
+| ファイルの出し入れ | エディタに落としたファイルを受け取り、エディタからファイルをドラッグして出せます | `Input::FilesDropped`、`Ui::drag_files` | 2.2.0 Alpha 7（Windows） |
+| ほかのプラグインを読み込むプラグイン向け | インストゥルメントのサイドチェーン入力、インスタンスごとのパラメーター名 | `[audio] sidechain`、`InstanceHandle::set_param_label` | 2.2.0 Alpha 7 |
+| Ear Safety | 出力が短期ラウドネスで 0 LUFS を超えたとき、または数値でないサンプルのとき、5 ms で無音にします | `set_ear_safety(true)`（既定はオフ） | 2.2.0 Alpha 7 |
+
 ## 対応表
 
 | | Windows（x64） | macOS | Linux（x64） | iPhone / iPad | Android | Web |

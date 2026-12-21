@@ -34,7 +34,14 @@ fn shadow_x(x: f32, y: f32, sigma: f32, corner: f32, hx: f32, hy: f32) -> f32 {
 
 /// Coverage of the Gaussian-blurred rounded rectangle at point `(px, py)` relative to its
 /// center (`hx`, `hy` are the half extents).
-pub(crate) fn blurred_round_rect(px: f32, py: f32, hx: f32, hy: f32, corner: f32, sigma: f32) -> f32 {
+pub(crate) fn blurred_round_rect(
+    px: f32,
+    py: f32,
+    hx: f32,
+    hy: f32,
+    corner: f32,
+    sigma: f32,
+) -> f32 {
     let corner = corner.min(hx).min(hy).max(0.0);
     let low = py - hy;
     let high = py + hy;
@@ -74,7 +81,10 @@ mod tests {
             // a box 12 sigma tall and wide, sample deep inside it
             let h = 12.0 * sigma;
             let v = blurred_round_rect(0.0, 0.0, h, h, 0.0, sigma);
-            assert!((v - k).abs() < 1e-3, "sigma {sigma}: formula {v}, constant {k}");
+            assert!(
+                (v - k).abs() < 1e-3,
+                "sigma {sigma}: formula {v}, constant {k}"
+            );
         }
     }
 

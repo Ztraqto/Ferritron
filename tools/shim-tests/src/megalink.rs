@@ -76,13 +76,20 @@ impl CReader {
         let (ns, channel) = (CString::new(ns).unwrap(), CString::new(channel).unwrap());
         let mut err = 0;
         let ptr = call!(lang, join(ns.as_ptr(), channel.as_ptr(), &mut err));
-        if ptr.is_null() { Err(err) } else { Ok(CReader { ptr, lang }) }
+        if ptr.is_null() {
+            Err(err)
+        } else {
+            Ok(CReader { ptr, lang })
+        }
     }
 
     /// Ok(Some) a record, Ok(None) caught up, Err((code, needed)).
     fn read(&mut self, buf: &mut [u8]) -> Result<Option<CRecord>, (c_int, u32)> {
         let mut rec = CRecord::default();
-        match call!(self.lang, read(self.ptr, buf.as_mut_ptr(), buf.len(), &mut rec)) {
+        match call!(
+            self.lang,
+            read(self.ptr, buf.as_mut_ptr(), buf.len(), &mut rec)
+        ) {
             1 => Ok(Some(rec)),
             0 => Ok(None),
             e => Err((e, rec.len)),
@@ -111,7 +118,9 @@ fn unique(name: &str) -> String {
 }
 
 fn pattern(seq: u64, len: usize) -> Vec<u8> {
-    (0..len).map(|i| (seq as usize * 31 + i * 7) as u8).collect()
+    (0..len)
+        .map(|i| (seq as usize * 31 + i * 7) as u8)
+        .collect()
 }
 
 #[test]
@@ -137,7 +146,10 @@ fn a_channel_nobody_made_is_not_found_and_not_created() {
         let ns = unique(&format!("missing-{lang:?}"));
         assert_eq!(CReader::join(lang, &ns, "c").err(), Some(NOT_FOUND));
         // Joining from C must not have made it: Rust still finds no channel.
-        assert_eq!(MegaLink::join(&ns, "c").err().map(|e| e.kind()), Some(std::io::ErrorKind::NotFound));
+        assert_eq!(
+            MegaLink::join(&ns, "c").err().map(|e| e.kind()),
+            Some(std::io::ErrorKind::NotFound)
+        );
     }
 }
 
@@ -152,7 +164,11 @@ fn records_from_the_rust_writer_arrive_in_order_with_tag_time_and_bytes() {
         assert_eq!(call!(lang, capacity(r.ptr)), 131_072);
         assert_eq!(r.max_record(), link.max_record());
         let mut buf = vec![0u8; r.max_record()];
-        assert_eq!(r.read(&mut buf), Ok(None), "starts at the next record written");
+        assert_eq!(
+            r.read(&mut buf),
+            Ok(None),
+            "starts at the next record written"
+        );
         let left = [0.5f32, -0.25, 1.0];
         let right = [0.0f32, 0.75, -1.0];
         let before = now_ns();
@@ -164,7 +180,10 @@ fn records_from_the_rust_writer_arrive_in_order_with_tag_time_and_bytes() {
         assert_eq!(&buf[..12], as_bytes(&left));
         assert_eq!(&buf[12..24], as_bytes(&right));
         let rec = r.read(&mut buf).unwrap().unwrap();
-        assert_eq!((rec.tag, rec.time_ns, rec.seq, &buf[..rec.len as usize]), (8, 123, 2, &b"hello"[..]));
+        assert_eq!(
+            (rec.tag, rec.time_ns, rec.seq, &buf[..rec.len as usize]),
+            (8, 123, 2, &b"hello"[..])
+        );
         assert_eq!(r.read(&mut buf), Ok(None));
         assert_eq!((r.lost_records(), r.lost_bytes()), (0, 0));
     }
@@ -255,7 +274,12 @@ fn a_c_reader_never_sees_a_torn_record() {
         while !done.load(std::sync::atomic::Ordering::Acquire) || call!(lang, pending(r.ptr)) > 0 {
             if let Ok(Some(rec)) = r.read(&mut buf) {
                 assert_eq!(rec.tag as u64, rec.seq);
-                assert_eq!(&buf[..rec.len as usize], &pattern(rec.seq, rec.len as usize)[..], "{lang:?}: record {} was torn", rec.seq);
+                assert_eq!(
+                    &buf[..rec.len as usize],
+                    &pattern(rec.seq, rec.len as usize)[..],
+                    "{lang:?}: record {} was torn",
+                    rec.seq
+                );
                 read += 1;
             }
         }
@@ -275,7 +299,10 @@ fn the_writer_sees_the_c_reader_and_the_c_reader_sees_the_writer() {
         assert_eq!(call!(lang, has_writer(r.ptr, second)), 0);
         let writer = link.writer().unwrap();
         assert_eq!(call!(lang, has_writer(r.ptr, second)), 1);
-        assert!(writer.has_reader(Duration::from_secs(1)), "joining counts as looking");
+        assert!(
+            writer.has_reader(Duration::from_secs(1)),
+            "joining counts as looking"
+        );
         assert_eq!(call!(lang, wait(r.ptr, 5)), 0);
         writer.write(0, &[]);
         assert_eq!(call!(lang, wait(r.ptr, 5)), 1);
@@ -287,7 +314,9 @@ fn the_writer_sees_the_c_reader_and_the_c_reader_sees_the_writer() {
 /// Child side of `records_cross_process_boundaries` (does nothing unless started by it).
 #[test]
 fn child_writer() {
-    let Ok(namespace) = std::env::var("FERRITRON_MEGALINK_C_CHILD") else { return };
+    let Ok(namespace) = std::env::var("FERRITRON_MEGALINK_C_CHILD") else {
+        return;
+    };
     let link = MegaLink::open(&namespace, "x", 1 << 16).unwrap();
     let writer = link.writer().unwrap();
     for seq in 0..2_000u64 {
@@ -323,6 +352,9 @@ fn records_cross_process_boundaries() {
         }
         let _ = child.kill();
         let _ = child.wait();
-        assert_eq!(seen, 50, "{lang:?}: records from the other process did not arrive");
+        assert_eq!(
+            seen, 50,
+            "{lang:?}: records from the other process did not arrive"
+        );
     }
 }

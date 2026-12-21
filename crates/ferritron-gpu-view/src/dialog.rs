@@ -24,20 +24,35 @@ pub struct FileDialog {
 
 impl FileDialog {
     pub fn open(title: &str) -> Self {
-        Self { title: title.to_string(), ..Default::default() }
+        Self {
+            title: title.to_string(),
+            ..Default::default()
+        }
     }
 
     pub fn save(title: &str, name: &str) -> Self {
-        Self { title: title.to_string(), name: name.to_string(), save: true, ..Default::default() }
+        Self {
+            title: title.to_string(),
+            name: name.to_string(),
+            save: true,
+            ..Default::default()
+        }
     }
 
     /// Choose a folder (an existing one, or one made in the dialog). Windows and macOS.
     pub fn folder(title: &str) -> Self {
-        Self { title: title.to_string(), folder: true, ..Default::default() }
+        Self {
+            title: title.to_string(),
+            folder: true,
+            ..Default::default()
+        }
     }
 
     pub fn filter(mut self, name: &str, extensions: &[&str]) -> Self {
-        self.filters.push((name.to_string(), extensions.iter().map(|e| e.to_string()).collect()));
+        self.filters.push((
+            name.to_string(),
+            extensions.iter().map(|e| e.to_string()).collect(),
+        ));
         self
     }
 }
@@ -50,12 +65,18 @@ impl FileRequest {
     /// The answer once the dialog closed: `Some(Some(path))`, or `Some(None)` when cancelled.
     /// Each answer is taken once.
     pub fn take(&self) -> Option<Option<PathBuf>> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     }
 
     /// The dialog has not answered yet (or its answer was taken).
     pub fn pending(&self) -> bool {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_none()
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_none()
     }
 }
 
@@ -70,11 +91,22 @@ pub(crate) fn ask(dialog: FileDialog, done: impl FnOnce() + Send + 'static) -> F
             Some(a) => (a != "cancel").then(|| PathBuf::from(a)),
             None => platform::ask(&dialog),
         };
-        *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(path);
+        *slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(path);
         done();
     };
-    if std::thread::Builder::new().name(ferritron_core::util::thread_name("ferritron-file-dialog", "fr-d")).spawn(run).is_err() {
-        *out.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(None);
+    if std::thread::Builder::new()
+        .name(ferritron_core::util::thread_name(
+            "ferritron-file-dialog",
+            "fr-d",
+        ))
+        .spawn(run)
+        .is_err()
+    {
+        *out.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(None);
     }
     out
 }
@@ -84,7 +116,14 @@ pub(crate) fn ask(dialog: FileDialog, done: impl FnOnce() + Send + 'static) -> F
 fn filter_list(filters: &[(String, Vec<String>)]) -> Vec<u16> {
     let mut text = String::new();
     for (label, exts) in filters {
-        let pattern = if exts.is_empty() { "*.*".to_string() } else { exts.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";") };
+        let pattern = if exts.is_empty() {
+            "*.*".to_string()
+        } else {
+            exts.iter()
+                .map(|e| format!("*.{e}"))
+                .collect::<Vec<_>>()
+                .join(";")
+        };
         text.push_str(&format!("{label} ({pattern})\0{pattern}\0"));
     }
     if filters.is_empty() {
@@ -174,8 +213,19 @@ mod platform {
             file_title: std::ptr::null_mut(),
             max_file_title: 0,
             initial_dir: std::ptr::null(),
-            title: if d.title.is_empty() { std::ptr::null() } else { title.as_ptr() },
-            flags: OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | if d.save { OFN_OVERWRITEPROMPT } else { OFN_FILEMUSTEXIST },
+            title: if d.title.is_empty() {
+                std::ptr::null()
+            } else {
+                title.as_ptr()
+            },
+            flags: OFN_EXPLORER
+                | OFN_PATHMUSTEXIST
+                | OFN_NOCHANGEDIR
+                | if d.save {
+                    OFN_OVERWRITEPROMPT
+                } else {
+                    OFN_FILEMUSTEXIST
+                },
             file_offset: 0,
             file_extension: 0,
             default_ext: ext.as_ref().map_or(std::ptr::null(), |e| e.as_ptr()),
@@ -186,7 +236,13 @@ mod platform {
             reserved: 0,
             flags_ex: 0,
         };
-        let ok = unsafe { if d.save { GetSaveFileNameW(&mut ofn) } else { GetOpenFileNameW(&mut ofn) } };
+        let ok = unsafe {
+            if d.save {
+                GetSaveFileNameW(&mut ofn)
+            } else {
+                GetOpenFileNameW(&mut ofn)
+            }
+        };
         if ok == 0 {
             return None;
         }
@@ -204,8 +260,18 @@ mod platform {
         #[repr(C)]
         struct Guid(u32, u16, u16, [u8; 8]);
 
-        const CLSID_FILE_OPEN_DIALOG: Guid = Guid(0xdc1c_5a9c, 0xe88a, 0x4dde, [0xa5, 0xa1, 0x60, 0xf8, 0x2a, 0x20, 0xae, 0xf7]);
-        const IID_IFILE_OPEN_DIALOG: Guid = Guid(0xd57c_7288, 0xd4ad, 0x4768, [0xbe, 0x02, 0x9d, 0x96, 0x95, 0x32, 0xd9, 0x60]);
+        const CLSID_FILE_OPEN_DIALOG: Guid = Guid(
+            0xdc1c_5a9c,
+            0xe88a,
+            0x4dde,
+            [0xa5, 0xa1, 0x60, 0xf8, 0x2a, 0x20, 0xae, 0xf7],
+        );
+        const IID_IFILE_OPEN_DIALOG: Guid = Guid(
+            0xd57c_7288,
+            0xd4ad,
+            0x4768,
+            [0xbe, 0x02, 0x9d, 0x96, 0x95, 0x32, 0xd9, 0x60],
+        );
         const COINIT_APARTMENTTHREADED: u32 = 0x2;
         const CLSCTX_INPROC_SERVER: u32 = 0x1;
         const FOS_NOCHANGEDIR: u32 = 0x8;
@@ -226,7 +292,13 @@ mod platform {
         unsafe extern "system" {
             fn CoInitializeEx(reserved: *mut c_void, coinit: u32) -> i32;
             fn CoUninitialize();
-            fn CoCreateInstance(clsid: *const Guid, outer: *mut c_void, context: u32, iid: *const Guid, out: *mut *mut c_void) -> i32;
+            fn CoCreateInstance(
+                clsid: *const Guid,
+                outer: *mut c_void,
+                context: u32,
+                iid: *const Guid,
+                out: *mut *mut c_void,
+            ) -> i32;
             fn CoTaskMemFree(p: *mut c_void);
         }
 
@@ -247,7 +319,15 @@ mod platform {
             // A thread of its own (see `ask` above): COM is this thread's to set up.
             let init = unsafe { CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED) };
             let mut dialog: *mut c_void = std::ptr::null_mut();
-            let created = unsafe { CoCreateInstance(&CLSID_FILE_OPEN_DIALOG, std::ptr::null_mut(), CLSCTX_INPROC_SERVER, &IID_IFILE_OPEN_DIALOG, &mut dialog) };
+            let created = unsafe {
+                CoCreateInstance(
+                    &CLSID_FILE_OPEN_DIALOG,
+                    std::ptr::null_mut(),
+                    CLSCTX_INPROC_SERVER,
+                    &IID_IFILE_OPEN_DIALOG,
+                    &mut dialog,
+                )
+            };
             let answer = if created >= 0 && !dialog.is_null() {
                 let answer = show(dialog, d);
                 unsafe { method::<Release>(dialog, RELEASE)(dialog) };
@@ -265,25 +345,45 @@ mod platform {
         fn show(dialog: *mut c_void, d: &FileDialog) -> Option<PathBuf> {
             unsafe {
                 let mut options = 0u32;
-                method::<unsafe extern "system" fn(*mut c_void, *mut u32) -> i32>(dialog, GET_OPTIONS)(dialog, &mut options);
+                method::<unsafe extern "system" fn(*mut c_void, *mut u32) -> i32>(
+                    dialog,
+                    GET_OPTIONS,
+                )(dialog, &mut options);
                 let options = options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR;
-                if method::<unsafe extern "system" fn(*mut c_void, u32) -> i32>(dialog, SET_OPTIONS)(dialog, options) < 0 {
+                if method::<unsafe extern "system" fn(*mut c_void, u32) -> i32>(dialog, SET_OPTIONS)(
+                    dialog, options,
+                ) < 0
+                {
                     return None;
                 }
                 let title = wide(&d.title);
                 if !d.title.is_empty() {
-                    method::<unsafe extern "system" fn(*mut c_void, *const u16) -> i32>(dialog, SET_TITLE)(dialog, title.as_ptr());
+                    method::<unsafe extern "system" fn(*mut c_void, *const u16) -> i32>(
+                        dialog, SET_TITLE,
+                    )(dialog, title.as_ptr());
                 }
                 // The host's window, which has the editor in it (as for the file dialogs).
-                if method::<unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32>(dialog, SHOW)(dialog, GetForegroundWindow()) < 0 {
+                if method::<unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32>(
+                    dialog, SHOW,
+                )(dialog, GetForegroundWindow())
+                    < 0
+                {
                     return None; // cancelled (or failed)
                 }
                 let mut item: *mut c_void = std::ptr::null_mut();
-                if method::<unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32>(dialog, GET_RESULT)(dialog, &mut item) < 0 || item.is_null() {
+                if method::<unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32>(
+                    dialog, GET_RESULT,
+                )(dialog, &mut item)
+                    < 0
+                    || item.is_null()
+                {
                     return None;
                 }
                 let mut name: *mut u16 = std::ptr::null_mut();
-                let got = method::<unsafe extern "system" fn(*mut c_void, u32, *mut *mut u16) -> i32>(item, GET_DISPLAY_NAME)(item, SIGDN_FILESYSPATH, &mut name);
+                let got = method::<unsafe extern "system" fn(*mut c_void, u32, *mut *mut u16) -> i32>(
+                    item,
+                    GET_DISPLAY_NAME,
+                )(item, SIGDN_FILESYSPATH, &mut name);
                 method::<Release>(item, RELEASE)(item);
                 if got < 0 || name.is_null() {
                     return None;
@@ -292,7 +392,9 @@ mod platform {
                 while *name.add(len) != 0 {
                     len += 1;
                 }
-                let path = PathBuf::from(String::from_utf16_lossy(std::slice::from_raw_parts(name, len)));
+                let path = PathBuf::from(String::from_utf16_lossy(std::slice::from_raw_parts(
+                    name, len,
+                )));
                 CoTaskMemFree(name as *mut c_void);
                 Some(path)
             }
@@ -312,7 +414,11 @@ mod platform {
     unsafe extern "C" {
         /// The main queue (`dispatch_get_main_queue()` is this object's address).
         static _dispatch_main_q: u8;
-        fn dispatch_sync_f(queue: *const c_void, context: *mut c_void, work: extern "C" fn(*mut c_void));
+        fn dispatch_sync_f(
+            queue: *const c_void,
+            context: *mut c_void,
+            work: extern "C" fn(*mut c_void),
+        );
         fn pthread_main_np() -> i32;
     }
 
@@ -327,7 +433,10 @@ mod platform {
 
     /// Shows the panel on the main thread (AppKit's panels run only there) and waits for it.
     pub fn ask(d: &FileDialog) -> Option<PathBuf> {
-        let mut job = Job { dialog: d, answer: None };
+        let mut job = Job {
+            dialog: d,
+            answer: None,
+        };
         let context = &mut job as *mut Job as *mut c_void;
         if unsafe { pthread_main_np() } != 0 {
             run(context);
@@ -340,7 +449,9 @@ mod platform {
 
     fn ns_string(s: &str) -> *mut AnyObject {
         let c = CString::new(s.replace('\0', "")).unwrap_or_default();
-        unsafe { msg_send![AnyClass::get(c"NSString").expect("Foundation"), stringWithUTF8String: c.as_ptr()] }
+        unsafe {
+            msg_send![AnyClass::get(c"NSString").expect("Foundation"), stringWithUTF8String: c.as_ptr()]
+        }
     }
 
     extern "C" fn run(context: *mut c_void) {
@@ -350,7 +461,11 @@ mod platform {
             autoreleasepool(|_| unsafe {
                 let save = d.save && !d.folder;
                 let class = AnyClass::get(if save { c"NSSavePanel" } else { c"NSOpenPanel" })?;
-                let panel: *mut AnyObject = if save { msg_send![class, savePanel] } else { msg_send![class, openPanel] };
+                let panel: *mut AnyObject = if save {
+                    msg_send![class, savePanel]
+                } else {
+                    msg_send![class, openPanel]
+                };
                 let panel = panel.as_ref()?;
                 if !d.title.is_empty() {
                     let _: () = msg_send![panel, setTitle: ns_string(&d.title)];
@@ -388,7 +503,8 @@ mod platform {
                 let path: *mut AnyObject = msg_send![url, path];
                 let path = path.as_ref()?;
                 let utf8: *const std::ffi::c_char = msg_send![path, UTF8String];
-                (!utf8.is_null()).then(|| PathBuf::from(CStr::from_ptr(utf8).to_string_lossy().into_owned()))
+                (!utf8.is_null())
+                    .then(|| PathBuf::from(CStr::from_ptr(utf8).to_string_lossy().into_owned()))
             })
         }));
         job.answer = answer.ok().flatten();
@@ -460,7 +576,10 @@ mod tests {
         let chosen = chosen.expect("OK answers the folder shown");
         assert!(chosen.is_dir(), "{chosen:?}");
         let cancel = answer(2, "Ferritron folder test Cancel");
-        assert_eq!(platform::ask(&FileDialog::folder("Ferritron folder test Cancel")), None);
+        assert_eq!(
+            platform::ask(&FileDialog::folder("Ferritron folder test Cancel")),
+            None
+        );
         assert!(cancel.join().unwrap());
     }
 

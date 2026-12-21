@@ -9,8 +9,8 @@
 //! and the latency of one bank.
 
 use crate::{Biquad, Convolver, CpuIirBank, IirBank, Lane, Mode, RealtimeIirBank};
-use ferritron_vulkan::{ModalLane, PersistentModalBank, TensorMixer};
 use ferritron_graph::{Device, Measured, Node, NodeSetup, Policy, choose_keyed, config_key};
+use ferritron_vulkan::{ModalLane, PersistentModalBank, TensorMixer};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -86,7 +86,12 @@ impl IirNode {
     /// (no measuring then). The placement is remembered for this
     /// configuration in the process, so a second bank of the same size is
     /// placed without measuring.
-    fn build(stages: &[&[Lane]], setup: &NodeSetup, low_latency: bool, fixed: Option<Device>) -> Result<Self, String> {
+    fn build(
+        stages: &[&[Lane]],
+        setup: &NodeSetup,
+        low_latency: bool,
+        fixed: Option<Device>,
+    ) -> Result<Self, String> {
         let cpu = CpuIirBank::chain(stages, setup.max_block)?;
         let (inputs, outputs) = (cpu.inputs(), cpu.outputs());
         let node = |bank| Self {
@@ -122,12 +127,25 @@ impl IirNode {
         }
         // A persistent kernel is chosen by its own call only, so it is not remembered.
         let lanes: u64 = stages.iter().map(|s| s.len() as u64).sum();
-        let key = (!low_latency).then(|| config_key(&[IIR_KEY, stages.len() as u64, lanes, setup.max_block as u64, setup.policy as u64, setup.offline as u64]));
-        let (mut chosen, measured) = choose_keyed(key, fixed, candidates, setup).expect("the CPU candidate is always there");
+        let key = (!low_latency).then(|| {
+            config_key(&[
+                IIR_KEY,
+                stages.len() as u64,
+                lanes,
+                setup.max_block as u64,
+                setup.policy as u64,
+                setup.offline as u64,
+            ])
+        });
+        let (mut chosen, measured) =
+            choose_keyed(key, fixed, candidates, setup).expect("the CPU candidate is always there");
         // The CPU covers late GPU blocks only if it can afford a block: at
         // most half the real-time budget, or the fallback itself would glitch.
         let budget = setup.max_block as f64 / setup.sample_rate * 1e6;
-        let cpu = measured.iter().find(|m| m.device == Device::Cpu).map_or(f64::INFINITY, |m| m.micros);
+        let cpu = measured
+            .iter()
+            .find(|m| m.device == Device::Cpu)
+            .map_or(f64::INFINITY, |m| m.micros);
         if let Bank::Gpu(bank) = &mut chosen.bank {
             bank.set_fallback(cpu <= budget / 2.0);
             // Measuring queued blocks faster than real time: let the GPU
@@ -177,9 +195,15 @@ impl IirNode {
         if !self.lost() {
             return;
         }
-        let Bank::Persistent(_) = &self.bank else { return };
-        let Some(placeholder) = self.cpu_twin() else { return };
-        let Bank::Persistent(old) = std::mem::replace(&mut self.bank, placeholder.bank) else { return };
+        let Bank::Persistent(_) = &self.bank else {
+            return;
+        };
+        let Some(placeholder) = self.cpu_twin() else {
+            return;
+        };
+        let Bank::Persistent(old) = std::mem::replace(&mut self.bank, placeholder.bank) else {
+            return;
+        };
         if let Ok(fresh) = (*old).revive() {
             self.bank = Bank::Persistent(Box::new(fresh));
         }
@@ -275,7 +299,10 @@ impl Node for IirNode {
     /// A real-time GPU bank whose context is lost, or a persistent kernel whose device is lost.
     fn lost(&self) -> bool {
         match &self.bank {
-            Bank::Gpu(_) => self.gpu_lost.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed)),
+            Bank::Gpu(_) => self
+                .gpu_lost
+                .as_ref()
+                .is_some_and(|flag| flag.load(Ordering::Relaxed)),
             Bank::Persistent(bank) => bank.lost(),
             Bank::Cpu(_) | Bank::GpuOffline(_) => false,
         }
@@ -286,7 +313,9 @@ impl Node for IirNode {
         if !self.lost() {
             return false;
         }
-        let Some(mut other) = self.fallback.take() else { return false };
+        let Some(mut other) = self.fallback.take() else {
+            return false;
+        };
         std::mem::swap(self, &mut *other);
         self.fallback = Some(other);
         true
@@ -299,8 +328,15 @@ impl Node for IirNode {
         if let Some(parked) = self.fallback.as_mut() {
             parked.rebuild_lost();
         }
-        if self.device() == Device::Cpu && self.fallback.as_ref().is_some_and(|f| f.device() == Device::Gpu && !f.lost()) {
-            let Some(mut other) = self.fallback.take() else { return };
+        if self.device() == Device::Cpu
+            && self
+                .fallback
+                .as_ref()
+                .is_some_and(|f| f.device() == Device::Gpu && !f.lost())
+        {
+            let Some(mut other) = self.fallback.take() else {
+                return;
+            };
             std::mem::swap(self, &mut *other);
             self.fallback = Some(other);
             self.reset();
@@ -337,10 +373,20 @@ impl Node for IirNode {
         if next.setup != self.setup {
             return None;
         }
-        let stages: Vec<&[Lane]> = self.stages.iter().chain(&next.stages).map(|s| &s[..]).collect();
+        let stages: Vec<&[Lane]> = self
+            .stages
+            .iter()
+            .chain(&next.stages)
+            .map(|s| &s[..])
+            .collect();
         let mut fused = IirNode::chain(&stages, &self.setup).ok()?;
         let lanes: usize = self.stages.iter().map(Vec::len).sum();
-        fused.members = self.members.iter().copied().chain(next.members.iter().map(|m| m + lanes)).collect();
+        fused.members = self
+            .members
+            .iter()
+            .copied()
+            .chain(next.members.iter().map(|m| m + lanes))
+            .collect();
         Some(Box::new(fused))
     }
 
@@ -362,7 +408,9 @@ impl Node for IirNode {
     fn set_placement(&mut self, device: Device) -> bool {
         let stages: Vec<Vec<Lane>> = self.stages.clone();
         let refs: Vec<&[Lane]> = stages.iter().map(|s| &s[..]).collect();
-        let Ok(mut fresh) = Self::build(&refs, &self.setup, false, Some(device)) else { return false };
+        let Ok(mut fresh) = Self::build(&refs, &self.setup, false, Some(device)) else {
+            return false;
+        };
         if fresh.device() != device {
             return false; // the policy does not allow it: the node stays as it was
         }
@@ -375,7 +423,12 @@ impl Node for IirNode {
 
 /// The persistent-kernel bank for `stages`, if they fit it: one stage of
 /// one-biquad lanes, at most 8 outputs, and a GPU with native Vulkan.
-fn persistent(stages: &[&[Lane]], inputs: usize, outputs: usize, setup: &NodeSetup) -> Option<PersistentModalBank> {
+fn persistent(
+    stages: &[&[Lane]],
+    inputs: usize,
+    outputs: usize,
+    setup: &NodeSetup,
+) -> Option<PersistentModalBank> {
     let [lanes] = stages else { return None };
     // Only on wgpu's own device: on a device of its own, a persistent
     // kernel would make wgpu's work wait for it.
@@ -389,11 +442,21 @@ fn persistent(stages: &[&[Lane]], inputs: usize, outputs: usize, setup: &NodeSet
         .iter()
         .map(|l| {
             let s = l.sections[0];
-            ModalLane { b0: s.b0, b1: s.b1, b2: s.b2, a1: s.a1, a2: s.a2, input: l.input as u32, output: l.output as u32, pad: 0 }
+            ModalLane {
+                b0: s.b0,
+                b1: s.b1,
+                b2: s.b2,
+                a1: s.a1,
+                a2: s.a2,
+                input: l.input as u32,
+                output: l.output as u32,
+                pad: 0,
+            }
         })
         .collect();
     // Half the block's real-time budget: the rest is the plugin's.
-    let budget = std::time::Duration::from_secs_f64(setup.max_block as f64 / setup.sample_rate / 2.0);
+    let budget =
+        std::time::Duration::from_secs_f64(setup.max_block as f64 / setup.sample_rate / 2.0);
     PersistentModalBank::new(&modal, inputs.max(1), outputs, setup.max_block, budget).ok()
 }
 
@@ -411,7 +474,9 @@ impl ConvolverNode {
             return Err("the GPU policy is off".into());
         }
         let mode = Mode::from_offline(setup.offline);
-        Ok(Self { convolver: Convolver::with_mode(ir, setup.max_block, mode)? })
+        Ok(Self {
+            convolver: Convolver::with_mode(ir, setup.max_block, mode)?,
+        })
     }
 
     pub fn convolver(&self) -> &Convolver {
@@ -474,7 +539,15 @@ impl MatrixMixerNode {
     }
 
     fn build(inputs: usize, outputs: usize, setup: &NodeSetup, fixed: Option<Device>) -> Self {
-        let node = |tensor| Self { inputs, outputs, weights: vec![0.0; inputs * outputs], tensor, measured: Vec::new(), setup: *setup, fallback: None };
+        let node = |tensor| Self {
+            inputs,
+            outputs,
+            weights: vec![0.0; inputs * outputs],
+            tensor,
+            measured: Vec::new(),
+            setup: *setup,
+            fallback: None,
+        };
         let mut candidates = vec![(Device::Cpu, node(None))];
         // Tensor cores wait for the GPU (tens of microseconds): no latency.
         if setup.policy != Policy::Off
@@ -483,11 +556,27 @@ impl MatrixMixerNode {
         {
             candidates.push((Device::Gpu, node(Some(tensor))));
         }
-        let key = config_key(&[MIXER_KEY, inputs as u64, outputs as u64, setup.max_block as u64, setup.policy as u64, setup.offline as u64]);
-        let (mut chosen, measured) = choose_keyed(Some(key), fixed, candidates, setup).expect("the CPU candidate is always there");
+        let key = config_key(&[
+            MIXER_KEY,
+            inputs as u64,
+            outputs as u64,
+            setup.max_block as u64,
+            setup.policy as u64,
+            setup.offline as u64,
+        ]);
+        let (mut chosen, measured) = choose_keyed(Some(key), fixed, candidates, setup)
+            .expect("the CPU candidate is always there");
         // A Tensor-core mixer keeps the CPU mixer beside it, for a lost device.
         if chosen.tensor.is_some() {
-            chosen.fallback = Some(Box::new(Self { inputs, outputs, weights: chosen.weights.clone(), tensor: None, measured: Vec::new(), setup: *setup, fallback: None }));
+            chosen.fallback = Some(Box::new(Self {
+                inputs,
+                outputs,
+                weights: chosen.weights.clone(),
+                tensor: None,
+                measured: Vec::new(),
+                setup: *setup,
+                fallback: None,
+            }));
         }
         chosen.measured = measured;
         chosen
@@ -512,7 +601,11 @@ impl MatrixMixerNode {
     }
 
     pub fn device(&self) -> Device {
-        if self.tensor.is_some() { Device::Gpu } else { Device::Cpu }
+        if self.tensor.is_some() {
+            Device::Gpu
+        } else {
+            Device::Cpu
+        }
     }
 
     pub fn measurements(&self) -> &[Measured] {
@@ -535,7 +628,9 @@ impl Node for MatrixMixerNode {
         if !self.lost() {
             return false;
         }
-        let Some(mut other) = self.fallback.take() else { return false };
+        let Some(mut other) = self.fallback.take() else {
+            return false;
+        };
         std::mem::swap(self, &mut *other);
         self.fallback = Some(other);
         true
@@ -548,10 +643,21 @@ impl Node for MatrixMixerNode {
         if let Some(parked) = self.fallback.as_mut()
             && let Some(tensor) = parked.tensor.take()
         {
-            parked.tensor = if tensor.lost() { tensor.revive().ok() } else { Some(tensor) };
+            parked.tensor = if tensor.lost() {
+                tensor.revive().ok()
+            } else {
+                Some(tensor)
+            };
         }
-        if self.tensor.is_none() && self.fallback.as_ref().is_some_and(|f| f.tensor.is_some() && !f.lost()) {
-            let Some(mut other) = self.fallback.take() else { return };
+        if self.tensor.is_none()
+            && self
+                .fallback
+                .as_ref()
+                .is_some_and(|f| f.tensor.is_some() && !f.lost())
+        {
+            let Some(mut other) = self.fallback.take() else {
+                return;
+            };
             std::mem::swap(self, &mut *other);
             self.fallback = Some(other);
         }
@@ -589,7 +695,10 @@ impl Node for MatrixMixerNode {
             out.fill(0.0);
             // Every weight, zero or not: the cost placement measures (with
             // all weights zero) is the cost of the mixer in use.
-            for (input, &w) in inputs.iter().zip(&self.weights[o * self.inputs..(o + 1) * self.inputs]) {
+            for (input, &w) in inputs
+                .iter()
+                .zip(&self.weights[o * self.inputs..(o + 1) * self.inputs])
+            {
                 for (y, &x) in out.iter_mut().zip(input.iter()) {
                     *y += w * x;
                 }
@@ -603,12 +712,21 @@ mod tests {
     use super::*;
 
     fn setup(policy: Policy, offline: bool, max_block: usize) -> NodeSetup {
-        NodeSetup { sample_rate: 48_000.0, max_block, offline, policy }
+        NodeSetup {
+            sample_rate: 48_000.0,
+            max_block,
+            offline,
+            policy,
+        }
     }
 
     fn resonators(count: usize) -> Vec<Lane> {
         (0..count)
-            .map(|i| Lane { input: 0, output: 0, sections: vec![Biquad::bandpass(100.0 + 3.0 * i as f64, 50.0, 48_000.0)] })
+            .map(|i| Lane {
+                input: 0,
+                output: 0,
+                sections: vec![Biquad::bandpass(100.0 + 3.0 * i as f64, 50.0, 48_000.0)],
+            })
             .collect()
     }
 
@@ -642,7 +760,16 @@ mod tests {
                 .iter()
                 .map(|l| {
                     let s = l.sections[0];
-                    ModalLane { b0: s.b0, b1: s.b1, b2: s.b2, a1: s.a1, a2: s.a2, input: l.input as u32, output: l.output as u32, pad: 0 }
+                    ModalLane {
+                        b0: s.b0,
+                        b1: s.b1,
+                        b2: s.b2,
+                        a1: s.a1,
+                        a2: s.a2,
+                        input: l.input as u32,
+                        output: l.output as u32,
+                        pad: 0,
+                    }
                 })
                 .collect();
             let budget = std::time::Duration::from_secs_f64(64.0 / 48_000.0 / 2.0);
@@ -671,7 +798,11 @@ mod tests {
 
         wgpu_hands_over_a_new_device();
         node.revive();
-        assert_eq!(node.device(), Device::Gpu, "built again, and back on the GPU");
+        assert_eq!(
+            node.device(),
+            Device::Gpu,
+            "built again, and back on the GPU"
+        );
         assert!(!node.lost(), "the new kernel is not on a lost device");
     }
 
@@ -684,7 +815,10 @@ mod tests {
         let (inputs, outputs, frames) = (256, 256, 512);
         let mut mixer = MatrixMixerNode::new(inputs, outputs, &setup(Policy::Max, false, frames));
         if mixer.device() != Device::Gpu {
-            return eprintln!("skipping: no Tensor cores here ({:?})", mixer.measurements());
+            return eprintln!(
+                "skipping: no Tensor cores here ({:?})",
+                mixer.measurements()
+            );
         }
         let mut cpu = MatrixMixerNode::new(inputs, outputs, &setup(Policy::Off, false, frames));
         for o in 0..outputs {
@@ -694,11 +828,20 @@ mod tests {
                 cpu.set_gain(o, i, g);
             }
         }
-        let input: Vec<Vec<f32>> = (0..inputs).map(|c| (0..frames).map(|f| ((f + c * 5) as f32 * 0.02).sin()).collect()).collect();
+        let input: Vec<Vec<f32>> = (0..inputs)
+            .map(|c| {
+                (0..frames)
+                    .map(|f| ((f + c * 5) as f32 * 0.02).sin())
+                    .collect()
+            })
+            .collect();
         let ins: Vec<&[f32]> = input.iter().map(|c| &c[..]).collect();
         let run = |node: &mut MatrixMixerNode| {
             let mut out = vec![vec![0.0f32; frames]; outputs];
-            node.process(&ins, &mut out.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>());
+            node.process(
+                &ins,
+                &mut out.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>(),
+            );
             out
         };
         let want = run(&mut cpu);
@@ -708,30 +851,63 @@ mod tests {
         assert!(mixer.lost(), "the mixer reports its lost device");
         assert!(mixer.fall_back(), "a lost mixer runs its CPU mixer");
         assert_eq!(mixer.device(), Device::Cpu);
-        assert!(run(&mut mixer) == want, "the CPU side answers exactly like a CPU-only mixer");
+        assert!(
+            run(&mut mixer) == want,
+            "the CPU side answers exactly like a CPU-only mixer"
+        );
 
         wgpu_hands_over_a_new_device();
         mixer.revive();
-        assert_eq!(mixer.device(), Device::Gpu, "built again, with its weights, back on the Tensor cores");
+        assert_eq!(
+            mixer.device(),
+            Device::Gpu,
+            "built again, with its weights, back on the Tensor cores"
+        );
         let back = run(&mut mixer);
-        let peak = want.iter().flatten().map(|v| v.abs()).fold(0.0f32, f32::max);
-        let worst = back.iter().flatten().zip(want.iter().flatten()).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-        assert!(peak > 0.1 && worst < 5e-3 * peak, "after revive: off by {worst} (peak {peak})");
+        let peak = want
+            .iter()
+            .flatten()
+            .map(|v| v.abs())
+            .fold(0.0f32, f32::max);
+        let worst = back
+            .iter()
+            .flatten()
+            .zip(want.iter().flatten())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            peak > 0.1 && worst < 5e-3 * peak,
+            "after revive: off by {worst} (peak {peak})"
+        );
     }
 
     #[test]
     fn small_banks_stay_on_the_cpu_and_large_ones_go_to_the_gpu() {
         let _serial = crate::serial();
         let small = IirNode::new(&resonators(4), &setup(Policy::Max, true, 256));
-        assert_eq!(small.device(), Device::Cpu, "4 filters: {:?}", small.measurements());
+        assert_eq!(
+            small.device(),
+            Device::Cpu,
+            "4 filters: {:?}",
+            small.measurements()
+        );
         let large = IirNode::new(&resonators(4000), &setup(Policy::Max, true, 4096));
         if large.measurements().len() < 2 {
             return eprintln!("skipping: no GPU");
         }
-        assert_eq!(large.device(), Device::Gpu, "4000 filters: {:?}", large.measurements());
+        assert_eq!(
+            large.device(),
+            Device::Gpu,
+            "4000 filters: {:?}",
+            large.measurements()
+        );
         let off = IirNode::new(&resonators(4000), &setup(Policy::Off, true, 4096));
         assert_eq!(off.device(), Device::Cpu);
-        assert_eq!(off.measurements().len(), 1, "no GPU candidate is even built");
+        assert_eq!(
+            off.measurements().len(),
+            1,
+            "no GPU candidate is even built"
+        );
     }
 
     #[test]
@@ -745,20 +921,44 @@ mod tests {
 
     /// Resonators (16 channels), then filters per channel, then a stereo
     /// mixdown, as three nodes; `size` lanes in each.
-    fn three_nodes_sized(setup: &NodeSetup, fusion: bool, size: usize) -> (ferritron_graph::Graph, [ferritron_graph::NodeId; 3]) {
+    fn three_nodes_sized(
+        setup: &NodeSetup,
+        fusion: bool,
+        size: usize,
+    ) -> (ferritron_graph::Graph, [ferritron_graph::NodeId; 3]) {
         use ferritron_graph::Graph;
         let rate = 48_000.0;
         let modes: Vec<Lane> = (0..size)
-            .map(|i| Lane { input: 0, output: i % 16, sections: vec![Biquad::bandpass(80.0 + 4.0 * (i % 2000) as f64, 150.0, rate)] })
+            .map(|i| Lane {
+                input: 0,
+                output: i % 16,
+                sections: vec![Biquad::bandpass(
+                    80.0 + 4.0 * (i % 2000) as f64,
+                    150.0,
+                    rate,
+                )],
+            })
             .collect();
         let eq: Vec<Lane> = (0..size.max(16))
-            .map(|i| Lane { input: i % 16, output: i % 16, sections: vec![Biquad::peaking(300.0 + i as f64, 1.0, 1.0, rate)] })
+            .map(|i| Lane {
+                input: i % 16,
+                output: i % 16,
+                sections: vec![Biquad::peaking(300.0 + i as f64, 1.0, 1.0, rate)],
+            })
             .collect();
         let mix: Vec<Lane> = (0..size.max(16))
-            .map(|i| Lane { input: i % 16, output: i % 2, sections: vec![Biquad::lowpass(8000.0 - i as f64, 0.7, rate)] })
+            .map(|i| Lane {
+                input: i % 16,
+                output: i % 2,
+                sections: vec![Biquad::lowpass(8000.0 - i as f64, 0.7, rate)],
+            })
             .collect();
         let mut g = Graph::new(1, 2);
-        let ids = [g.add(IirNode::new(&modes, setup)), g.add(IirNode::new(&eq, setup)), g.add(IirNode::new(&mix, setup))];
+        let ids = [
+            g.add(IirNode::new(&modes, setup)),
+            g.add(IirNode::new(&eq, setup)),
+            g.add(IirNode::new(&mix, setup)),
+        ];
         g.connect(Graph::INPUT, 0, ids[0], 0).unwrap();
         g.connect_all(ids[0], ids[1]).unwrap();
         g.connect_all(ids[1], ids[2]).unwrap();
@@ -768,13 +968,21 @@ mod tests {
         (g, ids)
     }
 
-    fn render(g: &mut ferritron_graph::Graph, ids: [ferritron_graph::NodeId; 3], blocks: usize) -> Vec<f32> {
+    fn render(
+        g: &mut ferritron_graph::Graph,
+        ids: [ferritron_graph::NodeId; 3],
+        blocks: usize,
+    ) -> Vec<f32> {
         let mut out = Vec::new();
         for block in 0..blocks {
             if block == 3 {
                 // Through the original ids: lane 2 of the EQ, lane 1 of the mixdown.
-                g.node_mut::<IirNode>(ids[1]).unwrap().set_lane(2, &[Biquad::peaking(3000.0, 2.0, -8.0, 48_000.0)]);
-                g.node_mut::<IirNode>(ids[2]).unwrap().set_lane(1, &[Biquad::lowpass(2000.0, 0.7, 48_000.0)]);
+                g.node_mut::<IirNode>(ids[1])
+                    .unwrap()
+                    .set_lane(2, &[Biquad::peaking(3000.0, 2.0, -8.0, 48_000.0)]);
+                g.node_mut::<IirNode>(ids[2])
+                    .unwrap()
+                    .set_lane(1, &[Biquad::lowpass(2000.0, 0.7, 48_000.0)]);
             }
             let mut input = vec![0.0f32; 256];
             if block % 4 == 0 {
@@ -800,8 +1008,15 @@ mod tests {
         let a = render(&mut fused, ids, 12);
         let b = render(&mut separate, separate_ids, 12);
         let peak = b.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
-        let worst = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
-        assert!(peak > 1e-3 && worst < 1e-4 * peak.max(1.0), "fused differs by {worst} (peak {peak})");
+        let worst = a
+            .iter()
+            .zip(&b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            peak > 1e-3 && worst < 1e-4 * peak.max(1.0),
+            "fused differs by {worst} (peak {peak})"
+        );
     }
 
     #[test]
@@ -810,17 +1025,31 @@ mod tests {
         // Every stage is heavy enough for the GPU on its own.
         let setup = setup(Policy::Max, false, 256);
         let (mut separate, ids) = three_nodes_sized(&setup, false, 2048);
-        if ids.iter().any(|&id| separate.node_mut::<IirNode>(id).unwrap().device() != Device::Gpu) {
+        if ids
+            .iter()
+            .any(|&id| separate.node_mut::<IirNode>(id).unwrap().device() != Device::Gpu)
+        {
             return eprintln!("skipping: not every bank runs on the GPU here");
         }
         // Separately, the banks' latencies add up (a stage that runs on a
         // persistent kernel adds none).
-        let each: u32 = ids.iter().map(|&id| separate.node_mut::<IirNode>(id).unwrap().latency()).sum();
+        let each: u32 = ids
+            .iter()
+            .map(|&id| separate.node_mut::<IirNode>(id).unwrap().latency())
+            .sum();
         assert!(each >= 512, "at least one bank has GPU latency");
-        assert_eq!(separate.latency(), each, "separately, each GPU bank adds its latency");
+        assert_eq!(
+            separate.latency(),
+            each,
+            "separately, each GPU bank adds its latency"
+        );
         let (fused, _) = three_nodes_sized(&setup, true, 2048);
         assert_eq!(fused.fused_nodes(), 2);
-        assert_eq!(fused.latency(), 512, "fused, the chain has the latency of one bank");
+        assert_eq!(
+            fused.latency(),
+            512,
+            "fused, the chain has the latency of one bank"
+        );
     }
 
     #[test]
@@ -835,7 +1064,10 @@ mod tests {
             return eprintln!("skipping: the bank does not run on the GPU here");
         }
         let mut small = small;
-        let mut batched = Batched::new(IirNode::new(&lanes, &setup(Policy::Max, true, batch)), batch);
+        let mut batched = Batched::new(
+            IirNode::new(&lanes, &setup(Policy::Max, true, batch)),
+            batch,
+        );
         assert_eq!(batched.inner().device(), Device::Gpu);
         let frames = 4 * batch;
         let mut input = vec![0.0f32; frames];
@@ -854,11 +1086,24 @@ mod tests {
         };
         let (want, slow) = run(&mut small);
         let (got, fast) = run(&mut batched);
-        eprintln!("offline, {} frames: blocks of {host_block} {slow:?}, batches of {batch} {fast:?}", frames);
+        eprintln!(
+            "offline, {} frames: blocks of {host_block} {slow:?}, batches of {batch} {fast:?}",
+            frames
+        );
         let peak = want.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
-        let worst = got[batch..].iter().zip(&want).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-        assert!(peak > 1e-3 && worst < 1e-4 * peak, "batched differs by {worst} (peak {peak})");
-        assert!(fast < slow, "one round trip per batch must beat one per block ({fast:?} vs {slow:?})");
+        let worst = got[batch..]
+            .iter()
+            .zip(&want)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            peak > 1e-3 && worst < 1e-4 * peak,
+            "batched differs by {worst} (peak {peak})"
+        );
+        assert!(
+            fast < slow,
+            "one round trip per batch must beat one per block ({fast:?} vs {slow:?})"
+        );
     }
 
     #[test]
@@ -871,13 +1116,19 @@ mod tests {
             return eprintln!("skipping: no persistent kernel here");
         }
         let second = IirNode::new_low_latency(&lanes, &setup);
-        assert!(!second.is_persistent(), "one persistent kernel per computer");
+        assert!(
+            !second.is_persistent(),
+            "one persistent kernel per computer"
+        );
         let plain = IirNode::new(&lanes, &setup);
         assert!(!plain.is_persistent(), "only new_low_latency considers it");
         drop(plain);
         drop(first);
         let third = IirNode::new_low_latency(&lanes, &setup);
-        assert!(third.is_persistent(), "free again once the first instance is gone");
+        assert!(
+            third.is_persistent(),
+            "free again once the first instance is gone"
+        );
     }
 
     #[test]
@@ -903,8 +1154,15 @@ mod tests {
             node.process(&[&input], &mut [&mut got]);
             cpu.process(&[&input], &mut [&mut want]);
             let peak = want.iter().map(|v| v.abs()).fold(1e-3f32, f32::max);
-            let worst = got.iter().zip(&want).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-            assert!(worst < 1e-3 * peak.max(1.0), "block {block}: off by {worst} (peak {peak})");
+            let worst = got
+                .iter()
+                .zip(&want)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            assert!(
+                worst < 1e-3 * peak.max(1.0),
+                "block {block}: off by {worst} (peak {peak})"
+            );
         }
         assert_eq!(node.missed_blocks(), 0);
     }
@@ -924,18 +1182,51 @@ mod tests {
                 cpu.set_gain(o, i, g);
             }
         }
-        let input: Vec<Vec<f32>> = (0..inputs).map(|c| (0..512).map(|f| ((f + c * 5) as f32 * 0.02).sin()).collect()).collect();
+        let input: Vec<Vec<f32>> = (0..inputs)
+            .map(|c| {
+                (0..512)
+                    .map(|f| ((f + c * 5) as f32 * 0.02).sin())
+                    .collect()
+            })
+            .collect();
         let ins: Vec<&[f32]> = input.iter().map(|c| &c[..]).collect();
-        let (mut got, mut want) = (vec![vec![0.0f32; 512]; outputs], vec![vec![0.0f32; 512]; outputs]);
-        mixer.process(&ins, &mut got.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>());
-        cpu.process(&ins, &mut want.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>());
-        let peak = want.iter().flatten().map(|v| v.abs()).fold(0.0f32, f32::max);
-        let worst = got.iter().flatten().zip(want.iter().flatten()).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-        assert!(peak > 0.1 && worst < 5e-3 * peak, "{:?}: off by {worst} (peak {peak})", mixer.device());
+        let (mut got, mut want) = (
+            vec![vec![0.0f32; 512]; outputs],
+            vec![vec![0.0f32; 512]; outputs],
+        );
+        mixer.process(
+            &ins,
+            &mut got.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>(),
+        );
+        cpu.process(
+            &ins,
+            &mut want.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>(),
+        );
+        let peak = want
+            .iter()
+            .flatten()
+            .map(|v| v.abs())
+            .fold(0.0f32, f32::max);
+        let worst = got
+            .iter()
+            .flatten()
+            .zip(want.iter().flatten())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            peak > 0.1 && worst < 5e-3 * peak,
+            "{:?}: off by {worst} (peak {peak})",
+            mixer.device()
+        );
         if mixer.measurements().len() < 2 {
             return eprintln!("skipping the placement check: no Tensor cores here");
         }
-        assert_eq!(mixer.device(), Device::Gpu, "256x256 channels: {:?}", mixer.measurements());
+        assert_eq!(
+            mixer.device(),
+            Device::Gpu,
+            "256x256 channels: {:?}",
+            mixer.measurements()
+        );
     }
 
     /// G4: a configuration keeps the placement it got (the same size is placed
@@ -951,7 +1242,10 @@ mod tests {
             return eprintln!("skipping: the bank does not run on the GPU here");
         }
         let second = IirNode::new(&lanes, &s);
-        assert!(second.measurements().iter().all(|m| m.micros.is_infinite()), "the remembered placement is used without measuring");
+        assert!(
+            second.measurements().iter().all(|m| m.micros.is_infinite()),
+            "the remembered placement is used without measuring"
+        );
         assert_eq!(second.device(), Device::Gpu);
         // Fix it on the CPU: the node is built again there, and plays what the CPU bank plays.
         assert!(first.set_placement(Device::Cpu));
@@ -964,8 +1258,15 @@ mod tests {
         first.process(&[&input], &mut [&mut got]);
         cpu.process(&[&input], &mut [&mut want]);
         let peak = want.iter().map(|v| v.abs()).fold(1e-3f32, f32::max);
-        let worst = got.iter().zip(&want).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-        assert!(worst < 1e-4 * peak, "fixed on the CPU: off by {worst} (peak {peak})");
+        let worst = got
+            .iter()
+            .zip(&want)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            worst < 1e-4 * peak,
+            "fixed on the CPU: off by {worst} (peak {peak})"
+        );
         // Policy::Off allows only the CPU: asking for the GPU is refused, and the node stays.
         let mut off = IirNode::new(&lanes, &setup(Policy::Off, true, 4096));
         assert!(!off.set_placement(Device::Gpu));
@@ -982,11 +1283,20 @@ mod tests {
         let mut cpu = CpuIirBank::new(&lanes, 4096);
         let mut want = vec![0.0f32; 4096];
         cpu.process(&[&input], &mut [&mut want]);
-        let Ok(mut gpu) = IirBank::new(&lanes, 4096) else { return eprintln!("skipping: no GPU") };
+        let Ok(mut gpu) = IirBank::new(&lanes, 4096) else {
+            return eprintln!("skipping: no GPU");
+        };
         let mut got = vec![0.0f32; 4096];
         gpu.process(&[&input], &mut [&mut got]);
         let peak = want.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
-        let worst = got.iter().zip(&want).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-        assert!(worst < 1e-4 * peak.max(1.0), "largest difference {worst} (peak {peak})");
+        let worst = got
+            .iter()
+            .zip(&want)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            worst < 1e-4 * peak.max(1.0),
+            "largest difference {worst} (peak {peak})"
+        );
     }
 }

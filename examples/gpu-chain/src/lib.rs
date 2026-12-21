@@ -18,16 +18,25 @@ const CHANNELS: usize = 2;
 struct Body;
 
 impl Module for Body {
-    fn build(&mut self, graph: &mut Graph, setup: &NodeSetup) -> Result<(NodeId, NodeId), GraphError> {
+    fn build(
+        &mut self,
+        graph: &mut Graph,
+        setup: &NodeSetup,
+    ) -> Result<(NodeId, NodeId), GraphError> {
         let lanes: Vec<Lane> = (0..1024)
             .map(|i| {
                 let freq = 90.0 * 1.0035f64.powi(i as i32);
                 let q = 60.0 + (i % 5) as f64 * 30.0;
-                let mut b = Biquad::bandpass(freq.min(setup.sample_rate * 0.45), q, setup.sample_rate);
+                let mut b =
+                    Biquad::bandpass(freq.min(setup.sample_rate * 0.45), q, setup.sample_rate);
                 // Quieter towards the top, so the body stays warm.
                 let gain = (0.02 / (1.0 + i as f64 / 256.0)) as f32;
                 (b.b0, b.b1, b.b2) = (b.b0 * gain, b.b1 * gain, b.b2 * gain);
-                Lane { input: i % CHANNELS, output: i % CHANNELS, sections: vec![b] }
+                Lane {
+                    input: i % CHANNELS,
+                    output: i % CHANNELS,
+                    sections: vec![b],
+                }
             })
             .collect();
         let id = graph.add(IirNode::new(&lanes, setup));
@@ -48,9 +57,18 @@ fn tone_sections(gain_db: f64, rate: f64) -> Vec<Biquad> {
 }
 
 impl Module for Tone {
-    fn build(&mut self, graph: &mut Graph, setup: &NodeSetup) -> Result<(NodeId, NodeId), GraphError> {
-        let lanes: Vec<Lane> =
-            (0..CHANNELS).map(|c| Lane { input: c, output: c, sections: tone_sections(0.0, setup.sample_rate) }).collect();
+    fn build(
+        &mut self,
+        graph: &mut Graph,
+        setup: &NodeSetup,
+    ) -> Result<(NodeId, NodeId), GraphError> {
+        let lanes: Vec<Lane> = (0..CHANNELS)
+            .map(|c| Lane {
+                input: c,
+                output: c,
+                sections: tone_sections(0.0, setup.sample_rate),
+            })
+            .collect();
         let id = graph.add(IirNode::new(&lanes, setup));
         Ok((id, id))
     }
@@ -80,8 +98,12 @@ struct GpuChain {
 impl GpuChain {
     /// Sets the tone module's EQ (through its own node id, also when fused).
     fn set_tone(&mut self, gain_db: f64) {
-        let (Some(graph), Some(&(tone, _))) = (self.graph.as_mut(), self.ends.get(1)) else { return };
-        let Some(node) = graph.node_mut::<IirNode>(tone) else { return };
+        let (Some(graph), Some(&(tone, _))) = (self.graph.as_mut(), self.ends.get(1)) else {
+            return;
+        };
+        let Some(node) = graph.node_mut::<IirNode>(tone) else {
+            return;
+        };
         let sections = tone_sections(gain_db, self.sample_rate);
         for c in 0..CHANNELS {
             node.set_lane(c, &sections);
@@ -101,7 +123,9 @@ impl Process for GpuChain {
         };
         self.sample_rate = setup.sample_rate;
         let (mut body, mut tone, mut level) = (Body, Tone, Level);
-        if let Ok((graph, ends)) = Graph::chain(CHANNELS, &mut [&mut body, &mut tone, &mut level], &node) {
+        if let Ok((graph, ends)) =
+            Graph::chain(CHANNELS, &mut [&mut body, &mut tone, &mut level], &node)
+        {
             self.graph = Some(graph);
             self.ends = ends;
         }
@@ -120,7 +144,9 @@ impl Process for GpuChain {
             self.set_tone(tone);
         }
         let volume = db_to_gain(ctx.params().volume.value());
-        let (Some(graph), Some(&(level, _))) = (self.graph.as_mut(), self.ends.get(2)) else { return };
+        let (Some(graph), Some(&(level, _))) = (self.graph.as_mut(), self.ends.get(2)) else {
+            return;
+        };
         if let Some(gain) = graph.node_mut::<Gain>(level) {
             gain.set(volume);
         }
@@ -133,10 +159,14 @@ impl Process for GpuChain {
             }
         }
         let ins: [&[f32]; CHANNELS] = std::array::from_fn(|c| &self.inputs[c][..n]);
-        let [left, right] = &mut self.outputs[..] else { return };
+        let [left, right] = &mut self.outputs[..] else {
+            return;
+        };
         graph.process(&ins, &mut [&mut left[..n], &mut right[..n]]);
         for ch in 0..channels {
-            ctx.io().channel_mut(ch).copy_from_slice(&self.outputs[ch][..n]);
+            ctx.io()
+                .channel_mut(ch)
+                .copy_from_slice(&self.outputs[ch][..n]);
         }
     }
 }
@@ -146,7 +176,12 @@ mod tests {
     use super::*;
 
     fn setup(offline: bool) -> NodeSetup {
-        NodeSetup { sample_rate: 48_000.0, max_block: 256, offline, policy: Policy::Max }
+        NodeSetup {
+            sample_rate: 48_000.0,
+            max_block: 256,
+            offline,
+            policy: Policy::Max,
+        }
     }
 
     /// The three modules in one graph, with or without fusion.
@@ -188,15 +223,25 @@ mod tests {
         assert_eq!(separate.fused_nodes(), 0);
         let (a, b) = (render(&mut fused), render(&mut separate));
         let peak = b.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
-        let worst = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
-        assert!(peak > 1e-4 && worst < 1e-4 * peak.max(1.0), "fused differs by {worst} (peak {peak})");
+        let worst = a
+            .iter()
+            .zip(&b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            peak > 1e-4 && worst < 1e-4 * peak.max(1.0),
+            "fused differs by {worst} (peak {peak})"
+        );
     }
 
     #[test]
     fn the_plugin_reports_the_latency_of_one_gpu_round_trip() {
         let h = ferritron::testing::Harness::<GpuChain>::new(48_000.0, 256);
         let latency = h.latency();
-        assert!(latency == 0 || latency == 512, "one GPU bank's latency at most, got {latency}");
+        assert!(
+            latency == 0 || latency == 512,
+            "one GPU bank's latency at most, got {latency}"
+        );
     }
 }
 
@@ -204,6 +249,9 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn loads_state_saved_by_1_4_0() {
-    let n = ferritron::testing::check_fixture::<GpuChain>(include_str!("../../../tests/fixtures/1.4.0/gpu-chain.json")).unwrap_or_else(|e| panic!("{e}"));
+    let n = ferritron::testing::check_fixture::<GpuChain>(include_str!(
+        "../../../tests/fixtures/1.4.0/gpu-chain.json"
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
     assert!(n > 0);
 }

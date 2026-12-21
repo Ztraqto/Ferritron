@@ -8,7 +8,15 @@ use std::process::Command;
 
 /// (shader, extra slangc arguments)
 const SHADERS: &[(&str, &[&str])] = &[
-    ("modal", &["-capability", "spvGroupNonUniform", "-capability", "spvGroupNonUniformArithmetic"]),
+    (
+        "modal",
+        &[
+            "-capability",
+            "spvGroupNonUniform",
+            "-capability",
+            "spvGroupNonUniformArithmetic",
+        ],
+    ),
     ("mixer", &["-capability", "spvCooperativeMatrixKHR"]),
 ];
 
@@ -17,9 +25,17 @@ fn slangc() -> Option<PathBuf> {
         return Some(PathBuf::from(path));
     }
     if let Some(dir) = std::env::var_os("SLANG_DIR") {
-        return Some(Path::new(&dir).join("bin").join(if cfg!(windows) { "slangc.exe" } else { "slangc" }));
+        return Some(Path::new(&dir).join("bin").join(if cfg!(windows) {
+            "slangc.exe"
+        } else {
+            "slangc"
+        }));
     }
-    Command::new("slangc").arg("-v").output().ok().map(|_| PathBuf::from("slangc"))
+    Command::new("slangc")
+        .arg("-v")
+        .output()
+        .ok()
+        .map(|_| PathBuf::from("slangc"))
 }
 
 fn main() {
@@ -37,7 +53,17 @@ fn main() {
         let compiled = slangc.as_ref().is_some_and(|slangc| {
             Command::new(slangc)
                 .arg(&source)
-                .args(["-target", "spirv", "-profile", "spirv_1_5", "-entry", "main", "-stage", "compute", "-o"])
+                .args([
+                    "-target",
+                    "spirv",
+                    "-profile",
+                    "spirv_1_5",
+                    "-entry",
+                    "main",
+                    "-stage",
+                    "compute",
+                    "-o",
+                ])
                 .arg(&target)
                 .args(*extra)
                 .output()
@@ -49,7 +75,12 @@ fn main() {
                 let _ = std::fs::copy(&target, &kept);
             }
         } else {
-            std::fs::copy(&kept, &target).unwrap_or_else(|e| panic!("{}: {e} (and Slang is not available to compile it)", kept.display()));
+            std::fs::copy(&kept, &target).unwrap_or_else(|e| {
+                panic!(
+                    "{}: {e} (and Slang is not available to compile it)",
+                    kept.display()
+                )
+            });
         }
     }
 }

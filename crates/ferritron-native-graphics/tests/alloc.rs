@@ -56,10 +56,35 @@ fn record(s: &mut Scene, star: &Path, layout: Option<&Layout>, img: ImageId) {
     }
     let pts: Vec<Point> = Vec::new();
     let _ = pts;
-    s.stroke_line(Point::new(0.0, 100.0), Point::new(200.0, 110.0), &Stroke::width(3.0).with_dash(Dash::new(6.0, 3.0)), Color::WHITE);
-    s.fill_path(star, FillRule::NonZero, Paint::Linear { start: Point::new(0.0, 0.0), end: Point::new(100.0, 100.0), stops: Stops::two(Color::WHITE, Color::hex(0x2ec4b6)) });
-    s.stroke_path(star, &Stroke::width(2.0).with_join(Join::Round), Color::hex(0xe71d36));
-    s.shadow(Rect::new(10.0, 120.0, 50.0, 30.0), 6.0, ShadowStyle { blur: 12.0, offset: Point::new(0.0, 3.0), color: Color::BLACK.with_alpha(0.6) });
+    s.stroke_line(
+        Point::new(0.0, 100.0),
+        Point::new(200.0, 110.0),
+        &Stroke::width(3.0).with_dash(Dash::new(6.0, 3.0)),
+        Color::WHITE,
+    );
+    s.fill_path(
+        star,
+        FillRule::NonZero,
+        Paint::Linear {
+            start: Point::new(0.0, 0.0),
+            end: Point::new(100.0, 100.0),
+            stops: Stops::two(Color::WHITE, Color::hex(0x2ec4b6)),
+        },
+    );
+    s.stroke_path(
+        star,
+        &Stroke::width(2.0).with_join(Join::Round),
+        Color::hex(0xe71d36),
+    );
+    s.shadow(
+        Rect::new(10.0, 120.0, 50.0, 30.0),
+        6.0,
+        ShadowStyle {
+            blur: 12.0,
+            offset: Point::new(0.0, 3.0),
+            color: Color::BLACK.with_alpha(0.6),
+        },
+    );
     s.image(img, Rect::new(70.0, 120.0, 30.0, 30.0));
     s.push_clip_round_rect(Rect::new(110.0, 120.0, 60.0, 30.0), 8.0);
     s.fill_rect(Rect::new(100.0, 110.0, 80.0, 50.0), Color::hex(0x2ec4b6));
@@ -83,8 +108,16 @@ fn an_unchanged_frame_allocates_nothing() {
     let (_, sanity) = count(|| std::hint::black_box(Box::new(7u64)));
     assert!(sanity > 0, "the counting allocator works");
     let mut fonts = Fonts::new();
-    let chain = fonts.query(&FontQuery { families: &["Segoe UI"], language: Some("ja"), ..Default::default() });
-    let layout = if chain.0.is_empty() { None } else { Some(fonts.layout("音量 Volume -6.0 dB", &TextStyle::new(chain, 13.0))) };
+    let chain = fonts.query(&FontQuery {
+        families: &["Segoe UI"],
+        language: Some("ja"),
+        ..Default::default()
+    });
+    let layout = if chain.0.is_empty() {
+        None
+    } else {
+        Some(fonts.layout("音量 Volume -6.0 dB", &TextStyle::new(chain, 13.0)))
+    };
     if layout.is_none() {
         eprintln!("no system fonts: the text part is not measured");
     }
@@ -101,8 +134,16 @@ fn an_unchanged_frame_allocates_nothing() {
     star.close();
 
     let mut images = ImageStore::new();
-    let img = images.insert(&[255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255], 2, 2);
-    let opts = RenderOptions::new((512, 384)).with_scale(2.0).with_clear(Color::BLACK);
+    let img = images.insert(
+        &[
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+        ],
+        2,
+        2,
+    );
+    let opts = RenderOptions::new((512, 384))
+        .with_scale(2.0)
+        .with_clear(Color::BLACK);
 
     let mut scene = Scene::new();
     let mut prep = Prepare::new();
@@ -117,10 +158,16 @@ fn an_unchanged_frame_allocates_nothing() {
         record(&mut scene, &star, layout.as_deref(), img);
     });
     // the closure passed to `layer` is not run again; nothing else may allocate
-    assert_eq!(recording, 0, "recording an identical scene into a reused Scene allocated {recording} times");
+    assert_eq!(
+        recording, 0,
+        "recording an identical scene into a reused Scene allocated {recording} times"
+    );
 
     let (stats, planning) = count(|| prep.plan(&scene, &images, &opts));
-    assert_eq!(planning, 0, "preparing an identical frame allocated {planning} times");
+    assert_eq!(
+        planning, 0,
+        "preparing an identical frame allocated {planning} times"
+    );
     assert!(stats.instances > 100, "something was planned: {stats:?}");
     assert_eq!(stats.restarts, 0);
 }
@@ -132,20 +179,55 @@ fn an_unchanged_frame_allocates_nothing() {
 #[test]
 fn a_repeated_cpu_frame_allocates_nothing() {
     let mut cpu = CpuRenderer::new();
-    let img = cpu.images().insert(&[255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255], 2, 2);
-    let opts = RenderOptions::new((256, 192)).with_scale(1.5).with_clear(Color::BLACK);
+    let img = cpu.images().insert(
+        &[
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+        ],
+        2,
+        2,
+    );
+    let opts = RenderOptions::new((256, 192))
+        .with_scale(1.5)
+        .with_clear(Color::BLACK);
     let mut out = vec![0u8; 256 * 192 * 4];
     let mut scene = Scene::new();
     let mut ring = Path::new();
     ring.circle(Point::new(200.0, 100.0), 15.0);
     let record = |s: &mut Scene| {
-        s.stroke_line(Point::new(5.0, 180.0), Point::new(250.0, 185.0), &Stroke::width(3.0).with_dash(Dash::new(6.0, 3.0)), Color::WHITE);
-        s.stroke_polyline(&[Point::new(5.0, 5.0), Point::new(40.0, 25.0), Point::new(80.0, 5.0)], &Stroke::width(4.0).with_join(Join::Round).with_cap(Cap::Round), Color::hex(0xe71d36));
-        s.stroke_path(&ring, &Stroke::width(2.0).with_dash(Dash::new(4.0, 2.0)), Color::WHITE);
+        s.stroke_line(
+            Point::new(5.0, 180.0),
+            Point::new(250.0, 185.0),
+            &Stroke::width(3.0).with_dash(Dash::new(6.0, 3.0)),
+            Color::WHITE,
+        );
+        s.stroke_polyline(
+            &[
+                Point::new(5.0, 5.0),
+                Point::new(40.0, 25.0),
+                Point::new(80.0, 5.0),
+            ],
+            &Stroke::width(4.0)
+                .with_join(Join::Round)
+                .with_cap(Cap::Round),
+            Color::hex(0xe71d36),
+        );
+        s.stroke_path(
+            &ring,
+            &Stroke::width(2.0).with_dash(Dash::new(4.0, 2.0)),
+            Color::WHITE,
+        );
         s.fill_rect(Rect::new(0.0, 0.0, 256.0, 192.0), Color::hex(0x20242c));
         s.fill_round_rect(Rect::new(10.0, 10.0, 80.0, 40.0), 8.0, Color::hex(0x3d4455));
         s.fill_circle(Point::new(60.0, 60.0), 20.0, Color::hex(0xff9f1c));
-        s.shadow(Rect::new(20.0, 90.0, 120.0, 60.0), 8.0, ShadowStyle { blur: 16.0, offset: Point::new(0.0, 4.0), color: Color::BLACK.with_alpha(0.6) });
+        s.shadow(
+            Rect::new(20.0, 90.0, 120.0, 60.0),
+            8.0,
+            ShadowStyle {
+                blur: 16.0,
+                offset: Point::new(0.0, 4.0),
+                color: Color::BLACK.with_alpha(0.6),
+            },
+        );
         s.image(img, Rect::new(150.0, 20.0, 40.0, 40.0));
         s.push_opacity(0.5);
         s.fill_round_rect(Rect::new(150.0, 100.0, 60.0, 30.0), 6.0, Color::WHITE);
@@ -157,18 +239,27 @@ fn a_repeated_cpu_frame_allocates_nothing() {
             l.fill_round_rect(Rect::new(0.0, 0.0, 60.0, 30.0), 6.0, Color::hex(0x3d4455));
         });
     };
+    // warm up both formats: each keeps its own pool of opacity-group surfaces
     for _ in 0..3 {
         scene.clear();
         record(&mut scene);
-        cpu.render_into(&scene, &opts, &mut out, PixelFormat::Rgba8).unwrap();
+        cpu.render_into(&scene, &opts, &mut out, PixelFormat::Rgba8)
+            .unwrap();
+        cpu.render_into(&scene, &opts, &mut out, PixelFormat::Bgra8Premultiplied)
+            .unwrap();
     }
     scene.clear();
     record(&mut scene);
-    let (res, allocs) = count(|| cpu.render_into(&scene, &opts, &mut out, PixelFormat::Bgra8Premultiplied));
+    let (res, allocs) =
+        count(|| cpu.render_into(&scene, &opts, &mut out, PixelFormat::Bgra8Premultiplied));
     res.unwrap();
     assert_eq!(allocs, 0, "a repeated CPU frame allocated {allocs} times");
     // the background covers the picture: the corner is 0x20242c in premultiplied BGRA
-    assert_eq!(&out[0..4], &[0x2c, 0x24, 0x20, 0xff], "the corner is the background, premultiplied BGRA");
+    assert_eq!(
+        &out[0..4],
+        &[0x2c, 0x24, 0x20, 0xff],
+        "the corner is the background, premultiplied BGRA"
+    );
 }
 
 #[test]
@@ -177,8 +268,21 @@ fn render_into_refuses_a_bad_size_or_buffer() {
     let mut cpu = CpuRenderer::new();
     let mut out = vec![0u8; 16];
     let too_big = RenderOptions::new((MAX_SIDE + 1, 4));
-    assert_eq!(cpu.render_into(&scene, &too_big, &mut out, PixelFormat::Rgba8), Err(RenderError::TooLarge));
+    assert_eq!(
+        cpu.render_into(&scene, &too_big, &mut out, PixelFormat::Rgba8),
+        Err(RenderError::TooLarge)
+    );
     let ok = RenderOptions::new((4, 4));
-    assert_eq!(cpu.render_into(&scene, &ok, &mut out[..8], PixelFormat::Rgba8), Err(RenderError::BufferSize { expected: 64, actual: 8 }));
-    assert!(cpu.render_into(&scene, &ok, &mut out, PixelFormat::Rgba8).is_err(), "16 bytes is not 4x4x4");
+    assert_eq!(
+        cpu.render_into(&scene, &ok, &mut out[..8], PixelFormat::Rgba8),
+        Err(RenderError::BufferSize {
+            expected: 64,
+            actual: 8
+        })
+    );
+    assert!(
+        cpu.render_into(&scene, &ok, &mut out, PixelFormat::Rgba8)
+            .is_err(),
+        "16 bytes is not 4x4x4"
+    );
 }

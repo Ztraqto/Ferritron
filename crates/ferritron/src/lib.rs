@@ -64,22 +64,34 @@ macro_rules! __require_isolation {
 // Plugin formats. Linking a format crate is all it takes to export that
 // format; each one is a feature here. Third-party formats are linked the same
 // way from the plugin crate: `use ferritron_aax as _;`.
-#[cfg(all(feature = "vst3", not(any(target_family = "wasm", target_os = "android", target_os = "ios"))))]
-use ferritron_vst3 as _;
-#[cfg(all(feature = "clap", not(any(target_family = "wasm", target_os = "android", target_os = "ios"))))]
-use ferritron_clap as _;
+#[cfg(all(feature = "aax", any(windows, target_os = "macos")))]
+use ferritron_aax as _;
 #[cfg(all(feature = "au", target_os = "macos"))]
 use ferritron_au as _;
-#[cfg(all(feature = "lv2", not(any(target_family = "wasm", target_os = "android", target_os = "ios"))))]
+#[cfg(all(feature = "auv3", any(target_os = "macos", target_os = "ios")))]
+use ferritron_auv3 as _;
+#[cfg(all(
+    feature = "clap",
+    not(any(target_family = "wasm", target_os = "android", target_os = "ios"))
+))]
+use ferritron_clap as _;
+#[cfg(all(
+    feature = "lv2",
+    not(any(target_family = "wasm", target_os = "android", target_os = "ios"))
+))]
 use ferritron_lv2 as _;
 #[cfg(all(feature = "standalone", not(target_family = "wasm")))]
 use ferritron_standalone as _;
-#[cfg(all(feature = "auv3", any(target_os = "macos", target_os = "ios")))]
-use ferritron_auv3 as _;
-#[cfg(all(feature = "aax", any(windows, target_os = "macos")))]
-use ferritron_aax as _;
-#[cfg(all(feature = "vst2", any(windows, target_os = "macos", target_os = "linux")))]
+#[cfg(all(
+    feature = "vst2",
+    any(windows, target_os = "macos", target_os = "linux")
+))]
 use ferritron_vst2 as _;
+#[cfg(all(
+    feature = "vst3",
+    not(any(target_family = "wasm", target_os = "android", target_os = "ios"))
+))]
+use ferritron_vst3 as _;
 
 #[cfg(feature = "dsp")]
 pub use ferritron_dsp as dsp;
@@ -157,7 +169,10 @@ macro_rules! __require_ara {
 
 pub mod prelude {
     pub use crate::util::{db_to_gain, gain_to_db};
-    pub use crate::{BoolParam, EnumParam, FloatParam, IntParam, ParamRef, ParsedText, Process, Quality, Setup, Tail};
+    pub use crate::{
+        BoolParam, EnumParam, FloatParam, IntParam, ParamRef, ParsedText, Process, Quality, Setup,
+        Tail,
+    };
 }
 
 /// Exports `ferritron_plugin_entry`, the format-independent entry point.
@@ -168,8 +183,9 @@ pub mod prelude {
 macro_rules! __export_formats {
     ($plugin:ty) => {
         static __FERRITRON_INFO_C: $crate::abi::PluginInfoC =
-            $crate::abi::PluginInfoC::new(<$plugin as $crate::__private::PluginMeta>::INFO);
-        static __FERRITRON_API: $crate::abi::PluginApi = $crate::abi::PluginApi::of::<$plugin>(&__FERRITRON_INFO_C);
+            $crate::abi::PluginInfoC::new::<$plugin>(<$plugin as $crate::__private::PluginMeta>::INFO);
+        static __FERRITRON_API: $crate::abi::PluginApi =
+            $crate::abi::PluginApi::of::<$plugin>(&__FERRITRON_INFO_C);
 
         #[unsafe(no_mangle)]
         pub extern "C" fn ferritron_plugin_entry() -> *const $crate::abi::PluginApi {
@@ -182,7 +198,9 @@ macro_rules! __export_formats {
         #[cfg(target_family = "wasm")]
         #[unsafe(no_mangle)]
         pub extern "C" fn ferritron_wasm_alloc(size: u32) -> *mut u8 {
-            ::std::vec::Vec::<u8>::with_capacity(size as usize).leak().as_mut_ptr()
+            ::std::vec::Vec::<u8>::with_capacity(size as usize)
+                .leak()
+                .as_mut_ptr()
         }
 
         /// Entry point of the isolation child process (started via rundll32).

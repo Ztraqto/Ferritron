@@ -27,6 +27,8 @@ use std::ffi::{CStr, CString, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 
+pub(crate) mod top;
+
 /// About 60 redraw checks per second.
 const TICK_MS: u32 = 16;
 
@@ -60,6 +62,8 @@ struct View {
     metal_layer: Retained<AnyObject>,
     /// Released last, after the surface drawn into it.
     ns_view: Retained<AnyObject>,
+    /// (2.2) Set for an external window (`Ui::open_window`).
+    top: Option<top::Top>,
 }
 
 impl View {
@@ -77,7 +81,8 @@ impl View {
             let _: () = msg_send![&*self.metal_layer, setFrame: bounds];
             let _: () = msg_send![&*self.metal_layer, setContentsScale: backing];
         }
-        self.canvas.resize(to_pixels(w, backing), to_pixels(h, backing), backing);
+        self.canvas
+            .resize(to_pixels(w, backing), to_pixels(h, backing), backing);
         self.show_cpu_frame();
     }
 
@@ -94,8 +99,12 @@ impl View {
         if !self.canvas.take_paint_request() {
             return;
         }
-        let Some((pixels, (w, h), _)) = self.canvas.cpu_pixels() else { return };
-        let Some(image) = cg::image(pixels, w, h) else { return };
+        let Some((pixels, (w, h), _)) = self.canvas.cpu_pixels() else {
+            return;
+        };
+        let Some(image) = cg::image(pixels, w, h) else {
+            return;
+        };
         unsafe {
             let layer: *mut AnyObject = msg_send![&*self.ns_view, layer];
             if let Some(layer) = layer.as_ref() {
@@ -118,7 +127,8 @@ mod cg {
 
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
-        fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: isize) -> *const c_void;
+        fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: isize)
+        -> *const c_void;
         fn CFRelease(cf: *const c_void);
     }
 
@@ -161,7 +171,19 @@ mod cg {
                 return None;
             }
             let space = CGColorSpaceCreateDeviceRGB();
-            let image = CGImageCreate(w, h, 8, 32, w * 4, space, ALPHA_PREMULTIPLIED_FIRST | BYTE_ORDER_32_LITTLE, provider, std::ptr::null(), false, 0);
+            let image = CGImageCreate(
+                w,
+                h,
+                8,
+                32,
+                w * 4,
+                space,
+                ALPHA_PREMULTIPLIED_FIRST | BYTE_ORDER_32_LITTLE,
+                provider,
+                std::ptr::null(),
+                false,
+                0,
+            );
             CGColorSpaceRelease(space);
             CGDataProviderRelease(provider);
             (!image.is_null()).then_some(image)
@@ -180,7 +202,8 @@ fn backing_scale(view: &AnyObject) -> f64 {
         let scale: f64 = match window.as_ref() {
             Some(window) => msg_send![window, backingScaleFactor],
             None => {
-                let screen: *mut AnyObject = msg_send![AnyClass::get(c"NSScreen").unwrap(), mainScreen];
+                let screen: *mut AnyObject =
+                    msg_send![AnyClass::get(c"NSScreen").unwrap(), mainScreen];
                 match screen.as_ref() {
                     Some(screen) => msg_send![screen, backingScaleFactor],
                     None => 1.0,
@@ -192,7 +215,11 @@ fn backing_scale(view: &AnyObject) -> f64 {
 }
 
 fn with_view(this: &AnyObject, f: impl FnOnce(&mut View)) {
-    let view = VIEWS.with(|v| v.borrow().get(&(this as *const AnyObject as usize)).copied());
+    let view = VIEWS.with(|v| {
+        v.borrow()
+            .get(&(this as *const AnyObject as usize))
+            .copied()
+    });
     if let Some(view) = view {
         let _ = catch_unwind(AssertUnwindSafe(|| {
             let view = unsafe { &mut *view };
@@ -222,17 +249,30 @@ fn button_of(event: *mut AnyObject) -> Button {
 fn modifiers_of(event: *mut AnyObject) -> Modifiers {
     let flags: usize = unsafe { msg_send![event, modifierFlags] };
     // Command is the shortcut key on macOS: it counts as ctrl.
-    Modifiers { shift: flags & SHIFT != 0, ctrl: flags & (CONTROL | COMMAND) != 0, alt: flags & OPTION != 0 }
+    Modifiers {
+        shift: flags & SHIFT != 0,
+        ctrl: flags & (CONTROL | COMMAND) != 0,
+        alt: flags & OPTION != 0,
+    }
 }
 
 /// The event's text (`characters` or `charactersIgnoringModifiers`).
 fn text_of(event: *mut AnyObject, ignoring_modifiers: bool) -> String {
     unsafe {
-        let string: *mut AnyObject =
-            if ignoring_modifiers { msg_send![event, charactersIgnoringModifiers] } else { msg_send![event, characters] };
-        let Some(string) = string.as_ref() else { return String::new() };
+        let string: *mut AnyObject = if ignoring_modifiers {
+            msg_send![event, charactersIgnoringModifiers]
+        } else {
+            msg_send![event, characters]
+        };
+        let Some(string) = string.as_ref() else {
+            return String::new();
+        };
         let utf8: *const std::ffi::c_char = msg_send![string, UTF8String];
-        if utf8.is_null() { String::new() } else { CStr::from_ptr(utf8).to_string_lossy().into_owned() }
+        if utf8.is_null() {
+            String::new()
+        } else {
+            CStr::from_ptr(utf8).to_string_lossy().into_owned()
+        }
     }
 }
 
@@ -270,31 +310,92 @@ extern "C-unwind" fn yes_for(_this: &AnyObject, _cmd: Sel, _event: *mut AnyObjec
 }
 
 extern "C-unwind" fn mouse_down(this: &AnyObject, _cmd: Sel, event: *mut AnyObject) {
-    unsafe {
-        let window: *mut AnyObject = msg_send![this, window];
-        if let Some(window) = window.as_ref() {
-            let _: Bool = msg_send![window, makeFirstResponder: this];
-        }
+    let window: *mut AnyObject = unsafe { msg_send![this, window] };
+    if let Some(window) = unsafe { window.as_ref() } {
+        let _: Bool = unsafe { msg_send![window, makeFirstResponder: this] };
     }
     let (x, y) = position(this, event);
-    let (button, clicks): (Button, isize) = (button_of(event), unsafe { msg_send![event, clickCount] });
-    with_view(this, |view| view.canvas.input(if clicks == 2 { Input::DoubleClick { x, y, button, modifiers: modifiers_of(event) } } else { Input::Press { x, y, button, modifiers: modifiers_of(event) } }));
+    let button = button_of(event);
+    let mut hit = crate::HitTest::Client;
+    with_view(this, |view| hit = top::hit(view, x, y));
+    if let Some(window) = unsafe { window.as_ref() } {
+        match hit {
+            crate::HitTest::Client => {}
+            // A caption region of a frameless external window: the system moves the window.
+            crate::HitTest::Caption => {
+                let _: () = unsafe { msg_send![window, performWindowDragWithEvent: event] };
+                return;
+            }
+            // A resize part: the drags until the release resize the window (`mouse_moved`).
+            crate::HitTest::Resize(edge) => {
+                if button == Button::Left {
+                    with_view(this, |view| top::begin_resize(view, window, edge));
+                }
+                return;
+            }
+        }
+    }
+    let clicks: isize = unsafe { msg_send![event, clickCount] };
+    with_view(this, |view| {
+        view.canvas.input(if clicks == 2 {
+            Input::DoubleClick {
+                x,
+                y,
+                button,
+                modifiers: modifiers_of(event),
+            }
+        } else {
+            Input::Press {
+                x,
+                y,
+                button,
+                modifiers: modifiers_of(event),
+            }
+        })
+    });
 }
 
 extern "C-unwind" fn mouse_up(this: &AnyObject, _cmd: Sel, event: *mut AnyObject) {
     let (x, y) = position(this, event);
     let button = button_of(event);
-    with_view(this, |view| view.canvas.input(Input::Release { x, y, button, modifiers: modifiers_of(event) }));
+    let mut resized = false;
+    with_view(this, |view| resized = top::end_resize(view));
+    if resized {
+        // The press was the resize's, not the editor's.
+        return;
+    }
+    with_view(this, |view| {
+        view.canvas.input(Input::Release {
+            x,
+            y,
+            button,
+            modifiers: modifiers_of(event),
+        })
+    });
 }
 
 /// Moves, with or without buttons held (AppKit keeps sending drags to the
 /// view the press started in, also outside it).
 extern "C-unwind" fn mouse_moved(this: &AnyObject, _cmd: Sel, event: *mut AnyObject) {
     let (x, y) = position(this, event);
-    with_view(this, |view| {
-        view.canvas.input(Input::Move { x, y, modifiers: modifiers_of(event) });
-        apply_cursor(view.canvas.cursor());
+    let mut frame = None;
+    with_view(this, |view| match top::moved(view, x, y) {
+        Some(top::Moved::Resize(to)) => frame = Some(to),
+        Some(top::Moved::Border) => {}
+        None => {
+            view.canvas.input(Input::Move {
+                x,
+                y,
+                modifiers: modifiers_of(event),
+            });
+            apply_cursor(view.canvas.cursor());
+        }
     });
+    // Outside the view's code: `windowDidResize:` resizes the view while the frame changes.
+    let window: *mut AnyObject = unsafe { msg_send![this, window] };
+    if let (Some(frame), Some(window)) = (frame, unsafe { window.as_ref() }) {
+        top::set_frame(window, frame);
+    }
 }
 
 extern "C-unwind" fn mouse_exited(this: &AnyObject, _cmd: Sel, _event: *mut AnyObject) {
@@ -304,7 +405,9 @@ extern "C-unwind" fn mouse_exited(this: &AnyObject, _cmd: Sel, _event: *mut AnyO
 /// Shows the pointer shape the editor asked for (`NSCursor`).
 fn apply_cursor(cursor: crate::Cursor) {
     use crate::Cursor;
-    let Some(class) = AnyClass::get(c"NSCursor") else { return };
+    let Some(class) = AnyClass::get(c"NSCursor") else {
+        return;
+    };
     unsafe {
         if cursor == Cursor::Hidden {
             let _: () = msg_send![class, setHiddenUntilMouseMoves: Bool::YES];
@@ -329,41 +432,79 @@ fn apply_cursor(cursor: crate::Cursor) {
 
 extern "C-unwind" fn scroll_wheel(this: &AnyObject, _cmd: Sel, event: *mut AnyObject) {
     let (x, y) = position(this, event);
-    let (dy, dx, precise): (f64, f64, Bool) =
-        unsafe { (msg_send![event, scrollingDeltaY], msg_send![event, scrollingDeltaX], msg_send![event, hasPreciseScrollingDeltas]) };
+    let (dy, dx, precise): (f64, f64, Bool) = unsafe {
+        (
+            msg_send![event, scrollingDeltaY],
+            msg_send![event, scrollingDeltaX],
+            msg_send![event, hasPreciseScrollingDeltas],
+        )
+    };
     // Trackpads report points; a wheel notch is about 10 of them.
     let scale = if precise.as_bool() { 10.0 } else { 1.0 };
     let (delta, delta_x) = (dy / scale, dx / scale);
     if delta != 0.0 || delta_x != 0.0 {
         let modifiers = modifiers_of(event);
-        with_view(this, |view| view.canvas.input(Input::Wheel { x, y, delta, delta_x, modifiers }));
+        with_view(this, |view| {
+            view.canvas.input(Input::Wheel {
+                x,
+                y,
+                delta,
+                delta_x,
+                modifiers,
+            })
+        });
     }
 }
 
 fn key(this: &AnyObject, event: *mut AnyObject, pressed: bool, superclass: &AnyClass) {
     let (key, modifiers) = (key_of(event), modifiers_of(event));
     let mut wanted = false;
-    with_view(this, |view| wanted = view.canvas.editor(|editor, _, _| editor.wants_key(key, modifiers)).unwrap_or(false));
+    with_view(this, |view| {
+        wanted = view
+            .canvas
+            .editor(|editor, _, _| editor.wants_key(key, modifiers))
+            .unwrap_or(false)
+    });
     if pressed {
         TAKES_TEXT.with(|t| t.set(wanted));
     }
     if !wanted {
-        // NSView passes keys it does not handle up the responder chain to the host.
+        let mut host: Option<Retained<AnyObject>> = None;
+        with_view(this, |view| host = top::key_responder(view));
+        // NSView passes keys it does not handle up the responder chain to the host; an external
+        // window's go to the responder after the editor's view.
         unsafe {
-            if pressed {
-                let _: () = msg_send![super(this, superclass), keyDown: event];
-            } else {
-                let _: () = msg_send![super(this, superclass), keyUp: event];
+            match (host, pressed) {
+                (Some(host), true) => {
+                    let _: () = msg_send![&*host, keyDown: event];
+                }
+                (Some(host), false) => {
+                    let _: () = msg_send![&*host, keyUp: event];
+                }
+                (None, true) => {
+                    let _: () = msg_send![super(this, superclass), keyDown: event];
+                }
+                (None, false) => {
+                    let _: () = msg_send![super(this, superclass), keyUp: event];
+                }
             }
         }
         return;
     }
     let repeat: Bool = unsafe { msg_send![event, isARepeat] };
     with_view(this, |view| {
-        view.canvas.input(Input::Key { key, pressed, repeat: pressed && repeat.as_bool(), modifiers });
+        view.canvas.input(Input::Key {
+            key,
+            pressed,
+            repeat: pressed && repeat.as_bool(),
+            modifiers,
+        });
         if pressed && TAKES_TEXT.with(|t| t.get()) {
             // Text after the keyboard layout; control characters are keys, not text.
-            for ch in text_of(event, false).chars().filter(|c| !c.is_control() && !('\u{F700}'..='\u{F8FF}').contains(c)) {
+            for ch in text_of(event, false)
+                .chars()
+                .filter(|c| !c.is_control() && !('\u{F700}'..='\u{F8FF}').contains(c))
+            {
                 view.canvas.input(Input::Char(ch));
             }
         }
@@ -390,7 +531,13 @@ extern "C-unwind" fn resign_first_responder(this: &AnyObject, _cmd: Sel) -> Bool
 
 /// Moved to a screen with another backing scale.
 extern "C-unwind" fn backing_changed(this: &AnyObject, _cmd: Sel) {
-    with_view(this, View::layout);
+    with_view(this, |view| {
+        let before = view.canvas.scale;
+        view.layout();
+        if view.canvas.scale != before {
+            top::scale_changed(view);
+        }
+    });
 }
 
 struct ViewClass {
@@ -405,36 +552,99 @@ fn view_class() -> &'static ViewClass {
     static CLASS: OnceLock<ViewClass> = OnceLock::new();
     CLASS.get_or_init(|| {
         let superclass = AnyClass::get(c"NSView").expect("AppKit is loaded");
-        let name = CString::new(format!("FerritronGpuView{:x}", mouse_down as *const () as usize)).unwrap();
-        let mut builder = ClassBuilder::new(&name, superclass).expect("the class name is unique to this library");
+        let name = CString::new(format!(
+            "FerritronGpuView{:x}",
+            mouse_down as *const () as usize
+        ))
+        .unwrap();
+        let mut builder =
+            ClassBuilder::new(&name, superclass).expect("the class name is unique to this library");
         unsafe {
             builder.add_method(sel!(isFlipped), yes as extern "C-unwind" fn(_, _) -> _);
-            builder.add_method(sel!(acceptsFirstResponder), yes as extern "C-unwind" fn(_, _) -> _);
-            builder.add_method(sel!(acceptsFirstMouse:), yes_for as extern "C-unwind" fn(_, _, _) -> _);
-            for sel in [sel!(mouseDown:), sel!(rightMouseDown:), sel!(otherMouseDown:)] {
+            builder.add_method(
+                sel!(acceptsFirstResponder),
+                yes as extern "C-unwind" fn(_, _) -> _,
+            );
+            builder.add_method(
+                sel!(acceptsFirstMouse:),
+                yes_for as extern "C-unwind" fn(_, _, _) -> _,
+            );
+            for sel in [
+                sel!(mouseDown:),
+                sel!(rightMouseDown:),
+                sel!(otherMouseDown:),
+            ] {
                 builder.add_method(sel, mouse_down as extern "C-unwind" fn(_, _, _));
             }
             for sel in [sel!(mouseUp:), sel!(rightMouseUp:), sel!(otherMouseUp:)] {
                 builder.add_method(sel, mouse_up as extern "C-unwind" fn(_, _, _));
             }
-            for sel in [sel!(mouseMoved:), sel!(mouseDragged:), sel!(rightMouseDragged:), sel!(otherMouseDragged:)] {
+            for sel in [
+                sel!(mouseMoved:),
+                sel!(mouseDragged:),
+                sel!(rightMouseDragged:),
+                sel!(otherMouseDragged:),
+            ] {
                 builder.add_method(sel, mouse_moved as extern "C-unwind" fn(_, _, _));
             }
-            builder.add_method(sel!(scrollWheel:), scroll_wheel as extern "C-unwind" fn(_, _, _));
-            builder.add_method(sel!(mouseExited:), mouse_exited as extern "C-unwind" fn(_, _, _));
+            builder.add_method(
+                sel!(scrollWheel:),
+                scroll_wheel as extern "C-unwind" fn(_, _, _),
+            );
+            builder.add_method(
+                sel!(mouseExited:),
+                mouse_exited as extern "C-unwind" fn(_, _, _),
+            );
             builder.add_method(sel!(keyDown:), key_down as extern "C-unwind" fn(_, _, _));
             builder.add_method(sel!(keyUp:), key_up as extern "C-unwind" fn(_, _, _));
-            builder.add_method(sel!(becomeFirstResponder), become_first_responder as extern "C-unwind" fn(_, _) -> _);
-            builder.add_method(sel!(resignFirstResponder), resign_first_responder as extern "C-unwind" fn(_, _) -> _);
-            builder.add_method(sel!(viewDidChangeBackingProperties), backing_changed as extern "C-unwind" fn(_, _));
+            builder.add_method(
+                sel!(becomeFirstResponder),
+                become_first_responder as extern "C-unwind" fn(_, _) -> _,
+            );
+            builder.add_method(
+                sel!(resignFirstResponder),
+                resign_first_responder as extern "C-unwind" fn(_, _) -> _,
+            );
+            builder.add_method(
+                sel!(viewDidChangeBackingProperties),
+                backing_changed as extern "C-unwind" fn(_, _),
+            );
         }
-        ViewClass { class: builder.register(), superclass }
+        ViewClass {
+            class: builder.register(),
+            superclass,
+        }
     })
 }
 
-fn create<P: Process + PluginMeta, E: GpuEditor>(parent: *mut c_void, host: ViewHost, width: u32, height: u32) -> Option<Box<View>> {
+fn create<P: Process + PluginMeta, E: GpuEditor>(
+    parent: *mut c_void,
+    host: ViewHost,
+    width: u32,
+    height: u32,
+) -> Option<Box<View>> {
     let parent = unsafe { (parent as *mut AnyObject).as_ref() }?;
-    let frame = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width as f64, height as f64));
+    make_view(
+        parent,
+        (width, height),
+        None,
+        |surface, pixels, backing, raw| Canvas::new::<P, E>(surface, host, pixels, backing, raw),
+    )
+}
+
+/// Makes the view inside `parent`, `points` large, drawn by the canvas `canvas` makes for its
+/// surface (with the size in pixels, the backing scale and the `NSView`); `top` for an external
+/// window. `None` (and nothing left in `parent`) when the surface or the canvas cannot be made.
+fn make_view(
+    parent: &AnyObject,
+    (width, height): (u32, u32),
+    top: Option<top::Top>,
+    canvas: impl FnOnce(wgpu::Surface<'static>, (u32, u32), f64, usize) -> Option<Canvas>,
+) -> Option<Box<View>> {
+    let frame = CGRect::new(
+        CGPoint::new(0.0, 0.0),
+        CGSize::new(width as f64, height as f64),
+    );
     let ns_view: Retained<AnyObject> = unsafe {
         let allocated: Allocated<AnyObject> = msg_send![view_class().class, alloc];
         msg_send![allocated, initWithFrame: frame]
@@ -442,19 +652,28 @@ fn create<P: Process + PluginMeta, E: GpuEditor>(parent: *mut c_void, host: View
     unsafe {
         let _: () = msg_send![&*ns_view, setWantsLayer: Bool::YES];
         let tracking: Allocated<AnyObject> = msg_send![AnyClass::get(c"NSTrackingArea")?, alloc];
-        let options = TRACKING_MOUSE_ENTERED_AND_EXITED | TRACKING_MOUSE_MOVED | TRACKING_ACTIVE_ALWAYS | TRACKING_IN_VISIBLE_RECT;
-        let tracking: Retained<AnyObject> =
-            msg_send![tracking, initWithRect: frame, options: options, owner: &*ns_view, userInfo: std::ptr::null_mut::<AnyObject>()];
+        let options = TRACKING_MOUSE_ENTERED_AND_EXITED
+            | TRACKING_MOUSE_MOVED
+            | TRACKING_ACTIVE_ALWAYS
+            | TRACKING_IN_VISIBLE_RECT;
+        let tracking: Retained<AnyObject> = msg_send![tracking, initWithRect: frame, options: options, owner: &*ns_view, userInfo: std::ptr::null_mut::<AnyObject>()];
         let _: () = msg_send![&*ns_view, addTrackingArea: &*tracking];
         let _: () = msg_send![parent, addSubview: &*ns_view];
     }
     let made = (|| {
         let metal_layer = metal_layer(&ns_view, frame)?;
-        let target = wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(Retained::as_ptr(&metal_layer) as *mut c_void);
+        let target = wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(
+            Retained::as_ptr(&metal_layer) as *mut c_void
+        );
         // SAFETY: a CAMetalLayer; the surface retains it.
         let surface = unsafe { instance().create_surface_unsafe(target) }.ok()?;
         let backing = backing_scale(&ns_view);
-        let canvas = Canvas::new::<P, E>(surface, host, (to_pixels(width, backing), to_pixels(height, backing)), backing)?;
+        let canvas = canvas(
+            surface,
+            (to_pixels(width, backing), to_pixels(height, backing)),
+            backing,
+            Retained::as_ptr(&ns_view) as usize,
+        )?;
         Some((canvas, metal_layer))
     })();
     let Some((canvas, metal_layer)) = made else {
@@ -463,15 +682,27 @@ fn create<P: Process + PluginMeta, E: GpuEditor>(parent: *mut c_void, host: View
         }
         return None;
     };
-    canvas.ui().set_window(Retained::as_ptr(&ns_view) as usize);
-    let mut view = Box::new(View { timer: None, canvas, points: (width, height), metal_layer, ns_view });
+    let mut view = Box::new(View {
+        timer: None,
+        canvas,
+        points: (width, height),
+        metal_layer,
+        ns_view,
+        top,
+    });
     let ptr: *mut View = &mut *view;
-    VIEWS.with(|v| v.borrow_mut().insert(&*view.ns_view as *const AnyObject as usize, ptr));
+    VIEWS.with(|v| {
+        v.borrow_mut()
+            .insert(&*view.ns_view as *const AnyObject as usize, ptr)
+    });
     // SAFETY: the timer is the view's first field: it stops before the view goes.
-    view.timer = UiTimer::new(TICK_MS, Box::new(move || unsafe {
-        let _ = (*ptr).canvas.tick();
-        (*ptr).show_cpu_frame();
-    }));
+    view.timer = UiTimer::new(
+        TICK_MS,
+        Box::new(move || unsafe {
+            let _ = (*ptr).canvas.tick();
+            (*ptr).show_cpu_frame();
+        }),
+    );
     view.layout();
     Some(view)
 }
@@ -491,7 +722,12 @@ fn primary_height() -> Option<f64> {
 /// pixels at `scale`.
 fn flipped(r: CGRect, primary: f64, scale: f64) -> [f64; 4] {
     let top = primary - (r.origin.y + r.size.height);
-    [r.origin.x * scale, top * scale, (r.origin.x + r.size.width) * scale, (top + r.size.height) * scale]
+    [
+        r.origin.x * scale,
+        top * scale,
+        (r.origin.x + r.size.width) * scale,
+        (top + r.size.height) * scale,
+    ]
 }
 
 /// The window of view `raw` and its backing scale.
@@ -509,7 +745,8 @@ pub(crate) fn view_screen_rect(raw: usize) -> Option<[f64; 4]> {
     let (window, scale) = window_of(raw)?;
     unsafe {
         let bounds: CGRect = msg_send![view, bounds];
-        let in_window: CGRect = msg_send![view, convertRect: bounds, toView: std::ptr::null_mut::<AnyObject>()];
+        let in_window: CGRect =
+            msg_send![view, convertRect: bounds, toView: std::ptr::null_mut::<AnyObject>()];
         let on_screen: CGRect = msg_send![window, convertRectToScreen: in_window];
         Some(flipped(on_screen, primary_height()?, scale))
     }
@@ -551,12 +788,16 @@ pub(crate) unsafe extern "C" fn open<P: Process + PluginMeta, E: GpuEditor>(
     height: u32,
     _scale: f64,
 ) -> *mut c_void {
-    open_view(parent, host, |host| create::<P, E>(parent, host, width, height))
+    open_view(parent, host, |host| {
+        create::<P, E>(parent, host, width, height)
+    })
 }
 
 /// `width` and `height` are points; the backing scale comes from the window.
 pub(crate) unsafe extern "C" fn set_size(view: *mut c_void, width: u32, height: u32, _scale: f64) {
-    let Some(view) = (unsafe { (view as *mut View).as_mut() }) else { return };
+    let Some(view) = (unsafe { (view as *mut View).as_mut() }) else {
+        return;
+    };
     let _ = catch_unwind(AssertUnwindSafe(|| {
         view.points = (width, height);
         view.layout();
@@ -564,8 +805,13 @@ pub(crate) unsafe extern "C" fn set_size(view: *mut c_void, width: u32, height: 
 }
 
 /// `ferritron.view-limits.v1`: the limits the editor gave itself.
-pub(crate) unsafe extern "C" fn view_limits(view: *mut c_void, out: *mut ferritron_core::abi::ViewLimits) -> bool {
-    let (Some(view), false) = ((unsafe { (view as *mut View).as_ref() }), out.is_null()) else { return false };
+pub(crate) unsafe extern "C" fn view_limits(
+    view: *mut c_void,
+    out: *mut ferritron_core::abi::ViewLimits,
+) -> bool {
+    let (Some(view), false) = ((unsafe { (view as *mut View).as_ref() }), out.is_null()) else {
+        return false;
+    };
     match view.canvas.ui().size_limits() {
         Some(limits) => {
             unsafe { out.write(limits) };
@@ -581,7 +827,10 @@ pub(crate) unsafe extern "C" fn close(view: *mut c_void) {
     }
     let mut view = unsafe { Box::from_raw(view as *mut View) };
     view.timer = None;
-    VIEWS.with(|v| v.borrow_mut().remove(&(&*view.ns_view as *const AnyObject as usize)));
+    VIEWS.with(|v| {
+        v.borrow_mut()
+            .remove(&(&*view.ns_view as *const AnyObject as usize))
+    });
     let ns_view = view.ns_view.clone();
     view.canvas.close_editor();
     let _ = catch_unwind(AssertUnwindSafe(move || drop(view)));

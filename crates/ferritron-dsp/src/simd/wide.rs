@@ -30,7 +30,10 @@ impl F32x8 {
     }
     #[inline(always)]
     pub fn splat(x: f32) -> Self {
-        F32x8 { lo: F32x4::splat(x), hi: F32x4::splat(x) }
+        F32x8 {
+            lo: F32x4::splat(x),
+            hi: F32x4::splat(x),
+        }
     }
     #[inline(always)]
     pub fn zero() -> Self {
@@ -38,7 +41,10 @@ impl F32x8 {
     }
     #[inline(always)]
     pub fn from_array(a: [f32; 8]) -> Self {
-        F32x8 { lo: F32x4::from_array([a[0], a[1], a[2], a[3]]), hi: F32x4::from_array([a[4], a[5], a[6], a[7]]) }
+        F32x8 {
+            lo: F32x4::from_array([a[0], a[1], a[2], a[3]]),
+            hi: F32x4::from_array([a[4], a[5], a[6], a[7]]),
+        }
     }
     #[inline(always)]
     pub fn to_array(self) -> [f32; 8] {
@@ -48,7 +54,10 @@ impl F32x8 {
     /// Loads the first eight values of `s` (panics when shorter).
     #[inline(always)]
     pub fn load(s: &[f32]) -> Self {
-        F32x8 { lo: F32x4::load(s), hi: F32x4::load(&s[4..]) }
+        F32x8 {
+            lo: F32x4::load(s),
+            hi: F32x4::load(&s[4..]),
+        }
     }
     /// Stores into the first eight values of `s` (panics when shorter).
     #[inline(always)]
@@ -62,35 +71,59 @@ impl F32x8 {
     }
     #[inline(always)]
     pub fn min(self, o: Self) -> Self {
-        F32x8 { lo: self.lo.min(o.lo), hi: self.hi.min(o.hi) }
+        F32x8 {
+            lo: self.lo.min(o.lo),
+            hi: self.hi.min(o.hi),
+        }
     }
     #[inline(always)]
     pub fn max(self, o: Self) -> Self {
-        F32x8 { lo: self.lo.max(o.lo), hi: self.hi.max(o.hi) }
+        F32x8 {
+            lo: self.lo.max(o.lo),
+            hi: self.hi.max(o.hi),
+        }
     }
     #[inline(always)]
     pub fn abs(self) -> Self {
-        F32x8 { lo: self.lo.abs(), hi: self.hi.abs() }
+        F32x8 {
+            lo: self.lo.abs(),
+            hi: self.hi.abs(),
+        }
     }
     #[inline(always)]
     pub fn sqrt(self) -> Self {
-        F32x8 { lo: self.lo.sqrt(), hi: self.hi.sqrt() }
+        F32x8 {
+            lo: self.lo.sqrt(),
+            hi: self.hi.sqrt(),
+        }
     }
     #[inline(always)]
     pub fn lt(self, o: Self) -> Mask8 {
-        Mask8 { lo: self.lo.lt(o.lo), hi: self.hi.lt(o.hi) }
+        Mask8 {
+            lo: self.lo.lt(o.lo),
+            hi: self.hi.lt(o.hi),
+        }
     }
     #[inline(always)]
     pub fn le(self, o: Self) -> Mask8 {
-        Mask8 { lo: self.lo.le(o.lo), hi: self.hi.le(o.hi) }
+        Mask8 {
+            lo: self.lo.le(o.lo),
+            hi: self.hi.le(o.hi),
+        }
     }
     #[inline(always)]
     pub fn gt(self, o: Self) -> Mask8 {
-        Mask8 { lo: self.lo.gt(o.lo), hi: self.hi.gt(o.hi) }
+        Mask8 {
+            lo: self.lo.gt(o.lo),
+            hi: self.hi.gt(o.hi),
+        }
     }
     #[inline(always)]
     pub fn ge(self, o: Self) -> Mask8 {
-        Mask8 { lo: self.lo.ge(o.lo), hi: self.hi.ge(o.hi) }
+        Mask8 {
+            lo: self.lo.ge(o.lo),
+            hi: self.hi.ge(o.hi),
+        }
     }
     /// Sum of the lanes: `((l0+l1)+(l2+l3)) + ((l4+l5)+(l6+l7))`.
     #[inline(always)]
@@ -110,15 +143,24 @@ impl F32x8 {
 impl Mask8 {
     #[inline(always)]
     pub fn select(self, a: F32x8, b: F32x8) -> F32x8 {
-        F32x8 { lo: self.lo.select(a.lo, b.lo), hi: self.hi.select(a.hi, b.hi) }
+        F32x8 {
+            lo: self.lo.select(a.lo, b.lo),
+            hi: self.hi.select(a.hi, b.hi),
+        }
     }
     #[inline(always)]
     pub fn and(self, o: Self) -> Self {
-        Mask8 { lo: self.lo.and(o.lo), hi: self.hi.and(o.hi) }
+        Mask8 {
+            lo: self.lo.and(o.lo),
+            hi: self.hi.and(o.hi),
+        }
     }
     #[inline(always)]
     pub fn or(self, o: Self) -> Self {
-        Mask8 { lo: self.lo.or(o.lo), hi: self.hi.or(o.hi) }
+        Mask8 {
+            lo: self.lo.or(o.lo),
+            hi: self.hi.or(o.hi),
+        }
     }
     #[inline(always)]
     pub fn bitmask(self) -> u32 {
@@ -140,7 +182,10 @@ macro_rules! op8 {
             type Output = F32x8;
             #[inline(always)]
             fn $f(self, o: F32x8) -> F32x8 {
-                F32x8 { lo: self.lo.$f(o.lo), hi: self.hi.$f(o.hi) }
+                F32x8 {
+                    lo: self.lo.$f(o.lo),
+                    hi: self.hi.$f(o.hi),
+                }
             }
         }
         impl $tr<f32> for F32x8 {
@@ -291,7 +336,10 @@ mod f64x2 {
     }
     impl Mask2 {
         pub fn select(self, a: F64x2, b: F64x2) -> F64x2 {
-            F64x2([if self.0[0] { a.0[0] } else { b.0[0] }, if self.0[1] { a.0[1] } else { b.0[1] }])
+            F64x2([
+                if self.0[0] { a.0[0] } else { b.0[0] },
+                if self.0[1] { a.0[1] } else { b.0[1] },
+            ])
         }
         pub fn bitmask(self) -> u32 {
             self.0[0] as u32 | ((self.0[1] as u32) << 1)
@@ -405,7 +453,10 @@ mod tests {
             assert_eq!((x * 3.0).lane(i), a[i] * 3.0);
         }
         assert_eq!(F32x8::splat(4.0).sqrt().to_array(), [2.0; 8]);
-        assert_eq!(x.sum(), ((a[0] + a[1]) + (a[2] + a[3])) + ((a[4] + a[5]) + (a[6] + a[7])));
+        assert_eq!(
+            x.sum(),
+            ((a[0] + a[1]) + (a[2] + a[3])) + ((a[4] + a[5]) + (a[6] + a[7]))
+        );
         assert_eq!(x.max_lane(), 1e10);
         assert_eq!(x.min_lane(), -2.0);
         let m = x.lt(y);

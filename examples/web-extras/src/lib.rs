@@ -36,7 +36,17 @@ mod tests {
     #[test]
     fn the_page_uses_every_feature_it_shows() {
         let page = include_str!("../ui/index.html");
-        for call in ["ferritron.theme", "ferritron.onThemeChange", "ferritron.settings.set", "ferritron.settings.onChange", "ferritron.contextMenu", "ferritron.openFile", "ferritron.saveFile", "requestPointerLock", "addEventListener(\"wheel\""] {
+        for call in [
+            "ferritron.theme",
+            "ferritron.onThemeChange",
+            "ferritron.settings.set",
+            "ferritron.settings.onChange",
+            "ferritron.contextMenu",
+            "ferritron.openFile",
+            "ferritron.saveFile",
+            "requestPointerLock",
+            "addEventListener(\"wheel\"",
+        ] {
             assert!(page.contains(call), "the page should show {call}");
         }
     }

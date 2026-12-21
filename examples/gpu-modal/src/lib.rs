@@ -55,7 +55,13 @@ struct GpuModal {
 /// with peak amplitude about `amp` after a unit impulse.
 fn mode(freq: f64, t60: f64, amp: f64, rate: f64) -> Biquad {
     if freq >= rate * 0.45 {
-        return Biquad { b0: 0.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 }; // above the audio band
+        return Biquad {
+            b0: 0.0,
+            b1: 0.0,
+            b2: 0.0,
+            a1: 0.0,
+            a2: 0.0,
+        }; // above the audio band
     }
     let q = (std::f64::consts::PI * freq * t60 / 6.91).max(0.5);
     let mut b = Biquad::bandpass(freq, q, rate);
@@ -72,7 +78,11 @@ impl GpuModal {
         // Reuse a free voice, or steal the oldest one.
         let slot = (0..VOICES)
             .find(|&v| !self.voices[v].held && self.voices[v].started == 0)
-            .unwrap_or_else(|| (0..VOICES).min_by_key(|&v| self.voices[v].started).unwrap_or(0));
+            .unwrap_or_else(|| {
+                (0..VOICES)
+                    .min_by_key(|&v| self.voices[v].started)
+                    .unwrap_or(0)
+            });
         self.clock += 1;
         self.voices[slot] = Voice {
             key,
@@ -85,11 +95,18 @@ impl GpuModal {
         };
         let f0 = 440.0 * 2f64.powf((key as f64 - 69.0) / 12.0);
         let rolloff = 2.0 - 1.8 * brightness;
-        let Some(bank) = self.bank.as_mut() else { return };
+        let Some(bank) = self.bank.as_mut() else {
+            return;
+        };
         for k in 0..MODES {
             let n = (k + 1) as f64;
             let freq = f0 * n * (1.0 + STIFFNESS * n * n).sqrt();
-            let c = mode(freq, decay / (1.0 + 0.03 * k as f64), 0.15 * n.powf(-rolloff), self.sample_rate);
+            let c = mode(
+                freq,
+                decay / (1.0 + 0.03 * k as f64),
+                0.15 * n.powf(-rolloff),
+                self.sample_rate,
+            );
             self.struck[slot * MODES + k] = c;
             bank.set_lane(slot * MODES + k, &[c]);
         }
@@ -103,7 +120,9 @@ impl GpuModal {
                 continue;
             }
             voice.held = false;
-            let Some(bank) = self.bank.as_mut() else { return };
+            let Some(bank) = self.bank.as_mut() else {
+                return;
+            };
             // Same numerators (so the sound continues smoothly), shorter decay.
             for k in 0..MODES {
                 let mut c = self.struck[slot * MODES + k];
@@ -127,16 +146,36 @@ impl Process for GpuModal {
     fn activate(&mut self, setup: &Setup) {
         self.sample_rate = setup.sample_rate;
         self.inputs = vec![vec![0.0; setup.max_block_size]; VOICES];
-        let silent = Biquad { b0: 0.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 };
+        let silent = Biquad {
+            b0: 0.0,
+            b1: 0.0,
+            b2: 0.0,
+            a1: 0.0,
+            a2: 0.0,
+        };
         self.struck = vec![silent; VOICES * MODES];
-        let lanes: Vec<Lane> =
-            (0..VOICES * MODES).map(|l| Lane { input: l / MODES, output: 0, sections: vec![silent] }).collect();
+        let lanes: Vec<Lane> = (0..VOICES * MODES)
+            .map(|l| Lane {
+                input: l / MODES,
+                output: 0,
+                sections: vec![silent],
+            })
+            .collect();
         #[cfg(test)]
         let force_cpu = FORCE_CPU.load(std::sync::atomic::Ordering::Relaxed);
         #[cfg(not(test))]
         let force_cpu = false;
-        let policy = if force_cpu { Policy::Off } else { Policy::resolve(Policy::Max) };
-        let node = NodeSetup { sample_rate: setup.sample_rate, max_block: setup.max_block_size, offline: setup.offline, policy };
+        let policy = if force_cpu {
+            Policy::Off
+        } else {
+            Policy::resolve(Policy::Max)
+        };
+        let node = NodeSetup {
+            sample_rate: setup.sample_rate,
+            max_block: setup.max_block_size,
+            offline: setup.offline,
+            policy,
+        };
         self.bank = Some(IirNode::new(&lanes, &node));
     }
 
@@ -150,11 +189,20 @@ impl Process for GpuModal {
 
     fn process(&mut self, ctx: &mut Context) {
         let n = ctx.io().frames();
-        let (decay, brightness) = (ctx.params().decay.value() as f64, ctx.params().brightness.value() as f64 / 100.0);
+        let (decay, brightness) = (
+            ctx.params().decay.value() as f64,
+            ctx.params().brightness.value() as f64 / 100.0,
+        );
         // Coefficients change per block; mallets start at their exact sample.
         for note in ctx.notes() {
             match note.kind {
-                NoteKind::On => self.note_on(note.key, note.velocity, note.offset as usize, decay, brightness),
+                NoteKind::On => self.note_on(
+                    note.key,
+                    note.velocity,
+                    note.offset as usize,
+                    decay,
+                    brightness,
+                ),
                 NoteKind::Off => self.note_off(note.key),
             }
         }
@@ -178,7 +226,9 @@ impl Process for GpuModal {
             voice.mallet_at = 0;
         }
 
-        let Some(bank) = self.bank.as_mut() else { return };
+        let Some(bank) = self.bank.as_mut() else {
+            return;
+        };
         let inputs: [&[f32]; VOICES] = std::array::from_fn(|v| &self.inputs[v][..n]);
         let volume = db_to_gain(ctx.params().volume.value());
         let out = ctx.io().channel_mut(0);
@@ -207,10 +257,20 @@ mod tests {
 
     /// Plays one note at real-time pace; returns the output and the latency.
     fn play(blocks: usize, release_at: usize) -> (Vec<f32>, usize) {
-        render(Harness::<GpuModal>::new(48_000.0, BLOCK), blocks, release_at, true)
+        render(
+            Harness::<GpuModal>::new(48_000.0, BLOCK),
+            blocks,
+            release_at,
+            true,
+        )
     }
 
-    fn render(mut h: Harness<GpuModal>, blocks: usize, release_at: usize, paced: bool) -> (Vec<f32>, usize) {
+    fn render(
+        mut h: Harness<GpuModal>,
+        blocks: usize,
+        release_at: usize,
+        paced: bool,
+    ) -> (Vec<f32>, usize) {
         h.set_param("volume", 0.0);
         let latency = h.latency() as usize;
         let mut out = Vec::new();
@@ -226,7 +286,9 @@ mod tests {
             assert_eq!(left, right);
             out.extend_from_slice(&left);
             if paced {
-                std::thread::sleep(std::time::Duration::from_micros((BLOCK as u64 * 1_000_000) / 48_000));
+                std::thread::sleep(std::time::Duration::from_micros(
+                    (BLOCK as u64 * 1_000_000) / 48_000,
+                ));
             }
         }
         (out, latency)
@@ -236,14 +298,22 @@ mod tests {
     fn an_offline_bounce_matches_the_cpu_without_latency() {
         let _serial = serial();
         // As fast as possible: real-time GPU processing would leave gaps.
-        let (offline, latency) = render(Harness::<GpuModal>::offline(48_000.0, BLOCK), 80, 50, false);
+        let (offline, latency) =
+            render(Harness::<GpuModal>::offline(48_000.0, BLOCK), 80, 50, false);
         assert_eq!(latency, 0, "offline rendering adds no latency");
         FORCE_CPU.store(true, std::sync::atomic::Ordering::Relaxed);
         let (cpu, _) = render(Harness::<GpuModal>::new(48_000.0, BLOCK), 80, 50, false);
         FORCE_CPU.store(false, std::sync::atomic::Ordering::Relaxed);
         let peak = cpu.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
-        let worst = offline.iter().zip(&cpu).map(|(g, c)| (g - c).abs()).fold(0.0f32, f32::max);
-        assert!(peak > 0.01 && worst < 1e-3 * peak, "offline GPU differs from the CPU by {worst} (peak {peak})");
+        let worst = offline
+            .iter()
+            .zip(&cpu)
+            .map(|(g, c)| (g - c).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            peak > 0.01 && worst < 1e-3 * peak,
+            "offline GPU differs from the CPU by {worst} (peak {peak})"
+        );
     }
 
     fn energy(s: &[f32]) -> f32 {
@@ -259,14 +329,24 @@ mod tests {
         let (gpu, latency) = play(80, usize::MAX);
         assert_eq!(cpu_latency, 0);
         assert!(energy(&cpu) > 1e-4, "the note is audible");
-        assert!(cpu[..10].iter().all(|&s| s == 0.0) && cpu[10..20].iter().any(|&s| s != 0.0), "starts at its offset");
+        assert!(
+            cpu[..10].iter().all(|&s| s == 0.0) && cpu[10..20].iter().any(|&s| s != 0.0),
+            "starts at its offset"
+        );
         if latency == 0 {
             return eprintln!("skipping the GPU comparison: no GPU");
         }
         assert_eq!(latency, 2 * BLOCK, "the GPU bank reports its delay");
         let peak = cpu.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
-        let worst = gpu[latency..].iter().zip(&cpu).map(|(g, c)| (g - c).abs()).fold(0.0f32, f32::max);
-        assert!(worst < 1e-3 * peak, "GPU output differs from the CPU by {worst} (peak {peak})");
+        let worst = gpu[latency..]
+            .iter()
+            .zip(&cpu)
+            .map(|(g, c)| (g - c).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            worst < 1e-3 * peak,
+            "GPU output differs from the CPU by {worst} (peak {peak})"
+        );
     }
 
     #[test]
@@ -276,11 +356,23 @@ mod tests {
         let (released, _) = play(120, 40);
         let at = 40 * BLOCK + latency;
         let tail = at + 48_00; // 100 ms after the release
-        assert!(energy(&released[tail..]) < energy(&held[tail..]) * 0.01, "release damps the note");
+        assert!(
+            energy(&released[tail..]) < energy(&held[tail..]) * 0.01,
+            "release damps the note"
+        );
         // No click: the release keeps the waveform continuous.
-        let jump = released[at - 64..at + 64].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
-        let normal = held[at - 64..at + 64].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
-        assert!(jump <= normal * 1.5 + 1e-6, "release step {jump} vs. {normal} while held");
+        let jump = released[at - 64..at + 64]
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0f32, f32::max);
+        let normal = held[at - 64..at + 64]
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            jump <= normal * 1.5 + 1e-6,
+            "release step {jump} vs. {normal} while held"
+        );
     }
 }
 
@@ -288,6 +380,9 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn loads_state_saved_by_1_4_0() {
-    let n = ferritron::testing::check_fixture::<GpuModal>(include_str!("../../../tests/fixtures/1.4.0/gpu-modal.json")).unwrap_or_else(|e| panic!("{e}"));
+    let n = ferritron::testing::check_fixture::<GpuModal>(include_str!(
+        "../../../tests/fixtures/1.4.0/gpu-modal.json"
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
     assert!(n > 0);
 }

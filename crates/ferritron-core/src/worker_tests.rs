@@ -8,7 +8,10 @@ static TURN: Mutex<()> = Mutex::new(());
 fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
     let start = Instant::now();
     while !cond() {
-        assert!(start.elapsed() < Duration::from_secs(5), "timed out waiting for {what}");
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "timed out waiting for {what}"
+        );
         std::thread::sleep(Duration::from_millis(2));
     }
 }
@@ -54,7 +57,12 @@ struct Handles {
 }
 
 fn probe(interval_ms: u64, panics: bool) -> (Arc<Slot>, Handles) {
-    let h = Handles { steps: Arc::default(), setups: Arc::default(), dropped: Arc::default(), flushed: Arc::default() };
+    let h = Handles {
+        steps: Arc::default(),
+        setups: Arc::default(),
+        dropped: Arc::default(),
+        flushed: Arc::default(),
+    };
     let p = Probe {
         steps: h.steps.clone(),
         setups: h.setups.clone(),
@@ -67,7 +75,14 @@ fn probe(interval_ms: u64, panics: bool) -> (Arc<Slot>, Handles) {
 }
 
 fn setup() -> Setup {
-    Setup { sample_rate: 48_000.0, max_block_size: 512, offline: false, quality: crate::Quality::Normal, layout: Default::default(), latency: 0 }
+    Setup {
+        sample_rate: 48_000.0,
+        max_block_size: 512,
+        offline: false,
+        quality: crate::Quality::Normal,
+        layout: Default::default(),
+        latency: 0,
+    }
 }
 
 #[test]
@@ -83,15 +98,24 @@ fn the_worker_thread_calls_workers_at_their_interval_and_stops_when_none_are_lef
     let calls = h.steps.load(Ordering::SeqCst) - before;
     assert!((3..=14).contains(&calls), "{calls} calls in 100 ms");
     unregister(&slot);
-    assert!(h.dropped.load(Ordering::SeqCst), "the worker is dropped with its instance");
+    assert!(
+        h.dropped.load(Ordering::SeqCst),
+        "the worker is dropped with its instance"
+    );
     let after = h.steps.load(Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(40));
-    assert_eq!(h.steps.load(Ordering::SeqCst), after, "no calls after unregister");
+    assert_eq!(
+        h.steps.load(Ordering::SeqCst),
+        after,
+        "no calls after unregister"
+    );
     wait_until("the thread to exit", || !thread_running());
     // and it comes back for the next worker
     let (slot2, h2) = probe(10, false);
     register(&slot2);
-    wait_until("a call after restart", || h2.steps.load(Ordering::SeqCst) >= 1);
+    wait_until("a call after restart", || {
+        h2.steps.load(Ordering::SeqCst) >= 1
+    });
     unregister(&slot2);
 }
 
@@ -102,7 +126,10 @@ fn the_worker_thread_flushes_denormals() {
     register(&slot);
     wait_until("a call", || h.steps.load(Ordering::SeqCst) >= 1);
     if cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
-        assert!(h.flushed.load(Ordering::SeqCst), "denormals are flushed to zero on the worker thread");
+        assert!(
+            h.flushed.load(Ordering::SeqCst),
+            "denormals are flushed to zero on the worker thread"
+        );
     }
     unregister(&slot);
 }
@@ -126,7 +153,9 @@ fn a_panicking_worker_is_switched_off_and_the_others_go_on() {
     register(&bad);
     register(&good);
     wait_until("the good worker", || hg.steps.load(Ordering::SeqCst) >= 3);
-    wait_until("the bad worker to be dropped", || hb.dropped.load(Ordering::SeqCst));
+    wait_until("the bad worker to be dropped", || {
+        hb.dropped.load(Ordering::SeqCst)
+    });
     unregister(&bad);
     unregister(&good);
 }
@@ -139,12 +168,34 @@ struct Two {
     changes: crate::ParamChanges,
 }
 static INFOS: [ParamInfo; 2] = [
-    ParamInfo { id: 1, key: "a", name: "A", unit: "", kind: ParamKind::Float { min: 0.0, max: 1.0 }, default: 0.0, scale: crate::ParamScale::Linear, text: None },
-    ParamInfo { id: 2, key: "b", name: "B", unit: "", kind: ParamKind::Float { min: 0.0, max: 1.0 }, default: 0.0, scale: crate::ParamScale::Linear, text: None },
+    ParamInfo {
+        id: 1,
+        key: "a",
+        name: "A",
+        unit: "",
+        kind: ParamKind::Float { min: 0.0, max: 1.0 },
+        default: 0.0,
+        scale: crate::ParamScale::Linear,
+        text: None,
+    },
+    ParamInfo {
+        id: 2,
+        key: "b",
+        name: "B",
+        unit: "",
+        kind: ParamKind::Float { min: 0.0, max: 1.0 },
+        default: 0.0,
+        scale: crate::ParamScale::Linear,
+        text: None,
+    },
 ];
 impl Default for Two {
     fn default() -> Self {
-        Self { a: FloatParam::new(0.0), b: FloatParam::new(0.0), changes: crate::ParamChanges::new(2) }
+        Self {
+            a: FloatParam::new(0.0),
+            b: FloatParam::new(0.0),
+            changes: crate::ParamChanges::new(2),
+        }
     }
 }
 impl ParamSet for Two {
@@ -179,15 +230,24 @@ static LOG: Mutex<Option<Log>> = Mutex::new(None);
 impl Worker for Logger {
     type Plugin = Plug;
     fn new(_ctx: &mut WorkerContext<'_, Plug>) -> Self {
-        Logger { log: LOG.lock().unwrap().clone().unwrap() }
+        Logger {
+            log: LOG.lock().unwrap().clone().unwrap(),
+        }
     }
     fn activated(&mut self, ctx: &mut WorkerContext<'_, Plug>, setup: &Setup) {
-        self.log.lock().unwrap().push(format!("activated {} {}", setup.sample_rate, ctx.sample_rate()));
+        self.log.lock().unwrap().push(format!(
+            "activated {} {}",
+            setup.sample_rate,
+            ctx.sample_rate()
+        ));
     }
     fn params_changed(&mut self, ctx: &mut WorkerContext<'_, Plug>, changed: &ChangedParams<'_>) {
         let a = changed.contains(&ctx.params().a);
         let b = changed.contains(&ctx.params().b);
-        self.log.lock().unwrap().push(format!("changed {:?} a={a} b={b}", changed.indices()));
+        self.log
+            .lock()
+            .unwrap()
+            .push(format!("changed {:?} a={a} b={b}", changed.indices()));
     }
 }
 
@@ -208,13 +268,20 @@ fn parameter_changes_are_batched_and_the_first_call_lists_every_parameter() {
     let (slot, params, handle) = typed(&log);
     // Not registered with the thread: driven by hand, so the batching is exact.
     assert!(slot.run(true, Instant::now()).is_some());
-    assert_eq!(log.lock().unwrap().as_slice(), ["changed [0, 1] a=true b=true"], "the first call lists them all");
+    assert_eq!(
+        log.lock().unwrap().as_slice(),
+        ["changed [0, 1] a=true b=true"],
+        "the first call lists them all"
+    );
     // a burst of changes between two calls is one call, listing what moved
     for v in [0.1, 0.2, 0.3] {
         params.write(&params.a, v);
     }
     assert!(slot.run(true, Instant::now()).is_some());
-    assert_eq!(log.lock().unwrap().last().unwrap(), "changed [0] a=true b=false");
+    assert_eq!(
+        log.lock().unwrap().last().unwrap(),
+        "changed [0] a=true b=false"
+    );
     // nothing changed: no params_changed
     let n = log.lock().unwrap().len();
     assert!(slot.run(true, Instant::now()).is_some());

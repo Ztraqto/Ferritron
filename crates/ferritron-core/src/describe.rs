@@ -34,7 +34,11 @@ pub(crate) fn string(s: &str) -> String {
 }
 
 fn number(v: f64) -> String {
-    if v.is_finite() { format!("{v}") } else { "0".into() }
+    if v.is_finite() {
+        format!("{v}")
+    } else {
+        "0".into()
+    }
 }
 
 /// The description of plugin `P`.
@@ -45,17 +49,32 @@ pub(crate) fn json<P: Process + PluginMeta>() -> String {
     for (index, p) in all_params::<P>() {
         let mut c = std::mem::MaybeUninit::<ParamInfoC>::uninit();
         // SAFETY: `index` is below param_count.
-        let flags = if unsafe { crate::abi::param_info_of::<P>(index as u32, c.as_mut_ptr()) } { unsafe { c.assume_init() }.flags } else { 0 };
+        let flags = if unsafe { crate::abi::param_info_of::<P>(index as u32, c.as_mut_ptr()) } {
+            unsafe { c.assume_init() }.flags
+        } else {
+            0
+        };
         let (kind, min, max, choices) = match p.kind {
             ParamKind::Float { min, max } => ("float", min, max, String::new()),
             ParamKind::Int { min, max } => ("int", min as f64, max as f64, String::new()),
             ParamKind::Bool => ("bool", 0.0, 1.0, String::new()),
             ParamKind::Enum { choices } => {
-                let names: Vec<String> = (0..choices.len()).map(|n| string(&localized.format(index, p, n as f64))).collect();
-                ("enum", 0.0, choices.len().saturating_sub(1) as f64, format!(",\"choices\":[{}]", names.join(",")))
+                let names: Vec<String> = (0..choices.len())
+                    .map(|n| string(&localized.format(index, p, n as f64)))
+                    .collect();
+                (
+                    "enum",
+                    0.0,
+                    choices.len().saturating_sub(1) as f64,
+                    format!(",\"choices\":[{}]", names.join(",")),
+                )
             }
         };
-        let name = if p.key == "ferritron.mcp" { p.name } else { localized.name_of(index, p) };
+        let name = if p.key == "ferritron.mcp" {
+            p.name
+        } else {
+            localized.name_of(index, p)
+        };
         params.push(format!(
             "{{\"key\":{},\"id\":{},\"name\":{},\"unit\":{},\"kind\":\"{kind}\",\"min\":{},\"max\":{},\"default\":{},\"steps\":{},\"flags\":{flags}{choices}}}",
             string(p.key),
@@ -68,14 +87,22 @@ pub(crate) fn json<P: Process + PluginMeta>() -> String {
             p.step_count(),
         ));
     }
-    let messages: Vec<String> = localized.ui_messages().iter().map(|(k, v)| format!("{}:{}", string(k), string(v))).collect();
+    let messages: Vec<String> = localized
+        .ui_messages()
+        .iter()
+        .map(|(k, v)| format!("{}:{}", string(k), string(v)))
+        .collect();
     format!(
         "{{\"id\":{},\"name\":{},\"vendor\":{},\"version\":{},\"kind\":\"{}\",\"language\":{},\"params\":[{}],\"messages\":{{{}}}}}",
         string(info.id),
         string(info.name),
         string(info.vendor),
         string(info.version),
-        if matches!(info.kind, crate::PluginKind::Instrument) { "instrument" } else { "effect" },
+        if matches!(info.kind, crate::PluginKind::Instrument) {
+            "instrument"
+        } else {
+            "effect"
+        },
         string(&localized.language),
         params.join(","),
         messages.join(","),

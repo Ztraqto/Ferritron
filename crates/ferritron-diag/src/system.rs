@@ -50,11 +50,18 @@ pub fn collect() -> System {
     s.host_file = file;
     s.host_name = name.filter(|n| !n.trim().is_empty());
     s.host_version = version.filter(|v| !v.trim().is_empty());
-    s.format = imp::own_module().map_or_else(|| "Unknown".to_string(), |p| {
-        let f = format_of(&p);
-        // the code is in the executable itself: a standalone app
-        if f == "Unknown" && std::env::current_exe().is_ok_and(|e| e.to_string_lossy() == p) { "Standalone".to_string() } else { f.to_string() }
-    });
+    s.format = imp::own_module().map_or_else(
+        || "Unknown".to_string(),
+        |p| {
+            let f = format_of(&p);
+            // the code is in the executable itself: a standalone app
+            if f == "Unknown" && std::env::current_exe().is_ok_and(|e| e.to_string_lossy() == p) {
+                "Standalone".to_string()
+            } else {
+                f.to_string()
+            }
+        },
+    );
     s
 }
 
@@ -99,8 +106,16 @@ fn cpu_brand() -> String {
             bytes.extend_from_slice(&v.to_le_bytes());
         }
     }
-    let s = String::from_utf8_lossy(&bytes).trim_matches(char::from(0)).split_whitespace().collect::<Vec<_>>().join(" ");
-    if s.is_empty() { "Unknown x86 CPU".into() } else { s }
+    let s = String::from_utf8_lossy(&bytes)
+        .trim_matches(char::from(0))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if s.is_empty() {
+        "Unknown x86 CPU".into()
+    } else {
+        s
+    }
 }
 
 #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
@@ -134,7 +149,11 @@ fn simd() -> String {
             v.push("NEON");
         }
     }
-    if v.is_empty() { "none detected".into() } else { v.join(" ") }
+    if v.is_empty() {
+        "none detected".into()
+    } else {
+        v.join(" ")
+    }
 }
 
 #[cfg(windows)]
@@ -181,12 +200,25 @@ mod imp {
     unsafe extern "system" {
         fn GetFileVersionInfoSizeW(file: *const u16, handle: *mut u32) -> u32;
         fn GetFileVersionInfoW(file: *const u16, handle: u32, len: u32, data: *mut c_void) -> i32;
-        fn VerQueryValueW(block: *const c_void, sub_block: *const u16, buffer: *mut *mut c_void, len: *mut u32) -> i32;
+        fn VerQueryValueW(
+            block: *const c_void,
+            sub_block: *const u16,
+            buffer: *mut *mut c_void,
+            len: *mut u32,
+        ) -> i32;
     }
 
     #[link(name = "advapi32")]
     unsafe extern "system" {
-        fn RegGetValueW(key: *mut c_void, sub_key: *const u16, value: *const u16, flags: u32, ty: *mut u32, data: *mut c_void, len: *mut u32) -> i32;
+        fn RegGetValueW(
+            key: *mut c_void,
+            sub_key: *const u16,
+            value: *const u16,
+            flags: u32,
+            ty: *mut u32,
+            data: *mut c_void,
+            len: *mut u32,
+        ) -> i32;
     }
 
     const HKEY_LOCAL_MACHINE: isize = 0x8000_0002u32 as i32 as isize;
@@ -211,7 +243,17 @@ mod imp {
         let mut buf = [0u16; 256];
         let mut len = (buf.len() * 2) as u32;
         // SAFETY: the buffer and its length in bytes are passed together.
-        let r = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE as *mut c_void, sub.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, null_mut(), buf.as_mut_ptr().cast(), &mut len) };
+        let r = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE as *mut c_void,
+                sub.as_ptr(),
+                name.as_ptr(),
+                RRF_RT_REG_SZ,
+                null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut len,
+            )
+        };
         (r == 0).then(|| from_wide(&buf)).filter(|s| !s.is_empty())
     }
 
@@ -220,12 +262,29 @@ mod imp {
         let mut v = 0u32;
         let mut len = 4u32;
         // SAFETY: a DWORD and its size.
-        let r = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE as *mut c_void, sub.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, null_mut(), (&mut v as *mut u32).cast(), &mut len) };
+        let r = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE as *mut c_void,
+                sub.as_ptr(),
+                name.as_ptr(),
+                RRF_RT_REG_DWORD,
+                null_mut(),
+                (&mut v as *mut u32).cast(),
+                &mut len,
+            )
+        };
         (r == 0).then_some(v)
     }
 
     pub fn os() -> String {
-        let mut info = OsVersionInfoW { size: std::mem::size_of::<OsVersionInfoW>() as u32, major: 0, minor: 0, build: 0, platform: 0, csd: [0; 128] };
+        let mut info = OsVersionInfoW {
+            size: std::mem::size_of::<OsVersionInfoW>() as u32,
+            major: 0,
+            minor: 0,
+            build: 0,
+            platform: 0,
+            csd: [0; 128],
+        };
         // SAFETY: the structure's size is set as the call requires.
         if unsafe { RtlGetVersion(&mut info) } != 0 {
             return "Windows (version unknown)".into();
@@ -238,14 +297,30 @@ mod imp {
             (6, 1, _) => "Windows 7".to_string(),
             (a, b, _) => format!("Windows {a}.{b}"),
         };
-        let edition = reg_string("EditionID").map(|e| format!(" {e}")).unwrap_or_default();
-        let display = reg_string("DisplayVersion").map(|d| format!(" {d}")).unwrap_or_default();
-        let ubr = reg_dword("UBR").map(|u| format!(".{u}")).unwrap_or_default();
+        let edition = reg_string("EditionID")
+            .map(|e| format!(" {e}"))
+            .unwrap_or_default();
+        let display = reg_string("DisplayVersion")
+            .map(|d| format!(" {d}"))
+            .unwrap_or_default();
+        let ubr = reg_dword("UBR")
+            .map(|u| format!(".{u}"))
+            .unwrap_or_default();
         format!("{name}{edition}{display} (build {}{ubr})", info.build)
     }
 
     pub fn memory() -> Option<u64> {
-        let mut m = MemoryStatusEx { length: std::mem::size_of::<MemoryStatusEx>() as u32, load: 0, total_phys: 0, avail_phys: 0, total_page: 0, avail_page: 0, total_virtual: 0, avail_virtual: 0, avail_extended: 0 };
+        let mut m = MemoryStatusEx {
+            length: std::mem::size_of::<MemoryStatusEx>() as u32,
+            load: 0,
+            total_phys: 0,
+            avail_phys: 0,
+            total_page: 0,
+            avail_page: 0,
+            total_virtual: 0,
+            avail_virtual: 0,
+            avail_extended: 0,
+        };
         // SAFETY: the length is set as the call requires.
         (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then_some(m.total_phys)
     }
@@ -262,7 +337,14 @@ mod imp {
         let mut module: *mut c_void = null_mut();
         let addr = own_module as fn() -> Option<String> as *const u16;
         // SAFETY: FROM_ADDRESS takes any address inside the module; UNCHANGED_REFCOUNT needs no release.
-        let ok = unsafe { GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, addr, &mut module) };
+        let ok = unsafe {
+            GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                    | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                addr,
+                &mut module,
+            )
+        };
         if ok == 0 {
             return None;
         }
@@ -271,7 +353,9 @@ mod imp {
 
     /// The host's executable (file name only), its product name and version.
     pub fn host() -> (String, Option<String>, Option<String>) {
-        let Some(path) = module_path(null_mut()) else { return ("Unknown".into(), None, None) };
+        let Some(path) = module_path(null_mut()) else {
+            return ("Unknown".into(), None, None);
+        };
         let (name, version) = version_strings(&path);
         (super::file_name(&path), name, version)
     }
@@ -294,7 +378,8 @@ mod imp {
             let mut p: *mut c_void = null_mut();
             let mut len = 0u32;
             // SAFETY: `block` holds the version resource read above; the answer points into it.
-            let ok = unsafe { VerQueryValueW(block.as_ptr().cast(), sub.as_ptr(), &mut p, &mut len) };
+            let ok =
+                unsafe { VerQueryValueW(block.as_ptr().cast(), sub.as_ptr(), &mut p, &mut len) };
             (ok != 0 && !p.is_null() && len > 0).then_some((p as *const u8, len))
         };
         let mut langs = Vec::new();
@@ -305,7 +390,11 @@ mod imp {
                 langs.push(format!("{:04x}{:04x}", pair[0], pair[1]));
             }
         }
-        langs.extend(["040904b0".to_string(), "040904e4".to_string(), "000004b0".to_string()]);
+        langs.extend([
+            "040904b0".to_string(),
+            "040904e4".to_string(),
+            "000004b0".to_string(),
+        ]);
         let get = |name: &str| -> Option<String> {
             langs.iter().find_map(|l| {
                 let (p, len) = query(&format!("\\StringFileInfo\\{l}\\{name}"))?;
@@ -314,7 +403,10 @@ mod imp {
                 Some(from_wide(w).trim().to_string()).filter(|s| !s.is_empty())
             })
         };
-        (get("ProductName"), get("ProductVersion").or_else(|| get("FileVersion")))
+        (
+            get("ProductName"),
+            get("ProductVersion").or_else(|| get("FileVersion")),
+        )
     }
 }
 
@@ -337,13 +429,22 @@ mod unix_common {
 
     /// The file this code was loaded from.
     pub fn own_module() -> Option<String> {
-        let mut info = DlInfo { fname: std::ptr::null(), fbase: std::ptr::null_mut(), sname: std::ptr::null(), saddr: std::ptr::null_mut() };
+        let mut info = DlInfo {
+            fname: std::ptr::null(),
+            fbase: std::ptr::null_mut(),
+            sname: std::ptr::null(),
+            saddr: std::ptr::null_mut(),
+        };
         let addr = own_module as fn() -> Option<String> as *const c_void;
         // SAFETY: any address inside a loaded image; `fname` stays valid while the image is loaded.
         if unsafe { dladdr(addr, &mut info) } == 0 || info.fname.is_null() {
             return None;
         }
-        Some(unsafe { CStr::from_ptr(info.fname) }.to_string_lossy().into_owned())
+        Some(
+            unsafe { CStr::from_ptr(info.fname) }
+                .to_string_lossy()
+                .into_owned(),
+        )
     }
 }
 
@@ -353,22 +454,50 @@ mod imp {
     use std::ffi::{CString, c_char, c_int, c_void};
 
     unsafe extern "C" {
-        fn sysctlbyname(name: *const c_char, oldp: *mut c_void, oldlenp: *mut usize, newp: *mut c_void, newlen: usize) -> c_int;
+        fn sysctlbyname(
+            name: *const c_char,
+            oldp: *mut c_void,
+            oldlenp: *mut usize,
+            newp: *mut c_void,
+            newlen: usize,
+        ) -> c_int;
     }
 
     fn sysctl_string(name: &str) -> Option<String> {
         let n = CString::new(name).ok()?;
         let mut len = 0usize;
         // SAFETY: asks for the size first.
-        if unsafe { sysctlbyname(n.as_ptr(), std::ptr::null_mut(), &mut len, std::ptr::null_mut(), 0) } != 0 || len == 0 {
+        if unsafe {
+            sysctlbyname(
+                n.as_ptr(),
+                std::ptr::null_mut(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        } != 0
+            || len == 0
+        {
             return None;
         }
         let mut buf = vec![0u8; len];
         // SAFETY: the buffer has the size given.
-        if unsafe { sysctlbyname(n.as_ptr(), buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) } != 0 {
+        if unsafe {
+            sysctlbyname(
+                n.as_ptr(),
+                buf.as_mut_ptr().cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        } != 0
+        {
             return None;
         }
-        let end = buf.iter().position(|&b| b == 0).unwrap_or(len.min(buf.len()));
+        let end = buf
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(len.min(buf.len()));
         Some(String::from_utf8_lossy(&buf[..end]).trim().to_string()).filter(|s| !s.is_empty())
     }
 
@@ -377,13 +506,26 @@ mod imp {
         let mut v = 0u64;
         let mut len = 8usize;
         // SAFETY: an 8-byte value.
-        (unsafe { sysctlbyname(n.as_ptr(), (&mut v as *mut u64).cast(), &mut len, std::ptr::null_mut(), 0) } == 0).then_some(v)
+        (unsafe {
+            sysctlbyname(
+                n.as_ptr(),
+                (&mut v as *mut u64).cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        } == 0)
+            .then_some(v)
     }
 
     pub fn os() -> String {
         let v = sysctl_string("kern.osproductversion").unwrap_or_else(|| "?".into());
-        let build = sysctl_string("kern.osversion").map(|b| format!(" (build {b})")).unwrap_or_default();
-        let model = sysctl_string("hw.model").map(|m| format!(", {m}")).unwrap_or_default();
+        let build = sysctl_string("kern.osversion")
+            .map(|b| format!(" (build {b})"))
+            .unwrap_or_default();
+        let model = sysctl_string("hw.model")
+            .map(|m| format!(", {m}"))
+            .unwrap_or_default();
         format!("macOS {v}{build}{model}")
     }
 
@@ -398,10 +540,19 @@ mod imp {
 
     /// The app bundle's name and version (from its Info.plist, when it is XML), or the executable's name.
     pub fn host() -> (String, Option<String>, Option<String>) {
-        let Ok(exe) = std::env::current_exe() else { return ("Unknown".into(), None, None) };
-        let file = exe.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-        let bundle = exe.ancestors().find(|a| a.extension().is_some_and(|e| e == "app"));
-        let Some(bundle) = bundle else { return (file, None, None) };
+        let Ok(exe) = std::env::current_exe() else {
+            return ("Unknown".into(), None, None);
+        };
+        let file = exe
+            .file_name()
+            .map(|f| f.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let bundle = exe
+            .ancestors()
+            .find(|a| a.extension().is_some_and(|e| e == "app"));
+        let Some(bundle) = bundle else {
+            return (file, None, None);
+        };
         let plist = std::fs::read_to_string(bundle.join("Contents/Info.plist")).unwrap_or_default();
         let value = |key: &str| -> Option<String> {
             let at = plist.find(&format!("<key>{key}</key>"))?;
@@ -410,8 +561,19 @@ mod imp {
             let e = rest[s..].find("</string>")?;
             Some(rest[s..s + e].trim().to_string())
         };
-        let name = value("CFBundleName").or_else(|| bundle.file_stem().map(|s| s.to_string_lossy().into_owned()));
-        (format!("{}.app", bundle.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or(file)), name, value("CFBundleShortVersionString"))
+        let name = value("CFBundleName")
+            .or_else(|| bundle.file_stem().map(|s| s.to_string_lossy().into_owned()));
+        (
+            format!(
+                "{}.app",
+                bundle
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or(file)
+            ),
+            name,
+            value("CFBundleShortVersionString"),
+        )
     }
 }
 
@@ -420,27 +582,47 @@ mod imp {
     pub use super::unix_common::own_module;
 
     pub fn os() -> String {
-        let pretty = std::fs::read_to_string("/etc/os-release").ok().and_then(|t| {
-            t.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|v| v.trim_matches('"').to_string())
-        });
-        let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").map(|k| format!(" (kernel {})", k.trim())).unwrap_or_default();
+        let pretty = std::fs::read_to_string("/etc/os-release")
+            .ok()
+            .and_then(|t| {
+                t.lines()
+                    .find_map(|l| l.strip_prefix("PRETTY_NAME="))
+                    .map(|v| v.trim_matches('"').to_string())
+            });
+        let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease")
+            .map(|k| format!(" (kernel {})", k.trim()))
+            .unwrap_or_default();
         format!("{}{kernel}", pretty.unwrap_or_else(|| "Linux".into()))
     }
 
     pub fn memory() -> Option<u64> {
         let t = std::fs::read_to_string("/proc/meminfo").ok()?;
-        let kb: u64 = t.lines().find_map(|l| l.strip_prefix("MemTotal:"))?.trim().trim_end_matches("kB").trim().parse().ok()?;
+        let kb: u64 = t
+            .lines()
+            .find_map(|l| l.strip_prefix("MemTotal:"))?
+            .trim()
+            .trim_end_matches("kB")
+            .trim()
+            .parse()
+            .ok()?;
         Some(kb * 1024)
     }
 
     #[allow(dead_code)]
     pub fn cpu_brand() -> Option<String> {
         let t = std::fs::read_to_string("/proc/cpuinfo").ok()?;
-        t.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim() == "model name" || k.trim() == "Model").map(|(_, v)| v.trim().to_string()))
+        t.lines().find_map(|l| {
+            l.split_once(':')
+                .filter(|(k, _)| k.trim() == "model name" || k.trim() == "Model")
+                .map(|(_, v)| v.trim().to_string())
+        })
     }
 
     pub fn host() -> (String, Option<String>, Option<String>) {
-        let file = std::env::current_exe().ok().and_then(|e| e.file_name().map(|f| f.to_string_lossy().into_owned())).unwrap_or_else(|| "Unknown".into());
+        let file = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.file_name().map(|f| f.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "Unknown".into());
         (file, None, None)
     }
 }
@@ -475,9 +657,20 @@ mod tests {
 
     #[test]
     fn formats_from_paths() {
-        assert_eq!(format_of(r"C:\Program Files\Common Files\VST3\Plug.vst3\Contents\x86_64-win\Plug.vst3"), "VST3");
-        assert_eq!(format_of("/Library/Audio/Plug-Ins/CLAP/Plug.clap/Contents/MacOS/Plug"), "CLAP");
-        assert_eq!(format_of("/Library/Audio/Plug-Ins/Components/Plug.component/Contents/MacOS/Plug"), "AU");
+        assert_eq!(
+            format_of(
+                r"C:\Program Files\Common Files\VST3\Plug.vst3\Contents\x86_64-win\Plug.vst3"
+            ),
+            "VST3"
+        );
+        assert_eq!(
+            format_of("/Library/Audio/Plug-Ins/CLAP/Plug.clap/Contents/MacOS/Plug"),
+            "CLAP"
+        );
+        assert_eq!(
+            format_of("/Library/Audio/Plug-Ins/Components/Plug.component/Contents/MacOS/Plug"),
+            "AU"
+        );
         assert_eq!(format_of("/usr/lib/lv2/plug.lv2/plug.so"), "LV2");
         assert_eq!(format_of("/tmp/deps/plug-1234.exe"), "Unknown");
     }
@@ -486,6 +679,10 @@ mod tests {
     fn collects_something_without_paths() {
         let s = collect();
         assert!(!s.os.is_empty() && !s.cpu.is_empty() && s.threads >= 1);
-        assert!(!s.host_file.contains('/') && !s.host_file.contains('\\'), "only the file name: {}", s.host_file);
+        assert!(
+            !s.host_file.contains('/') && !s.host_file.contains('\\'),
+            "only the file name: {}",
+            s.host_file
+        );
     }
 }

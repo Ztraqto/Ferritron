@@ -243,7 +243,13 @@ impl Biquad {
     }
 
     /// Passes the signal through unchanged.
-    pub const IDENTITY: Self = Self { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 };
+    pub const IDENTITY: Self = Self {
+        b0: 1.0,
+        b1: 0.0,
+        b2: 0.0,
+        a1: 0.0,
+        a2: 0.0,
+    };
 
     fn normalized(b: [f64; 3], a: [f64; 3]) -> Self {
         Self {
@@ -262,12 +268,18 @@ impl Biquad {
 
     pub fn lowpass(freq: f64, q: f64, sample_rate: f64) -> Self {
         let (cos, alpha) = Self::prepare(freq, q, sample_rate);
-        Self::normalized([(1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0], [1.0 + alpha, -2.0 * cos, 1.0 - alpha])
+        Self::normalized(
+            [(1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0],
+            [1.0 + alpha, -2.0 * cos, 1.0 - alpha],
+        )
     }
 
     pub fn highpass(freq: f64, q: f64, sample_rate: f64) -> Self {
         let (cos, alpha) = Self::prepare(freq, q, sample_rate);
-        Self::normalized([(1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0], [1.0 + alpha, -2.0 * cos, 1.0 - alpha])
+        Self::normalized(
+            [(1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0],
+            [1.0 + alpha, -2.0 * cos, 1.0 - alpha],
+        )
     }
 
     /// Band-pass with 0 dB gain at `freq`; with a high `q`, a resonator.
@@ -280,12 +292,20 @@ impl Biquad {
     pub fn peaking(freq: f64, q: f64, gain_db: f64, sample_rate: f64) -> Self {
         let (cos, alpha) = Self::prepare(freq, q, sample_rate);
         let a = 10f64.powf(gain_db / 40.0);
-        Self::normalized([1.0 + alpha * a, -2.0 * cos, 1.0 - alpha * a], [1.0 + alpha / a, -2.0 * cos, 1.0 - alpha / a])
+        Self::normalized(
+            [1.0 + alpha * a, -2.0 * cos, 1.0 - alpha * a],
+            [1.0 + alpha / a, -2.0 * cos, 1.0 - alpha / a],
+        )
     }
 }
 
 fn mat_mul(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
-    [a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3]]
+    [
+        a[0] * b[0] + a[1] * b[2],
+        a[0] * b[1] + a[1] * b[3],
+        a[2] * b[0] + a[3] * b[2],
+        a[2] * b[1] + a[3] * b[3],
+    ]
 }
 
 const IDENTITY: [f64; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -355,10 +375,15 @@ fn check_chain(stages: &[&[Lane]]) -> Result<(usize, usize), String> {
     let mut available = inputs;
     for (k, stage) in stages.iter().enumerate() {
         if stage.is_empty() || stage.len() > MAX_DISPATCH {
-            return Err(format!("stage {k}: an IIR bank needs 1 to {MAX_DISPATCH} lanes"));
+            return Err(format!(
+                "stage {k}: an IIR bank needs 1 to {MAX_DISPATCH} lanes"
+            ));
         }
         if let Some(lane) = stage.iter().find(|l| l.input >= available) {
-            return Err(format!("stage {k} reads channel {}, but its input has {available} channels", lane.input));
+            return Err(format!(
+                "stage {k} reads channel {}, but its input has {available} channels",
+                lane.input
+            ));
         }
         available = stage.iter().map(|l| l.output + 1).max().unwrap_or(0);
     }
@@ -378,19 +403,37 @@ impl IirBank {
     pub fn chain(stages: &[&[Lane]], max_block: usize) -> Result<Self, String> {
         let max_block = max_block.max(1);
         let (inputs, outputs) = check_chain(stages)?;
-        if stages.iter().flat_map(|s| s.iter()).any(|l| l.output >= MAX_DISPATCH) || max_block.div_ceil(256) > MAX_DISPATCH {
+        if stages
+            .iter()
+            .flat_map(|s| s.iter())
+            .any(|l| l.output >= MAX_DISPATCH)
+            || max_block.div_ceil(256) > MAX_DISPATCH
+        {
             return Err("too many outputs or too large a block".into());
         }
         let ctx = context()?;
         let device = &ctx.device;
         let buffer = |label: &'static str, size: usize, usage: wgpu::BufferUsages| {
-            device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: size.max(16) as u64, usage, mapped_at_creation: false })
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size.max(16) as u64,
+                usage,
+                mapped_at_creation: false,
+            })
         };
         use wgpu::BufferUsages as U;
         let group = |pipeline: &wgpu::ComputePipeline, entries: &[wgpu::BindGroupEntry]| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipeline.get_bind_group_layout(0), entries })
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &pipeline.get_bind_group_layout(0),
+                entries,
+            })
         };
-        let input = buffer("iir input", inputs * max_block * 4, U::STORAGE | U::COPY_DST);
+        let input = buffer(
+            "iir input",
+            inputs * max_block * 4,
+            U::STORAGE | U::COPY_DST,
+        );
         let mut lane_sections = Vec::new();
         let mut coefs = Vec::new();
         let mut built: Vec<Stage> = Vec::with_capacity(stages.len());
@@ -401,31 +444,94 @@ impl IirBank {
             let mut table = Vec::with_capacity(lanes.len() * 4);
             for lane in lanes.iter() {
                 // Section indices in a stage's table are relative to the stage.
-                table.extend([(coefs.len() - first_section) as u32, lane.sections.len() as u32, lane.input as u32, lane.output as u32]);
+                table.extend([
+                    (coefs.len() - first_section) as u32,
+                    lane.sections.len() as u32,
+                    lane.input as u32,
+                    lane.output as u32,
+                ]);
                 lane_sections.push((coefs.len(), lane.sections.len()));
                 coefs.extend_from_slice(&lane.sections);
             }
             let sections = first_section..coefs.len();
             let params = buffer("iir params", 32, U::UNIFORM | U::COPY_DST);
             let lane_buffer = buffer("iir lanes", table.len() * 4, U::STORAGE | U::COPY_DST);
-            let coef_buffer = buffer("iir coefficients", sections.len() * 13 * 4, U::STORAGE | U::COPY_DST);
-            let state = buffer("iir state", sections.len() * 8, U::STORAGE | U::COPY_DST | U::COPY_SRC);
-            let work = buffer("iir lane signals", lanes.len() * max_block.next_multiple_of(256) * 4, U::STORAGE);
-            let partial = buffer("iir partial sums", chunks * stage_outputs * max_block * 4, U::STORAGE);
-            let out = buffer("iir output", stage_outputs * max_block * 4, U::STORAGE | U::COPY_SRC);
+            let coef_buffer = buffer(
+                "iir coefficients",
+                sections.len() * 13 * 4,
+                U::STORAGE | U::COPY_DST,
+            );
+            let state = buffer(
+                "iir state",
+                sections.len() * 8,
+                U::STORAGE | U::COPY_DST | U::COPY_SRC,
+            );
+            let work = buffer(
+                "iir lane signals",
+                lanes.len() * max_block.next_multiple_of(256) * 4,
+                U::STORAGE,
+            );
+            let partial = buffer(
+                "iir partial sums",
+                chunks * stage_outputs * max_block * 4,
+                U::STORAGE,
+            );
+            let out = buffer(
+                "iir output",
+                stage_outputs * max_block * 4,
+                U::STORAGE | U::COPY_SRC,
+            );
             ctx.queue.write_buffer(&lane_buffer, 0, &u32_bytes(&table));
             // Data stays on the GPU: a stage reads the previous stage's output.
             let source = built.last().map_or(&input, |s| &s.out);
             let scan = group(
                 &ctx.scan,
-                &[entry(0, &params), entry(1, &lane_buffer), entry(2, &coef_buffer), entry(3, &state), entry(4, source), entry(5, &work)],
+                &[
+                    entry(0, &params),
+                    entry(1, &lane_buffer),
+                    entry(2, &coef_buffer),
+                    entry(3, &state),
+                    entry(4, source),
+                    entry(5, &work),
+                ],
             );
-            let mix = group(&ctx.mix, &[entry(0, &params), entry(1, &lane_buffer), entry(5, &work), entry(6, &partial)]);
-            let sum = group(&ctx.sum, &[entry(0, &params), entry(6, &partial), entry(7, &out)]);
-            built.push(Stage { params, coef_buffer, state, out, scan, mix, sum, lanes: lanes.len(), sections, outputs: stage_outputs, chunks });
+            let mix = group(
+                &ctx.mix,
+                &[
+                    entry(0, &params),
+                    entry(1, &lane_buffer),
+                    entry(5, &work),
+                    entry(6, &partial),
+                ],
+            );
+            let sum = group(
+                &ctx.sum,
+                &[entry(0, &params), entry(6, &partial), entry(7, &out)],
+            );
+            built.push(Stage {
+                params,
+                coef_buffer,
+                state,
+                out,
+                scan,
+                mix,
+                sum,
+                lanes: lanes.len(),
+                sections,
+                outputs: stage_outputs,
+                chunks,
+            });
         }
-        let staging = buffer("iir staging", outputs * max_block * 4, U::MAP_READ | U::COPY_DST);
-        let state_staging = buffer("iir state staging", coefs.len() * 8, U::MAP_READ | U::COPY_DST);
+        let staging = buffer(
+            "iir staging",
+            outputs * max_block * 4,
+            U::MAP_READ | U::COPY_DST,
+        );
+        let state_staging = buffer(
+            "iir state staging",
+            coefs.len() * 8,
+            U::MAP_READ | U::COPY_DST,
+        );
 
         let mut bank = Self {
             ctx: ctx.clone(),
@@ -447,7 +553,10 @@ impl IirBank {
         // Pay pipeline setup now, not on the first block; then start clean.
         let silence = [0.0; 1];
         let mut sink = vec![vec![0.0; 1]; outputs];
-        bank.process(&vec![&silence[..]; inputs], &mut sink.iter_mut().map(|v| &mut v[..]).collect::<Vec<_>>());
+        bank.process(
+            &vec![&silence[..]; inputs],
+            &mut sink.iter_mut().map(|v| &mut v[..]).collect::<Vec<_>>(),
+        );
         bank.reset();
         Ok(bank)
     }
@@ -478,11 +587,14 @@ impl IirBank {
     /// count it was created with: extra sections are ignored, missing ones
     /// keep their coefficients.
     pub fn set_lane(&mut self, lane: usize, sections: &[Biquad]) {
-        let Some(&(first, count)) = self.lane_sections.get(lane) else { return };
+        let Some(&(first, count)) = self.lane_sections.get(lane) else {
+            return;
+        };
         for (i, new) in sections.iter().take(count).enumerate() {
             let sec = first + i;
             if *new != self.coefs[sec] {
-                self.transitions[sec] = mat_mul(new.transition_from(&self.coefs[sec]), self.transitions[sec]);
+                self.transitions[sec] =
+                    mat_mul(new.transition_from(&self.coefs[sec]), self.transitions[sec]);
                 self.coefs[sec] = *new;
                 self.coefs_dirty = true;
             }
@@ -492,7 +604,11 @@ impl IirBank {
     /// Clears the filter state (silence in, silence out).
     pub fn reset(&mut self) {
         for stage in &self.stages {
-            self.ctx.queue.write_buffer(&stage.state, 0, &vec![0u8; stage.sections.len().max(2) * 8]);
+            self.ctx.queue.write_buffer(
+                &stage.state,
+                0,
+                &vec![0u8; stage.sections.len().max(2) * 8],
+            );
         }
     }
 
@@ -500,8 +616,18 @@ impl IirBank {
     /// beyond the shortest slice (or beyond `max_block`) are left untouched.
     /// Waits for the GPU.
     pub fn process(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]]) {
-        let frames = inputs.iter().map(|c| c.len()).chain(outputs.iter().map(|c| c.len())).min().unwrap_or(0);
-        Self::process_many(&mut [BatchJob { bank: self, inputs, outputs, frames }]);
+        let frames = inputs
+            .iter()
+            .map(|c| c.len())
+            .chain(outputs.iter().map(|c| c.len()))
+            .min()
+            .unwrap_or(0);
+        Self::process_many(&mut [BatchJob {
+            bank: self,
+            inputs,
+            outputs,
+            frames,
+        }]);
     }
 
     /// Filters one block of several banks in one GPU submission and one
@@ -514,8 +640,16 @@ impl IirBank {
                 job.frames = 0;
             }
         }
-        let Some(ctx) = jobs.iter().find(|j| j.frames > 0).map(|j| j.bank.ctx.clone()) else { return };
-        let mut encoder = ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let Some(ctx) = jobs
+            .iter()
+            .find(|j| j.frames > 0)
+            .map(|j| j.bank.ctx.clone())
+        else {
+            return;
+        };
+        let mut encoder = ctx
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         for job in jobs.iter_mut().filter(|j| j.frames > 0) {
             job.bank.upload(job.inputs, job.frames);
             job.bank.encode(&mut encoder, job.frames);
@@ -524,7 +658,9 @@ impl IirBank {
         for job in jobs.iter().filter(|j| j.frames > 0) {
             job.bank.staging.map_async(wgpu::MapMode::Read, .., |_| {});
             if job.bank.capture_state {
-                job.bank.state_staging.map_async(wgpu::MapMode::Read, .., |_| {});
+                job.bank
+                    .state_staging
+                    .map_async(wgpu::MapMode::Read, .., |_| {});
             }
         }
         let _ = ctx.device.poll(wgpu::PollType::wait_indefinitely());
@@ -537,7 +673,11 @@ impl IirBank {
     fn upload<I: AsRef<[f32]>>(&mut self, inputs: &[I], n: usize) {
         let queue = &self.ctx.queue;
         for (ch, channel) in inputs.iter().take(self.inputs).enumerate() {
-            queue.write_buffer(&self.input, (ch * self.max_block * 4) as u64, &f32_bytes(&channel.as_ref()[..n]));
+            queue.write_buffer(
+                &self.input,
+                (ch * self.max_block * 4) as u64,
+                &f32_bytes(&channel.as_ref()[..n]),
+            );
         }
         if self.coefs_dirty {
             for stage in &self.stages {
@@ -555,7 +695,16 @@ impl IirBank {
         }
         let stride = self.max_block.next_multiple_of(256) as u32;
         for stage in &self.stages {
-            let p = [n as u32, stage.lanes as u32, stage.outputs as u32, stage.chunks as u32, self.max_block as u32, stride, 0, 0];
+            let p = [
+                n as u32,
+                stage.lanes as u32,
+                stage.outputs as u32,
+                stage.chunks as u32,
+                self.max_block as u32,
+                stride,
+                0,
+                0,
+            ];
             queue.write_buffer(&stage.params, 0, &u32_bytes(&p));
         }
     }
@@ -585,7 +734,13 @@ impl IirBank {
         if self.capture_state {
             for stage in self.stages.iter().filter(|s| !s.sections.is_empty()) {
                 let at = (stage.sections.start * 8) as u64;
-                encoder.copy_buffer_to_buffer(&stage.state, 0, &self.state_staging, at, (stage.sections.len() * 8) as u64);
+                encoder.copy_buffer_to_buffer(
+                    &stage.state,
+                    0,
+                    &self.state_staging,
+                    at,
+                    (stage.sections.len() * 8) as u64,
+                );
             }
         }
     }
@@ -595,11 +750,19 @@ impl IirBank {
         if self.capture_state {
             if let Ok(view) = self.state_staging.get_mapped_range(..) {
                 // The GPU's realization to direct form II: u = T·s.
-                for ((u, c), [a, b, cc, d, e, f, g, h]) in self.state_out.iter_mut().zip(&self.coefs).zip(view.as_chunks::<8>().0) {
+                for ((u, c), [a, b, cc, d, e, f, g, h]) in self
+                    .state_out
+                    .iter_mut()
+                    .zip(&self.coefs)
+                    .zip(view.as_chunks::<8>().0)
+                {
                     let s0 = f32::from_le_bytes([*a, *b, *cc, *d]) as f64;
                     let s1 = f32::from_le_bytes([*e, *f, *g, *h]) as f64;
                     let t = c.realization().1;
-                    *u = [(t[0] * s0 + t[1] * s1) as f32, (t[2] * s0 + t[3] * s1) as f32];
+                    *u = [
+                        (t[0] * s0 + t[1] * s1) as f32,
+                        (t[2] * s0 + t[3] * s1) as f32,
+                    ];
                 }
             }
             self.state_staging.unmap();
@@ -607,7 +770,10 @@ impl IirBank {
         if let Ok(view) = self.staging.get_mapped_range(..) {
             for (o, channel) in outputs.iter_mut().take(self.outputs).enumerate() {
                 let bytes = &view[o * self.max_block * 4..(o * self.max_block + n) * 4];
-                for (s, chunk) in channel.as_mut()[..n].iter_mut().zip(bytes.as_chunks::<4>().0) {
+                for (s, chunk) in channel.as_mut()[..n]
+                    .iter_mut()
+                    .zip(bytes.as_chunks::<4>().0)
+                {
                     *s = f32::from_le_bytes(*chunk);
                 }
             }
@@ -672,8 +838,14 @@ impl CpuIirBank {
             }
         }
         Self {
-            inputs: stages.first().and_then(|s| s.iter().map(|l| l.input + 1).max()).unwrap_or(0),
-            outputs: stages.last().and_then(|s| s.iter().map(|l| l.output + 1).max()).unwrap_or(0),
+            inputs: stages
+                .first()
+                .and_then(|s| s.iter().map(|l| l.input + 1).max())
+                .unwrap_or(0),
+            outputs: stages
+                .last()
+                .and_then(|s| s.iter().map(|l| l.output + 1).max())
+                .unwrap_or(0),
             lanes: table,
             stages: ranges,
             state: vec![[0.0; 2]; coefs.len()],
@@ -693,7 +865,9 @@ impl CpuIirBank {
 
     /// Like [`IirBank::set_lane`]; direct form II keeps its state natively.
     pub fn set_lane(&mut self, lane: usize, sections: &[Biquad]) {
-        let Some(&(first, count, ..)) = self.lanes.get(lane) else { return };
+        let Some(&(first, count, ..)) = self.lanes.get(lane) else {
+            return;
+        };
         let n = count.min(sections.len());
         self.coefs[first..first + n].copy_from_slice(&sections[..n]);
     }
@@ -717,12 +891,22 @@ impl CpuIirBank {
 
     /// Filters one block; see [`IirBank::process`].
     pub fn process(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]]) {
-        let n = inputs.iter().map(|c| c.len()).chain(outputs.iter().map(|c| c.len())).min().unwrap_or(0);
+        let n = inputs
+            .iter()
+            .map(|c| c.len())
+            .chain(outputs.iter().map(|c| c.len()))
+            .min()
+            .unwrap_or(0);
         self.process_with(inputs, outputs, n);
     }
 
     /// [`process`](Self::process) for any channel containers, `n` frames.
-    pub(crate) fn process_with<I: AsRef<[f32]>, O: AsMut<[f32]>>(&mut self, inputs: &[I], outputs: &mut [O], n: usize) {
+    pub(crate) fn process_with<I: AsRef<[f32]>, O: AsMut<[f32]>>(
+        &mut self,
+        inputs: &[I],
+        outputs: &mut [O],
+        n: usize,
+    ) {
         let n = n.min(self.scratch.len());
         if inputs.len() < self.inputs || outputs.len() < self.outputs {
             return;
@@ -736,7 +920,9 @@ impl CpuIirBank {
                 (true, true) => run_stage(lanes, coefs, state, scratch, inputs, outputs, n),
                 (true, false) => run_stage(lanes, coefs, state, scratch, inputs, &mut rest[0], n),
                 (false, true) => run_stage(lanes, coefs, state, scratch, &done[k - 1], outputs, n),
-                (false, false) => run_stage(lanes, coefs, state, scratch, &done[k - 1], &mut rest[0], n),
+                (false, false) => {
+                    run_stage(lanes, coefs, state, scratch, &done[k - 1], &mut rest[0], n)
+                }
             }
         }
     }
@@ -756,7 +942,10 @@ fn run_stage<I: AsRef<[f32]>, O: AsMut<[f32]>>(
     let signal = &mut scratch[..n];
     for &(first, count, input, output) in lanes {
         signal.copy_from_slice(&inputs[input].as_ref()[..n]);
-        for (c, s) in coefs[first..first + count].iter().zip(&mut state[first..first + count]) {
+        for (c, s) in coefs[first..first + count]
+            .iter()
+            .zip(&mut state[first..first + count])
+        {
             for x in signal.iter_mut() {
                 let y = c.b0 * *x + s[0];
                 s[0] = c.b1 * *x - c.a1 * y + s[1];
@@ -764,7 +953,10 @@ fn run_stage<I: AsRef<[f32]>, O: AsMut<[f32]>>(
                 *x = y;
             }
         }
-        outputs[output].as_mut()[..n].iter_mut().zip(signal.iter()).for_each(|(o, &y)| *o += y);
+        outputs[output].as_mut()[..n]
+            .iter_mut()
+            .zip(signal.iter())
+            .for_each(|(o, &y)| *o += y);
     }
 }
 
@@ -854,8 +1046,10 @@ pub struct RealtimeIirBank {
     adapter: String,
 }
 
-/// Blocks of input the exchange can hold before the GPU thread counts as stalled.
-const QUEUE_BLOCKS: usize = 16;
+/// Blocks of input the exchange can hold before the GPU thread counts as stalled. The output is
+/// due two blocks after its input (the latency), so a GPU further behind than this has missed
+/// it anyway; a longer queue only kept memory (it was 16).
+const QUEUE_BLOCKS: usize = 4;
 
 impl RealtimeIirBank {
     /// Prepares the bank and starts its GPU thread. Call off the audio thread.
@@ -1004,7 +1198,9 @@ impl RealtimeIirBank {
     /// Replaces the coefficients of `lane`; see [`IirBank::set_lane`].
     /// Real-time safe. Takes effect when the GPU thread next picks up input.
     pub fn set_lane(&mut self, lane: usize, sections: &[Biquad]) {
-        let Some(&(first, count)) = self.lane_sections.get(lane) else { return };
+        let Some(&(first, count)) = self.lane_sections.get(lane) else {
+            return;
+        };
         let n = count.min(sections.len());
         self.coefs[first..first + n].copy_from_slice(&sections[..n]);
         self.dirty[lane] = true;
@@ -1013,7 +1209,13 @@ impl RealtimeIirBank {
     /// Filters one block, delayed by [`latency`](Self::latency). Real-time
     /// safe: no allocation, never waits. At most `max_block` frames.
     pub fn process(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]]) {
-        let n = inputs.iter().map(|c| c.len()).chain(outputs.iter().map(|c| c.len())).min().unwrap_or(0).min(self.max_block);
+        let n = inputs
+            .iter()
+            .map(|c| c.len())
+            .chain(outputs.iter().map(|c| c.len()))
+            .min()
+            .unwrap_or(0)
+            .min(self.max_block);
         if inputs.len() < self.inputs || outputs.len() < self.outputs || n == 0 {
             return;
         }
@@ -1032,7 +1234,8 @@ impl RealtimeIirBank {
                     self.unsent_start = self.pos;
                 }
                 for i in 0..n {
-                    self.unsent.extend(inputs.iter().take(self.inputs).map(|c| c[i]));
+                    self.unsent
+                        .extend(inputs.iter().take(self.inputs).map(|c| c[i]));
                 }
             }
         }
@@ -1040,7 +1243,10 @@ impl RealtimeIirBank {
 
         let mut i = 0;
         while i < n && self.pos + (i as u64) < self.latency {
-            outputs.iter_mut().take(self.outputs).for_each(|c| c[i] = 0.0);
+            outputs
+                .iter_mut()
+                .take(self.outputs)
+                .for_each(|c| c[i] = 0.0);
             i += 1;
         }
         while i < n {
@@ -1082,7 +1288,10 @@ impl RealtimeIirBank {
                 false
             };
         if !start_ok {
-            outputs.iter_mut().take(self.outputs).for_each(|c| c[from..n].fill(0.0));
+            outputs
+                .iter_mut()
+                .take(self.outputs)
+                .for_each(|c| c[from..n].fill(0.0));
             fb.cpu_pos = u64::MAX;
             self.misses += 1;
             return;
@@ -1104,7 +1313,8 @@ impl RealtimeIirBank {
                     *x = ring[(at as usize + k) & mask];
                 }
             }
-            fb.cpu.process_with(&fb.scratch_in, &mut fb.scratch_out, len);
+            fb.cpu
+                .process_with(&fb.scratch_in, &mut fb.scratch_out, len);
             let offset = from + (at - first) as usize;
             for (out, scratch) in outputs.iter_mut().zip(&fb.scratch_out) {
                 out[offset..offset + len].copy_from_slice(&scratch[..len]);
@@ -1119,7 +1329,9 @@ impl RealtimeIirBank {
     /// GPU state. Never waits: if the GPU thread holds the lock, everything
     /// waits a block.
     fn exchange(&mut self) {
-        let Ok(mut ex) = self.shared.exchange.try_lock() else { return };
+        let Ok(mut ex) = self.shared.exchange.try_lock() else {
+            return;
+        };
         let ex = &mut *ex;
         let fb = &mut *self.fallback;
         let broken = self.shared.broken.load(Relaxed);
@@ -1211,7 +1423,11 @@ impl Drop for RealtimeIirBank {
 fn run_batcher(batcher: &Batcher<Slot>) {
     while batcher.wait() {
         let slots = batcher.slots();
-        let stall = slots.iter().map(|s| s.shared.stall_micros.swap(0, Relaxed)).max().unwrap_or(0);
+        let stall = slots
+            .iter()
+            .map(|s| s.shared.stall_micros.swap(0, Relaxed))
+            .max()
+            .unwrap_or(0);
         if stall > 0 {
             std::thread::sleep(std::time::Duration::from_micros(stall));
         }
@@ -1222,7 +1438,11 @@ fn run_batcher(batcher: &Batcher<Slot>) {
         for slot in &slots {
             let mut work = slot.work.lock().unwrap_or_else(PoisonError::into_inner);
             {
-                let mut ex = slot.shared.exchange.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut ex = slot
+                    .shared
+                    .exchange
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
                 if ex.input.is_empty() {
                     continue;
                 }
@@ -1258,13 +1478,21 @@ fn run_batcher(batcher: &Batcher<Slot>) {
                 if n == 0 {
                     continue;
                 }
-                for (i, frame) in w.frames[w.done * inputs..(w.done + n) * inputs].chunks_exact(inputs).enumerate() {
+                for (i, frame) in w.frames[w.done * inputs..(w.done + n) * inputs]
+                    .chunks_exact(inputs)
+                    .enumerate()
+                {
                     for (ch, &v) in frame.iter().enumerate().take(w.ins.len()) {
                         w.ins[ch][i] = v;
                     }
                 }
                 w.done += n;
-                jobs.push(BatchJob { bank: &mut w.bank, inputs: &w.ins[..], outputs: &mut w.outs[..], frames: n });
+                jobs.push(BatchJob {
+                    bank: &mut w.bank,
+                    inputs: &w.ins[..],
+                    outputs: &mut w.outs[..],
+                    frames: n,
+                });
             }
             if jobs.is_empty() {
                 break;
@@ -1284,7 +1512,11 @@ fn run_batcher(batcher: &Batcher<Slot>) {
         for (work, slot) in works.iter_mut().zip(&owners) {
             work.frames.clear();
             slot.shared.last_gpu_micros.store(micros, Relaxed);
-            let mut ex = slot.shared.exchange.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut ex = slot
+                .shared
+                .exchange
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             if ex.output.len() + work.results.len() > ex.output.capacity() {
                 slot.shared.broken.store(true, Relaxed);
             } else {
@@ -1322,10 +1554,22 @@ mod tests {
 
     impl Reference {
         fn new(lanes: &[Lane]) -> Self {
-            Self { lanes: lanes.to_vec(), state: lanes.iter().map(|l| vec![[0.0; 2]; l.sections.len()]).collect() }
+            Self {
+                lanes: lanes.to_vec(),
+                state: lanes
+                    .iter()
+                    .map(|l| vec![[0.0; 2]; l.sections.len()])
+                    .collect(),
+            }
         }
 
-        fn process(&mut self, inputs: &[Vec<f32>], outputs: usize, from: usize, n: usize) -> Vec<Vec<f32>> {
+        fn process(
+            &mut self,
+            inputs: &[Vec<f32>],
+            outputs: usize,
+            from: usize,
+            n: usize,
+        ) -> Vec<Vec<f32>> {
             let mut out = vec![vec![0.0f64; n]; outputs];
             for (lane, state) in self.lanes.iter().zip(&mut self.state) {
                 for i in 0..n {
@@ -1339,7 +1583,9 @@ mod tests {
                     out[lane.output][i] += x;
                 }
             }
-            out.into_iter().map(|c| c.into_iter().map(|v| v as f32).collect()).collect()
+            out.into_iter()
+                .map(|c| c.into_iter().map(|v| v as f32).collect())
+                .collect()
         }
     }
 
@@ -1370,19 +1616,41 @@ mod tests {
                 let f = 60.0 * 1.13f64.powi(i as i32 % 40); // up to 7 kHz
                 let sections = match i % 4 {
                     0 => vec![Biquad::lowpass(f, 0.707, rate)],
-                    1 => vec![Biquad::highpass(f, 0.9, rate), Biquad::peaking(f * 2.0, 2.0, 6.0, rate)],
+                    1 => vec![
+                        Biquad::highpass(f, 0.9, rate),
+                        Biquad::peaking(f * 2.0, 2.0, 6.0, rate),
+                    ],
                     2 => vec![Biquad::bandpass(f, 30.0, rate)],
-                    _ => vec![Biquad::peaking(f, 1.0, -9.0, rate), Biquad::lowpass(f * 3.0, 0.5, rate), Biquad::IDENTITY],
+                    _ => vec![
+                        Biquad::peaking(f, 1.0, -9.0, rate),
+                        Biquad::lowpass(f * 3.0, 0.5, rate),
+                        Biquad::IDENTITY,
+                    ],
                 };
-                Lane { input: i % inputs, output: (i * 7) % outputs, sections }
+                Lane {
+                    input: i % inputs,
+                    output: (i * 7) % outputs,
+                    sections,
+                }
             })
             .collect()
     }
 
     fn assert_close(got: &[f32], want: &[f32], what: &str) {
-        let peak = want.iter().map(|v| v.abs()).fold(0.0f32, f32::max).max(1e-3);
-        let worst = got.iter().zip(want).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-        assert!(worst < 2e-4 * peak.max(1.0), "{what}: largest difference {worst} (peak {peak})");
+        let peak = want
+            .iter()
+            .map(|v| v.abs())
+            .fold(0.0f32, f32::max)
+            .max(1e-3);
+        let worst = got
+            .iter()
+            .zip(want)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            worst < 2e-4 * peak.max(1.0),
+            "{what}: largest difference {worst} (peak {peak})"
+        );
     }
 
     #[test]
@@ -1408,10 +1676,17 @@ mod tests {
             }
             let ins: Vec<&[f32]> = inputs.iter().map(|c| &c[at..at + n]).collect();
             let mut outs = vec![vec![0.0f32; n]; 3];
-            bank.process(&ins, &mut outs.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>());
+            bank.process(
+                &ins,
+                &mut outs.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>(),
+            );
             let want = reference.process(&inputs, 3, at, n);
             for o in 0..3 {
-                assert_close(&outs[o], &want[o], &format!("block {i} ({n} frames), output {o}"));
+                assert_close(
+                    &outs[o],
+                    &want[o],
+                    &format!("block {i} ({n} frames), output {o}"),
+                );
             }
             at += n;
             i += 1;
@@ -1424,7 +1699,11 @@ mod tests {
         // Offline rendering: 8192-frame blocks, 32 frames per thread, and
         // resonators that ring for a long time.
         let lanes: Vec<Lane> = (0..64)
-            .map(|i| Lane { input: 0, output: 0, sections: vec![Biquad::bandpass(100.0 + 150.0 * i as f64, 300.0, 48_000.0)] })
+            .map(|i| Lane {
+                input: 0,
+                output: 0,
+                sections: vec![Biquad::bandpass(100.0 + 150.0 * i as f64, 300.0, 48_000.0)],
+            })
             .collect();
         let mut bank = match IirBank::new(&lanes, 8192) {
             Ok(b) => b,
@@ -1456,7 +1735,10 @@ mod tests {
         let mut got = vec![Vec::new(); 2];
         for at in (0..total).step_by(256) {
             let mut outs = vec![vec![0.0f32; 256]; 2];
-            rt.process(&[&input[at..at + 256]], &mut outs.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>());
+            rt.process(
+                &[&input[at..at + 256]],
+                &mut outs.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>(),
+            );
             for o in 0..2 {
                 got[o].extend_from_slice(&outs[o]);
             }
@@ -1468,11 +1750,23 @@ mod tests {
         let serial = serial_f32(&lanes, &input, 2);
         for o in 0..2 {
             // No less accurate than a plain f32 biquad on the CPU.
-            let err = |a: &[f32]| a.iter().zip(&want[o]).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+            let err = |a: &[f32]| {
+                a.iter()
+                    .zip(&want[o])
+                    .map(|(x, y)| (x - y).abs())
+                    .fold(0.0f32, f32::max)
+            };
             let (cpu, gpu) = (err(&serial[o]), err(&got[o][latency..]));
-            assert!(gpu <= cpu.max(1e-6) * 2.0, "output {o}: GPU error {gpu}, f32 CPU error {cpu}");
+            assert!(
+                gpu <= cpu.max(1e-6) * 2.0,
+                "output {o}: GPU error {gpu}, f32 CPU error {cpu}"
+            );
             assert!(got[o][..latency].iter().all(|&v| v == 0.0));
-            assert_close(&got[o][latency..], &want[o][..total - latency], &format!("output {o}"));
+            assert_close(
+                &got[o][latency..],
+                &want[o][..total - latency],
+                &format!("output {o}"),
+            );
         }
     }
 
@@ -1480,13 +1774,23 @@ mod tests {
     /// summed per pair (3 channels) → per-channel EQ (3 outputs).
     fn three_stages() -> Vec<Vec<Lane>> {
         let rate = 48_000.0;
-        let bands = (0..6).map(|i| Lane { input: i % 2, output: i, sections: vec![Biquad::bandpass(200.0 * (i + 1) as f64, 2.0, rate)] });
-        let resonators =
-            (0..6).map(|i| Lane { input: i, output: i / 2, sections: vec![Biquad::bandpass(300.0 + 170.0 * i as f64, 40.0, rate)] });
+        let bands = (0..6).map(|i| Lane {
+            input: i % 2,
+            output: i,
+            sections: vec![Biquad::bandpass(200.0 * (i + 1) as f64, 2.0, rate)],
+        });
+        let resonators = (0..6).map(|i| Lane {
+            input: i,
+            output: i / 2,
+            sections: vec![Biquad::bandpass(300.0 + 170.0 * i as f64, 40.0, rate)],
+        });
         let eq = (0..3).map(|o| Lane {
             input: o,
             output: o,
-            sections: vec![Biquad::peaking(1000.0, 1.0, 6.0, rate), Biquad::highpass(80.0, 0.7, rate)],
+            sections: vec![
+                Biquad::peaking(1000.0, 1.0, 6.0, rate),
+                Biquad::highpass(80.0, 0.7, rate),
+            ],
         });
         vec![bands.collect(), resonators.collect(), eq.collect()]
     }
@@ -1503,14 +1807,20 @@ mod tests {
         let ins: Vec<&[f32]> = input.iter().map(|c| &c[..]).collect();
         let mut chain = CpuIirBank::chain(&refs(&stages), 3000).unwrap();
         let mut fused = vec![vec![0.0f32; 3000]; 3];
-        chain.process(&ins, &mut fused.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>());
+        chain.process(
+            &ins,
+            &mut fused.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>(),
+        );
         // The same banks, one after another.
         let mut signal = input.clone();
         for stage in &stages {
             let mut bank = CpuIirBank::new(stage, 3000);
             let mut next = vec![vec![0.0f32; 3000]; bank.outputs()];
             let ins: Vec<&[f32]> = signal.iter().map(|c| &c[..]).collect();
-            bank.process(&ins, &mut next.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>());
+            bank.process(
+                &ins,
+                &mut next.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>(),
+            );
             signal = next;
         }
         assert_eq!(fused, signal);
@@ -1520,7 +1830,9 @@ mod tests {
     fn a_gpu_chain_matches_the_cpu_chain_in_one_round_trip() {
         let _serial = crate::serial();
         let stages = three_stages();
-        let Ok(mut gpu) = IirBank::chain(&refs(&stages), 1024) else { return eprintln!("skipping: no GPU") };
+        let Ok(mut gpu) = IirBank::chain(&refs(&stages), 1024) else {
+            return eprintln!("skipping: no GPU");
+        };
         let mut cpu = CpuIirBank::chain(&refs(&stages), 1024).unwrap();
         assert_eq!((gpu.inputs(), gpu.outputs(), gpu.lanes()), (2, 3, 15));
         let input: Vec<Vec<f32>> = (0..2).map(|c| noise(6000, 70 + c)).collect();
@@ -1532,15 +1844,24 @@ mod tests {
                 let change = [Biquad::bandpass(900.0, 10.0, 48_000.0)];
                 gpu.set_lane(8, &change);
                 cpu.set_lane(8, &change);
-                let eq = [Biquad::peaking(2000.0, 2.0, -6.0, 48_000.0), Biquad::highpass(120.0, 0.7, 48_000.0)];
+                let eq = [
+                    Biquad::peaking(2000.0, 2.0, -6.0, 48_000.0),
+                    Biquad::highpass(120.0, 0.7, 48_000.0),
+                ];
                 gpu.set_lane(12, &eq);
                 cpu.set_lane(12, &eq);
             }
             let ins: Vec<&[f32]> = input.iter().map(|c| &c[at..at + n]).collect();
             let mut want = vec![vec![0.0f32; n]; 3];
             let mut got = vec![vec![0.0f32; n]; 3];
-            cpu.process(&ins, &mut want.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>());
-            gpu.process(&ins, &mut got.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>());
+            cpu.process(
+                &ins,
+                &mut want.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>(),
+            );
+            gpu.process(
+                &ins,
+                &mut got.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>(),
+            );
             for o in 0..3 {
                 assert_close(&got[o], &want[o], &format!("block {i}, output {o}"));
             }
@@ -1561,7 +1882,9 @@ mod tests {
     /// Plays noise through a real-time bank at real-time pace; `event` runs
     /// before each block. Compares with the f64 reference (delayed by the
     /// latency) and returns (missed blocks, fallback blocks).
-    fn play_with(event: impl Fn(usize, &mut RealtimeIirBank, &mut Reference)) -> Option<(u64, u64)> {
+    fn play_with(
+        event: impl Fn(usize, &mut RealtimeIirBank, &mut Reference),
+    ) -> Option<(u64, u64)> {
         let lanes = mixed_lanes(24, 1, 2);
         let mut rt = match RealtimeIirBank::new(&lanes, 256) {
             Ok(b) => b,
@@ -1578,7 +1901,10 @@ mod tests {
             event(b, &mut rt, &mut reference);
             let at = b * 256;
             let mut outs = vec![vec![0.0f32; 256]; 2];
-            rt.process(&[&input[at..at + 256]], &mut outs.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>());
+            rt.process(
+                &[&input[at..at + 256]],
+                &mut outs.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>(),
+            );
             let r = reference.process(std::slice::from_ref(&input), 2, at, 256);
             for o in 0..2 {
                 got[o].extend_from_slice(&outs[o]);
@@ -1588,7 +1914,11 @@ mod tests {
         }
         let latency = rt.latency();
         for o in 0..2 {
-            assert_close(&got[o][latency..], &want[o][..want[o].len() - latency], &format!("output {o}"));
+            assert_close(
+                &got[o][latency..],
+                &want[o][..want[o].len() - latency],
+                &format!("output {o}"),
+            );
         }
         Some((rt.missed_blocks(), rt.fallback_blocks()))
     }
@@ -1613,7 +1943,10 @@ mod tests {
         let _serial = crate::serial();
         let Some((missed, fallbacks)) = play_with(|b, rt, reference| {
             if b == 15 {
-                let new = [Biquad::lowpass(1500.0, 3.0, 48_000.0), Biquad::peaking(500.0, 1.0, 6.0, 48_000.0)];
+                let new = [
+                    Biquad::lowpass(1500.0, 3.0, 48_000.0),
+                    Biquad::peaking(500.0, 1.0, 6.0, 48_000.0),
+                ];
                 rt.set_lane(1, &new);
                 reference.lanes[1].sections = new.to_vec();
             }
@@ -1636,7 +1969,10 @@ mod tests {
             }
             if b == 40 {
                 // Automation still works on the CPU alone.
-                let new = [Biquad::highpass(700.0, 0.7, 48_000.0), Biquad::peaking(2000.0, 2.0, -4.0, 48_000.0)];
+                let new = [
+                    Biquad::highpass(700.0, 0.7, 48_000.0),
+                    Biquad::peaking(2000.0, 2.0, -4.0, 48_000.0),
+                ];
                 rt.set_lane(1, &new);
                 reference.lanes[1].sections = new.to_vec();
             }
@@ -1651,10 +1987,17 @@ mod tests {
     fn many_banks_in_one_submission_match_one_by_one() {
         let _serial = crate::serial();
         let lanes: Vec<Vec<Lane>> = (0..6).map(|k| mixed_lanes(10 + k * 7, 1, 2)).collect();
-        let Ok(mut batched) = lanes.iter().map(|l| IirBank::new(l, 512)).collect::<Result<Vec<_>, _>>() else {
+        let Ok(mut batched) = lanes
+            .iter()
+            .map(|l| IirBank::new(l, 512))
+            .collect::<Result<Vec<_>, _>>()
+        else {
             return eprintln!("skipping: no GPU");
         };
-        let mut single: Vec<IirBank> = lanes.iter().map(|l| IirBank::new(l, 512).unwrap()).collect();
+        let mut single: Vec<IirBank> = lanes
+            .iter()
+            .map(|l| IirBank::new(l, 512).unwrap())
+            .collect();
         let input = noise(512, 99);
         let ins = [input.clone()];
         let mut outs: Vec<Vec<Vec<f32>>> = vec![vec![vec![0.0; 512]; 2]; 6];
@@ -1664,14 +2007,22 @@ mod tests {
             .iter_mut()
             .zip(outs.iter_mut())
             .zip(frames)
-            .map(|((bank, out), frames)| BatchJob { bank, inputs: &ins, outputs: &mut out[..], frames })
+            .map(|((bank, out), frames)| BatchJob {
+                bank,
+                inputs: &ins,
+                outputs: &mut out[..],
+                frames,
+            })
             .collect();
         IirBank::process_many(&mut jobs);
         drop(jobs);
         for (k, bank) in single.iter_mut().enumerate() {
             let n = frames[k];
             let mut want = vec![vec![0.0f32; n]; 2];
-            bank.process(&[&input[..n]], &mut want.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>());
+            bank.process(
+                &[&input[..n]],
+                &mut want.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>(),
+            );
             for o in 0..2 {
                 assert_eq!(&outs[k][o][..n], &want[o][..], "bank {k}, output {o}");
             }
@@ -1683,7 +2034,11 @@ mod tests {
         let _serial = crate::serial();
         // Eight instances, as on eight tracks, each with its own filters.
         let lanes: Vec<Vec<Lane>> = (0..8).map(|k| mixed_lanes(12 + k, 1, 1)).collect();
-        let Ok(mut banks) = lanes.iter().map(|l| RealtimeIirBank::new(l, 256)).collect::<Result<Vec<_>, _>>() else {
+        let Ok(mut banks) = lanes
+            .iter()
+            .map(|l| RealtimeIirBank::new(l, 256))
+            .collect::<Result<Vec<_>, _>>()
+        else {
             return eprintln!("skipping: no GPU");
         };
         let blocks = 50;
@@ -1699,9 +2054,14 @@ mod tests {
         }
         for (k, (bank, out)) in banks.iter().zip(&got).enumerate() {
             assert_eq!(bank.missed_blocks(), 0, "instance {k}");
-            let want = Reference::new(&lanes[k]).process(std::slice::from_ref(&input), 1, 0, input.len());
+            let want =
+                Reference::new(&lanes[k]).process(std::slice::from_ref(&input), 1, 0, input.len());
             let latency = bank.latency();
-            assert_close(&out[latency..], &want[0][..input.len() - latency], &format!("instance {k}"));
+            assert_close(
+                &out[latency..],
+                &want[0][..input.len() - latency],
+                &format!("instance {k}"),
+            );
         }
     }
 }

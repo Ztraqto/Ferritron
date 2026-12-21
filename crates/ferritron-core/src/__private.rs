@@ -45,7 +45,10 @@ pub trait PluginMeta {
         None
     }
     /// `#[ferritron::plugin(worker = W)]`: builds the instance's worker.
-    fn make_worker(params: &std::sync::Arc<dyn std::any::Any + Send + Sync>, instance: &crate::InstanceHandle) -> Option<Box<dyn crate::worker::WorkerObj>> {
+    fn make_worker(
+        params: &std::sync::Arc<dyn std::any::Any + Send + Sync>,
+        instance: &crate::InstanceHandle,
+    ) -> Option<Box<dyn crate::worker::WorkerObj>> {
         let _ = (params, instance);
         None
     }
@@ -172,7 +175,10 @@ pub const fn assert_unique_ids<const N: usize>(ids: [u32; N]) {
     }
     let mut k = 1;
     while k < N {
-        assert!(a[k - 1] != a[k], "two parameter keys produce the same ID; rename one of them");
+        assert!(
+            a[k - 1] != a[k],
+            "two parameter keys produce the same ID; rename one of them"
+        );
         k += 1;
     }
 }
@@ -198,11 +204,31 @@ mod tests {
         assert!(param_id("gain") < 0x8000_0000);
         assert_ne!(class_id("com.example.a"), class_id("com.example.b"));
         // Packaging computes ids from the project file (LV2 ports, WAM keys): same function.
-        for key in ["gain", "ferritron.bypass", "ferritron.quality", "ferritron.mcp", "some_long_parameter_key_42"] {
+        for key in [
+            "gain",
+            "ferritron.bypass",
+            "ferritron.quality",
+            "ferritron.mcp",
+            "some_long_parameter_key_42",
+        ] {
             assert_eq!(param_id(key), ferritron_manifest::param_id(key), "{key}");
         }
-        for key in ["ferritron.bypass", "ferritron.quality", "ferritron.mcp", "ferritron.instance.high", "ferritron.instance.low", "ferritron.editor.width", "ferritron.editor.height", "ferritron.program", "gain"] {
-            assert_eq!(reserved_id(key), ferritron_manifest::reserved_id(key), "{key}");
+        for key in [
+            "ferritron.bypass",
+            "ferritron.quality",
+            "ferritron.mcp",
+            "ferritron.instance.high",
+            "ferritron.instance.low",
+            "ferritron.editor.width",
+            "ferritron.editor.height",
+            "ferritron.program",
+            "gain",
+        ] {
+            assert_eq!(
+                reserved_id(key),
+                ferritron_manifest::reserved_id(key),
+                "{key}"
+            );
         }
         assert_eq!(RESERVED_BASE, ferritron_manifest::RESERVED_BASE);
     }
@@ -253,12 +279,20 @@ pub fn cell_at(table: &[u16], base: *const u8, cell: &crate::ParamCell) -> Optio
 #[inline]
 pub unsafe fn shown_of(cell: &crate::ParamCell) -> &std::sync::atomic::AtomicU64 {
     // SAFETY: `SmoothedFloatParam` is `#[repr(C)] { cell, shown }`, both 8 bytes.
-    unsafe { &*(cell as *const crate::ParamCell).cast::<std::sync::atomic::AtomicU64>().add(1) }
+    unsafe {
+        &*(cell as *const crate::ParamCell)
+            .cast::<std::sync::atomic::AtomicU64>()
+            .add(1)
+    }
 }
 
 /// Finds `key` in a table sorted by `(key_prefix(key), key)` (the generated `index_of_key`).
 pub fn find_key(table: &[(u64, &str, u32)], key: &str) -> Option<usize> {
     let k = key_prefix(key);
     let start = table.partition_point(|e| e.0 < k);
-    table[start..].iter().take_while(|e| e.0 == k).find(|e| e.1 == key).map(|e| e.2 as usize)
+    table[start..]
+        .iter()
+        .take_while(|e| e.0 == k)
+        .find(|e| e.1 == key)
+        .map(|e| e.2 as usize)
 }

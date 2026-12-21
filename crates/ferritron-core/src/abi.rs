@@ -1,12 +1,13 @@
 //! Rust side of `include/ferritron_abi.h`: exposes a [`Process`] plugin as a
 //! C function table that format shims call.
 
-use crate::ParamEvent;
 use crate::__private::PluginMeta;
+use crate::ParamEvent;
 use crate::plugin::ParamRamp;
 use crate::{
-    ExpressionKind, VoiceEvent, VoiceEventKind, MidiEvent, MidiKind, AudioIo, Context, NoteEvent, NoteKind, ParamCell, ParamInfo, ParamKind, ParamScale, ParamSet, PluginInfo, PluginKind, Process, Quality, Setup,
-    Tail, state,
+    AudioIo, Context, ExpressionKind, MidiEvent, MidiKind, NoteEvent, NoteKind, ParamCell,
+    ParamInfo, ParamKind, ParamScale, ParamSet, PluginInfo, PluginKind, Process, Quality, Setup,
+    Tail, VoiceEvent, VoiceEventKind, state,
 };
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
@@ -24,7 +25,10 @@ pub struct FerritronStr {
 
 impl FerritronStr {
     pub const fn new(s: &'static str) -> Self {
-        Self { ptr: s.as_ptr(), len: s.len() as u32 }
+        Self {
+            ptr: s.as_ptr(),
+            len: s.len() as u32,
+        }
     }
 
     /// # Safety
@@ -69,12 +73,15 @@ pub const AUDIO_SIDECHAIN: u32 = 1 << 1;
 pub const AUDIO_PASSTHROUGH: u32 = 1 << 2;
 /// [`PluginInfoC::audio_flags`]: VST3 controllers are left to the host's mapping.
 pub const AUDIO_HOST_CC: u32 = 1 << 3;
+/// [`PluginInfoC::audio_flags`]: the plugin opens its own input ([`Process::OWNS_INPUT`]).
+/// Added in 2.5.0; older plugins leave it clear.
+pub const AUDIO_OWNS_INPUT: u32 = 1 << 4;
 
 // SAFETY: only points to immutable 'static data.
 unsafe impl Sync for PluginInfoC {}
 
 impl PluginInfoC {
-    pub const fn new(info: &'static PluginInfo) -> Self {
+    pub const fn new<P: Process>(info: &'static PluginInfo) -> Self {
         Self {
             id: FerritronStr::new(info.id),
             name: FerritronStr::new(info.name),
@@ -88,14 +95,23 @@ impl PluginInfoC {
             },
             class_id: info.class_id,
             isolation: info.isolation as u32
-                | if info.process.per_instance { crate::isolation::PER_INSTANCE } else { 0 }
-                | if info.process.pipeline { crate::isolation::PIPELINE } else { 0 },
+                | if info.process.per_instance {
+                    crate::isolation::PER_INSTANCE
+                } else {
+                    0
+                }
+                | if info.process.pipeline {
+                    crate::isolation::PIPELINE
+                } else {
+                    0
+                },
             vst3_subcategories: FerritronStr::new(info.vst3_subcategories),
             clap_features: FerritronStr::new(info.clap_features),
             audio_flags: (info.audio.midi_input as u32 * AUDIO_MIDI_INPUT)
                 | (info.audio.sidechain.is_some() as u32 * AUDIO_SIDECHAIN)
                 | (info.audio.passthrough as u32 * AUDIO_PASSTHROUGH)
-                | (info.audio.host_cc as u32 * AUDIO_HOST_CC),
+                | (info.audio.host_cc as u32 * AUDIO_HOST_CC)
+                | (P::OWNS_INPUT as u32 * AUDIO_OWNS_INPUT),
             min_channels: info.audio.min_channels,
             max_channels: info.audio.max_channels,
             sidechain_channels: match info.audio.sidechain {
@@ -140,7 +156,9 @@ static QUALITY: ParamInfo = ParamInfo {
     key: crate::i18n::QUALITY_KEY,
     name: "Quality",
     unit: "",
-    kind: ParamKind::Enum { choices: &["Auto", "Normal", "Best"] },
+    kind: ParamKind::Enum {
+        choices: &["Auto", "Normal", "Best"],
+    },
     default: 0.0,
     scale: ParamScale::Linear,
     text: None,
@@ -191,6 +209,9 @@ pub const EXT_LAYOUT: &std::ffi::CStr = c"ferritron.layout.v1";
 pub const EXT_VOICES: &std::ffi::CStr = c"ferritron.voices.v1";
 /// (2.0, audit fix f4) `ferritron_role_api`: marks an instance as the controller copy of a `[vst3] controller_id` plugin.
 pub const EXT_ROLE: &std::ffi::CStr = c"ferritron.role.v1";
+/// (2.2) `ferritron_param_labels_api`: an instance's own parameter names, hidden parameters and
+/// value texts (`InstanceHandle::set_param_label`); a change sets [`REQUEST_LABELS`].
+pub const EXT_PARAM_LABELS: &std::ffi::CStr = c"ferritron.param-labels.v1";
 
 /// Every extension of this ABI. A test checks that it names every `EXT_*` constant of this
 /// file, and that each path that stands between a shim and the plugin (the hot-reload proxy,
@@ -213,6 +234,7 @@ pub const EXTENSIONS: &[&std::ffi::CStr] = &[
     EXT_VOICES,
     EXT_ROLE,
     EXT_DESCRIBE,
+    EXT_PARAM_LABELS,
 ];
 
 /// How a path between a shim and the plugin answers an extension.
@@ -229,10 +251,16 @@ pub enum Coverage {
 pub fn check_coverage(path: &str, list: &[(&std::ffi::CStr, Coverage)]) {
     for id in EXTENSIONS {
         let n = list.iter().filter(|(e, _)| e == id).count();
-        assert_eq!(n, 1, "{path}: {id:?} is listed {n} times (must be once, as Forward or Unsupported with a reason)");
+        assert_eq!(
+            n, 1,
+            "{path}: {id:?} is listed {n} times (must be once, as Forward or Unsupported with a reason)"
+        );
     }
     for (id, _) in list {
-        assert!(EXTENSIONS.contains(id), "{path}: {id:?} is not an extension of the ABI");
+        assert!(
+            EXTENSIONS.contains(id),
+            "{path}: {id:?} is not an extension of the ABI"
+        );
     }
 }
 
@@ -352,7 +380,10 @@ unsafe extern "C" fn set_layout<P: Process>(ptr: *mut c_void, speakers: *const u
     let mut layout = crate::midi::SpeakerLayout::default();
     if !speakers.is_null() {
         for i in 0..(n as usize).min(MAX_CHANNELS) {
-            layout.set(i, crate::midi::Speaker::from_id(unsafe { *speakers.add(i) }));
+            layout.set(
+                i,
+                crate::midi::Speaker::from_id(unsafe { *speakers.add(i) }),
+            );
         }
     }
     // SAFETY: main thread, while the plugin is not processing.
@@ -363,6 +394,10 @@ unsafe extern "C" fn set_layout<P: Process>(ptr: *mut c_void, speakers: *const u
 pub const REQUEST_LATENCY: u32 = 1 << 0;
 /// [`MainApi::take_requests`]: many parameter values changed at once (a preset); tell the host.
 pub const REQUEST_VALUES: u32 = 1 << 1;
+/// (2.2) [`MainApi::take_requests`]: the instance's own parameter names, hidden flags or value
+/// texts changed ([`EXT_PARAM_LABELS`]); tell the host (VST3 `restartComponent(kParamTitlesChanged)`,
+/// CLAP `params->rescan(INFO | TEXT)`).
+pub const REQUEST_LABELS: u32 = 1 << 2;
 /// Codes from `InstanceHandle::notify` wait. `take_requests` runs their handler itself (it is
 /// called on the main thread) and never returns this bit, so shims need not know it.
 pub const REQUEST_NOTIFY: u32 = 1 << 31;
@@ -379,6 +414,104 @@ pub struct MainApi {
     pub pending: unsafe extern "C" fn(*mut c_void) -> bool,
 }
 
+/// `ferritron_param_labels_api` (`ferritron.param-labels.v1`, 2.2): what one instance shows of
+/// its parameters instead of the project file's. Shims ask it after `param_info` and before
+/// `format_param`; after [`REQUEST_LABELS`] they tell the host to ask again.
+#[repr(C)]
+pub struct ParamLabelsApi {
+    pub struct_size: u32,
+    /// Writes the instance's name for parameter `id` (UTF-8, cut at `cap` on a character
+    /// boundary) and returns its length; -1: use `param_info`'s. `main`
+    pub name: unsafe extern "C" fn(*mut c_void, u32, *mut u8, u32) -> i32,
+    /// `FERRITRON_PARAM_*` flags to add for this instance (`FERRITRON_PARAM_HIDDEN`). `main`
+    pub flags: unsafe extern "C" fn(*mut c_void, u32) -> u32,
+    /// Writes the instance's text for a value as `format_param` does; -1: use `format_param`. `main`
+    pub format: unsafe extern "C" fn(*mut c_void, u32, f64, *mut u8, u32) -> i32,
+}
+
+/// Copies `text` into `buf` (at most `cap` bytes, on a character boundary); returns the length.
+fn write_text(text: &str, buf: *mut u8, cap: u32) -> i32 {
+    if buf.is_null() {
+        return -1;
+    }
+    let mut len = text.len().min(cap as usize);
+    while !text.is_char_boundary(len) {
+        len -= 1;
+    }
+    unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), buf, len) };
+    len as i32
+}
+
+/// The project parameter index of `id` (labels apply to the project file's parameters only).
+fn label_index<P: Process + PluginMeta>(id: u32) -> Option<usize> {
+    lookup::<P>(id)
+        .map(|(i, _)| i)
+        .filter(|&i| i < P::Params::infos().len())
+}
+
+unsafe extern "C" fn label_name<P: Process + PluginMeta>(
+    ptr: *mut c_void,
+    id: u32,
+    buf: *mut u8,
+    cap: u32,
+) -> i32 {
+    let Some(index) = label_index::<P>(id) else {
+        return -1;
+    };
+    let link = &unsafe { instance::<P>(ptr) }.handle.0;
+    let labels = link
+        .labels
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    labels
+        .names
+        .get(&index)
+        .map_or(-1, |n| write_text(n, buf, cap))
+}
+
+unsafe extern "C" fn label_flags<P: Process + PluginMeta>(ptr: *mut c_void, id: u32) -> u32 {
+    let Some(index) = label_index::<P>(id) else {
+        return 0;
+    };
+    let link = &unsafe { instance::<P>(ptr) }.handle.0;
+    let labels = link
+        .labels
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if labels.hidden.contains(&index) {
+        PARAM_HIDDEN
+    } else {
+        0
+    }
+}
+
+unsafe extern "C" fn label_format<P: Process + PluginMeta>(
+    ptr: *mut c_void,
+    id: u32,
+    normalized: f64,
+    buf: *mut u8,
+    cap: u32,
+) -> i32 {
+    let Some((index, info)) = lookup::<P>(id).filter(|&(i, _)| i < P::Params::infos().len()) else {
+        return -1;
+    };
+    let link = &unsafe { instance::<P>(ptr) }.handle.0;
+    // The function runs without the lock (it may ask the handle for things).
+    let Some(f) = link
+        .labels
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .text
+        .clone()
+    else {
+        return -1;
+    };
+    match guarded(|| f(index, info.denormalize(normalized))).flatten() {
+        Some(text) => write_text(&text, buf, cap),
+        None => -1,
+    }
+}
+
 unsafe extern "C" fn pending_requests<P: Process>(ptr: *mut c_void) -> bool {
     let link = &unsafe { instance::<P>(ptr) }.handle.0;
     link.polls_on_demand.store(true, Ordering::Relaxed);
@@ -387,7 +520,10 @@ unsafe extern "C" fn pending_requests<P: Process>(ptr: *mut c_void) -> bool {
 
 unsafe extern "C" fn take_requests<P: Process>(ptr: *mut c_void) -> u32 {
     let handle = &unsafe { instance::<P>(ptr) }.handle;
-    handle.0.last_poll.store(crate::instance::clock_ms(), Ordering::Release);
+    handle
+        .0
+        .last_poll
+        .store(crate::instance::clock_ms(), Ordering::Release);
     handle.0.polled.store(true, Ordering::Release);
     let mut bits = handle.0.main_requests.swap(0, Ordering::AcqRel);
     if bits & REQUEST_NOTIFY != 0 {
@@ -396,7 +532,10 @@ unsafe extern "C" fn take_requests<P: Process>(ptr: *mut c_void) -> u32 {
         // codes notified meanwhile wait for the next one.
         let more = handle.0.main_requests.swap(0, Ordering::AcqRel);
         if more & REQUEST_NOTIFY != 0 {
-            handle.0.main_requests.fetch_or(REQUEST_NOTIFY, Ordering::AcqRel);
+            handle
+                .0
+                .main_requests
+                .fetch_or(REQUEST_NOTIFY, Ordering::AcqRel);
         }
         bits |= more;
     }
@@ -498,7 +637,9 @@ pub unsafe fn handle_of<'a, P: Process>(ptr: *mut c_void) -> &'a crate::Instance
 /// # Safety
 /// `ptr` must be an instance of `P` created by this table.
 #[doc(hidden)]
-pub unsafe fn extension_slot<'a, P: Process>(ptr: *mut c_void) -> &'a std::sync::atomic::AtomicPtr<c_void> {
+pub unsafe fn extension_slot<'a, P: Process>(
+    ptr: *mut c_void,
+) -> &'a std::sync::atomic::AtomicPtr<c_void> {
     unsafe { &instance::<P>(ptr).extension }
 }
 
@@ -518,8 +659,14 @@ pub struct EditorSizeApi {
     pub set: unsafe extern "C" fn(*mut c_void, u32, u32),
 }
 
-unsafe extern "C" fn get_editor_size<P: Process>(ptr: *mut c_void, width: *mut u32, height: *mut u32) -> bool {
-    let size = unsafe { instance::<P>(ptr) }.editor_size.load(Ordering::Relaxed);
+unsafe extern "C" fn get_editor_size<P: Process>(
+    ptr: *mut c_void,
+    width: *mut u32,
+    height: *mut u32,
+) -> bool {
+    let size = unsafe { instance::<P>(ptr) }
+        .editor_size
+        .load(Ordering::Relaxed);
     if size == 0 || width.is_null() || height.is_null() {
         return false;
     }
@@ -531,8 +678,14 @@ unsafe extern "C" fn get_editor_size<P: Process>(ptr: *mut c_void, width: *mut u
 }
 
 unsafe extern "C" fn set_editor_size<P: Process>(ptr: *mut c_void, width: u32, height: u32) {
-    let size = if width == 0 || height == 0 { 0 } else { (u64::from(width) << 32) | u64::from(height) };
-    unsafe { instance::<P>(ptr) }.editor_size.store(size, Ordering::Relaxed);
+    let size = if width == 0 || height == 0 {
+        0
+    } else {
+        (u64::from(width) << 32) | u64::from(height)
+    };
+    unsafe { instance::<P>(ptr) }
+        .editor_size
+        .store(size, Ordering::Relaxed);
 }
 
 /// `ferritron_host_api` (`ferritron.host.v1`).
@@ -572,30 +725,66 @@ struct Latency<P>(std::marker::PhantomData<P>);
 
 impl<P: Process> Latency<P> {
     const API: LatencyApi = LatencyApi { get: latency::<P> };
-    const RENDER: RenderApi = RenderApi { set_offline: set_offline::<P> };
-    const EDITOR_SIZE: EditorSizeApi = EditorSizeApi { get: get_editor_size::<P>, set: set_editor_size::<P> };
+    const RENDER: RenderApi = RenderApi {
+        set_offline: set_offline::<P>,
+    };
+    const EDITOR_SIZE: EditorSizeApi = EditorSizeApi {
+        get: get_editor_size::<P>,
+        set: set_editor_size::<P>,
+    };
     const SLEEP: SleepApi = SleepApi { tail: tail_of::<P> };
-    const HOST: HostApi = HostApi { attach: attach_host::<P>, set_track_name: set_track_name::<P> };
-    const HOST2: HostApi2 = HostApi2 { attach: attach_host2::<P> };
-    const TRACK: TrackApi = TrackApi { set_track_info: set_track_info::<P> };
-    const LAYOUT: LayoutApi = LayoutApi { set: set_layout::<P> };
-    const MAIN: MainApi = MainApi { take_requests: take_requests::<P>, pending: pending_requests::<P> };
-    const VOICES: VoicesApi = VoicesApi { capacity: voice_capacity::<P> };
-    const ROLE: RoleApi = RoleApi { struct_size: size_of::<RoleApi>() as u32, set_role: set_role::<P> };
+    const HOST: HostApi = HostApi {
+        attach: attach_host::<P>,
+        set_track_name: set_track_name::<P>,
+    };
+    const HOST2: HostApi2 = HostApi2 {
+        attach: attach_host2::<P>,
+    };
+    const TRACK: TrackApi = TrackApi {
+        set_track_info: set_track_info::<P>,
+    };
+    const LAYOUT: LayoutApi = LayoutApi {
+        set: set_layout::<P>,
+    };
+    const MAIN: MainApi = MainApi {
+        take_requests: take_requests::<P>,
+        pending: pending_requests::<P>,
+    };
+    const VOICES: VoicesApi = VoicesApi {
+        capacity: voice_capacity::<P>,
+    };
+    const ROLE: RoleApi = RoleApi {
+        struct_size: size_of::<RoleApi>() as u32,
+        set_role: set_role::<P>,
+    };
 }
 
 impl<P: Process + PluginMeta> Latency<P> {
-    const DESCRIBE: DescribeApi = DescribeApi { describe: describe::<P> };
+    const DESCRIBE: DescribeApi = DescribeApi {
+        describe: describe::<P>,
+    };
+    const LABELS: ParamLabelsApi = ParamLabelsApi {
+        struct_size: size_of::<ParamLabelsApi>() as u32,
+        name: label_name::<P>,
+        flags: label_flags::<P>,
+        format: label_format::<P>,
+    };
 }
 
-unsafe extern "C" fn attach_host<P: Process>(ptr: *mut c_void, host: *const crate::instance::HostCallbacks) {
+unsafe extern "C" fn attach_host<P: Process>(
+    ptr: *mut c_void,
+    host: *const crate::instance::HostCallbacks,
+) {
     let instance = unsafe { instance::<P>(ptr) };
     if let Some(host) = unsafe { host.as_ref() } {
         instance.handle.0.attach_v1(*host);
     }
 }
 
-unsafe extern "C" fn attach_host2<P: Process>(ptr: *mut c_void, host: *const crate::instance::HostCallbacks2) {
+unsafe extern "C" fn attach_host2<P: Process>(
+    ptr: *mut c_void,
+    host: *const crate::instance::HostCallbacks2,
+) {
     let instance = unsafe { instance::<P>(ptr) };
     if let Some(host) = unsafe { host.as_ref() } {
         instance.handle.0.attach_v2(*host);
@@ -609,11 +798,25 @@ unsafe extern "C" fn set_track_name<P: Process>(ptr: *mut c_void, name: Ferritro
     }
 }
 
-unsafe extern "C" fn set_track_info<P: Process>(ptr: *mut c_void, info: *const crate::instance::TrackInfoC) {
-    use crate::instance::{PluginLocation, TRACK_HAS_CHANNELS, TRACK_HAS_COLOR, TRACK_HAS_INDEX, TRACK_HAS_KIND, TRACK_HAS_LOCATION, TRACK_HAS_NAME, TrackKind};
+unsafe extern "C" fn set_track_info<P: Process>(
+    ptr: *mut c_void,
+    info: *const crate::instance::TrackInfoC,
+) {
+    use crate::instance::{
+        PluginLocation, TRACK_HAS_CHANNELS, TRACK_HAS_COLOR, TRACK_HAS_INDEX, TRACK_HAS_KIND,
+        TRACK_HAS_LOCATION, TRACK_HAS_NAME, TrackKind,
+    };
     let instance = unsafe { instance::<P>(ptr) };
-    let Some(info) = (unsafe { info.as_ref() }) else { return };
-    let name = if info.flags & TRACK_HAS_NAME != 0 { unsafe { info.name.to_str() }.filter(|n| !n.is_empty()).map(str::to_string) } else { None };
+    let Some(info) = (unsafe { info.as_ref() }) else {
+        return;
+    };
+    let name = if info.flags & TRACK_HAS_NAME != 0 {
+        unsafe { info.name.to_str() }
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+    } else {
+        None
+    };
     instance.handle.0.set_track(crate::TrackInfo {
         name,
         color: (info.flags & TRACK_HAS_COLOR != 0).then_some(info.color),
@@ -640,11 +843,15 @@ unsafe extern "C" fn set_track_info<P: Process>(ptr: *mut c_void, info: *const c
 }
 
 unsafe extern "C" fn set_offline<P: Process>(ptr: *mut c_void, offline: bool) {
-    unsafe { instance::<P>(ptr) }.offline.store(offline, Ordering::Relaxed);
+    unsafe { instance::<P>(ptr) }
+        .offline
+        .store(offline, Ordering::Relaxed);
 }
 
 unsafe extern "C" fn latency<P: Process>(ptr: *mut c_void) -> u32 {
-    unsafe { instance::<P>(ptr) }.latency.load(Ordering::Relaxed)
+    unsafe { instance::<P>(ptr) }
+        .latency
+        .load(Ordering::Relaxed)
 }
 
 /// `ferritron_executor`: a host thread pool offered by the shim for one
@@ -653,7 +860,12 @@ unsafe extern "C" fn latency<P: Process>(ptr: *mut c_void) -> u32 {
 #[repr(C)]
 pub struct Executor {
     pub ctx: *mut c_void,
-    pub run: unsafe extern "C" fn(*mut c_void, u32, unsafe extern "C" fn(*mut c_void, u32), *mut c_void) -> bool,
+    pub run: unsafe extern "C" fn(
+        *mut c_void,
+        u32,
+        unsafe extern "C" fn(*mut c_void, u32),
+        *mut c_void,
+    ) -> bool,
 }
 
 /// `ferritron_view_host`: callbacks from a view to the shim (UI thread).
@@ -665,8 +877,8 @@ pub struct ViewHost {
     pub begin_edit: unsafe extern "C" fn(*mut c_void, u32),
     pub perform_edit: unsafe extern "C" fn(*mut c_void, u32, f64),
     pub end_edit: unsafe extern "C" fn(*mut c_void, u32),
-    /// Asks the host window to become `width` x `height` physical pixels (the
-    /// host answers through `ViewApi::set_size`); `None` where the format cannot.
+    /// Asks for a host size in physical pixels (Cocoa points on macOS).
+    /// The host answers through `ViewApi::set_size`. Absent on unsupported formats.
     pub request_resize: Option<unsafe extern "C" fn(*mut c_void, u32, u32) -> bool>,
 }
 
@@ -756,10 +968,12 @@ pub(crate) unsafe extern "C" fn reset<P: Process + PluginMeta>(ptr: *mut c_void)
     }
     instance.smooth.snap(&*instance.params);
     unsafe { *instance.sleep.get() = Sleep::default() };
-    instance.bypassfx.snap(instance.bypass.get() >= 0.5);
+    instance.bypassfx.snap(instance.bypassed());
 }
 
-pub(crate) unsafe extern "C" fn get_extension<P: Process + PluginMeta>(id: *const std::ffi::c_char) -> *const c_void {
+pub(crate) unsafe extern "C" fn get_extension<P: Process + PluginMeta>(
+    id: *const std::ffi::c_char,
+) -> *const c_void {
     if id.is_null() {
         return std::ptr::null();
     }
@@ -770,7 +984,9 @@ pub(crate) unsafe extern "C" fn get_extension<P: Process + PluginMeta>(id: *cons
         return &Latency::<P>::MAIN as *const MainApi as *const c_void;
     }
     if id == EXT_ARA {
-        return P::ara().map_or(std::ptr::null(), |ara| ara as *const AraApi as *const c_void);
+        return P::ara().map_or(std::ptr::null(), |ara| {
+            ara as *const AraApi as *const c_void
+        });
     }
     if id == EXT_LATENCY {
         return &Latency::<P>::API as *const LatencyApi as *const c_void;
@@ -794,7 +1010,11 @@ pub(crate) unsafe extern "C" fn get_extension<P: Process + PluginMeta>(id: *cons
         return &Latency::<P>::LAYOUT as *const LayoutApi as *const c_void;
     }
     if id == EXT_VOICES {
-        return if P::VOICES > 0 { &Latency::<P>::VOICES as *const VoicesApi as *const c_void } else { std::ptr::null() };
+        return if P::VOICES > 0 {
+            &Latency::<P>::VOICES as *const VoicesApi as *const c_void
+        } else {
+            std::ptr::null()
+        };
     }
     if id == EXT_ROLE {
         return &Latency::<P>::ROLE as *const RoleApi as *const c_void;
@@ -802,12 +1022,22 @@ pub(crate) unsafe extern "C" fn get_extension<P: Process + PluginMeta>(id: *cons
     if id == EXT_DESCRIBE {
         return &Latency::<P>::DESCRIBE as *const DescribeApi as *const c_void;
     }
+    if id == EXT_PARAM_LABELS {
+        return &Latency::<P>::LABELS as *const ParamLabelsApi as *const c_void;
+    }
     match P::view() {
         Some(view) if id == EXT_VIEW => crate::isolation::editor(view, P::VIEW_PROCESS),
-        Some(view) if id == EXT_VIEW_ASPECT && P::VIEW_KEEP_ASPECT => view as *const ViewApi as *const c_void,
-        Some(_) if id == EXT_EDITOR_SIZE => &Latency::<P>::EDITOR_SIZE as *const EditorSizeApi as *const c_void,
+        Some(view) if id == EXT_VIEW_ASPECT && P::VIEW_KEEP_ASPECT => {
+            view as *const ViewApi as *const c_void
+        }
+        Some(_) if id == EXT_EDITOR_SIZE => {
+            &Latency::<P>::EDITOR_SIZE as *const EditorSizeApi as *const c_void
+        }
         // An editor in a process of its own hands the shim a remote view: its limits stay there.
-        Some(_) if id == EXT_VIEW_LIMITS && !P::VIEW_PROCESS => P::view_limits().map_or(std::ptr::null(), |l| l as *const ViewLimitsApi as *const c_void),
+        Some(_) if id == EXT_VIEW_LIMITS && !P::VIEW_PROCESS => P::view_limits()
+            .map_or(std::ptr::null(), |l| {
+                l as *const ViewLimitsApi as *const c_void
+            }),
         _ => std::ptr::null(),
     }
 }
@@ -833,6 +1063,8 @@ struct Instance<P: Process> {
     quality: ParamCell,
     /// Touched only by `process` (audio thread) and `activate`.
     sleep: UnsafeCell<Sleep>,
+    /// (2.2) Ear Safety's meter (`process` and `activate`, like `sleep`).
+    ear: UnsafeCell<crate::ear_safety::Meter>,
     /// Parameter versions the plugin has seen (audio thread only).
     seen: crate::plugin::Seen,
     smooth: crate::smooth::SmoothBank,
@@ -867,6 +1099,10 @@ struct Instance<P: Process> {
 }
 
 impl<P: Process> Instance<P> {
+    fn bypassed(&self) -> bool {
+        !P::PROCESS_WHEN_BYPASSED && self.bypass.get() >= 0.5
+    }
+
     fn automation_mode(&self) -> u8
     where
         P: PluginMeta,
@@ -893,10 +1129,16 @@ impl<P: Process> Instance<P> {
 ///
 /// # Safety
 /// `ptr` must come from `create::<P>()`; not while the instance processes.
-pub unsafe fn set_automation<P: Process + PluginMeta>(ptr: *mut c_void, mode: u8, control_block: u32) {
+pub unsafe fn set_automation<P: Process + PluginMeta>(
+    ptr: *mut c_void,
+    mode: u8,
+    control_block: u32,
+) {
     let instance = unsafe { instance::<P>(ptr) };
     instance.automation.store(mode, Ordering::Relaxed);
-    instance.control_block.store(control_block, Ordering::Relaxed);
+    instance
+        .control_block
+        .store(control_block, Ordering::Relaxed);
 }
 
 /// What one instance holds in memory, as far as Ferritron knows (`Harness::memory_report`).
@@ -973,12 +1215,18 @@ impl DenormalGuard {
             unsafe {
                 std::arch::asm!("stmxcsr [{}]", in(reg) &mut saved, options(nostack));
                 if saved & FTZ_DAZ == FTZ_DAZ {
-                    return Self { saved, unchanged: true };
+                    return Self {
+                        saved,
+                        unchanged: true,
+                    };
                 }
                 let flushed = saved | FTZ_DAZ;
                 std::arch::asm!("ldmxcsr [{}]", in(reg) &flushed, options(nostack, readonly));
             }
-            Self { saved, unchanged: false }
+            Self {
+                saved,
+                unchanged: false,
+            }
         }
         // FPCR.FZ (bit 24) flushes denormals to zero. Type-checked only for
         // aarch64 here; not run on Apple Silicon or an Android phone.
@@ -989,12 +1237,18 @@ impl DenormalGuard {
             unsafe {
                 std::arch::asm!("mrs {}, fpcr", out(reg) saved, options(nostack, nomem));
                 if saved & (1 << 24) != 0 {
-                    return Self { saved, unchanged: true };
+                    return Self {
+                        saved,
+                        unchanged: true,
+                    };
                 }
                 let flushed = saved | (1 << 24);
                 std::arch::asm!("msr fpcr, {}", in(reg) flushed, options(nostack, nomem));
             }
-            Self { saved, unchanged: false }
+            Self {
+                saved,
+                unchanged: false,
+            }
         }
         #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         Self {}
@@ -1094,14 +1348,19 @@ fn lookup<P: Process + PluginMeta>(id: u32) -> Option<(usize, &'static ParamInfo
 /// the plugin's own, bypass, AI Access (`[mcp]`), Quality (`[quality]`).
 #[doc(hidden)]
 pub fn all_params<P: Process + PluginMeta>() -> impl Iterator<Item = (usize, &'static ParamInfo)> {
-    (0..unsafe { param_count::<P>() } as usize).filter_map(|i| info_at::<P>(i).map(|info| (i, info)))
+    (0..unsafe { param_count::<P>() } as usize)
+        .filter_map(|i| info_at::<P>(i).map(|info| (i, info)))
 }
 
 impl<P: Process + PluginMeta> Instance<P> {
     /// Sets the parameter at `index` (the plugin's, or a built-in one past them) to a plain
     /// value and marks it changed. True when the value changed.
     fn set_value(&self, index: usize, plain: f64) -> bool {
-        if index < P::Params::infos().len() { self.params.set_value(index, plain) } else { self.cell(index).store(plain) }
+        if index < P::Params::infos().len() {
+            self.params.set_value(index, plain)
+        } else {
+            self.cell(index).store(plain)
+        }
     }
 
     /// [`set_value`](Self::set_value) without the epoch: the caller bumps it once after several
@@ -1128,7 +1387,11 @@ impl<P: Process + PluginMeta> Instance<P> {
     /// The quality to process at now: the user's switch, or Auto (best
     /// while the host renders offline).
     fn quality(&self) -> Quality {
-        let chosen = if P::QUALITY { self.quality.get().round() as i64 } else { 0 };
+        let chosen = if P::QUALITY {
+            self.quality.get().round() as i64
+        } else {
+            0
+        };
         match chosen {
             1 => Quality::Normal,
             2 => Quality::Best,
@@ -1173,7 +1436,9 @@ fn is_quiet(channels: impl IntoIterator<Item = *const f32>, frames: usize) -> bo
 /// as quiet (it is not sound).
 #[inline(always)]
 fn quiet_chunks(samples: &[f32]) -> bool {
-    samples.chunks(64).all(|chunk| chunk.iter().fold(0.0f32, |m, s| m.max(s.abs())) <= QUIET)
+    samples
+        .chunks(64)
+        .all(|chunk| chunk.iter().fold(0.0f32, |m, s| m.max(s.abs())) <= QUIET)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -1198,13 +1463,25 @@ impl Sleep {
     }
 
     /// Counts one processed block; returns whether the plugin may sleep now.
-    fn update(&mut self, tail: Tail, busy: bool, output_quiet: impl Fn() -> bool, frames: usize, sample_rate: f64, latency: u32) -> bool {
+    fn update(
+        &mut self,
+        tail: Tail,
+        busy: bool,
+        output_quiet: impl Fn() -> bool,
+        frames: usize,
+        sample_rate: f64,
+        latency: u32,
+    ) -> bool {
         let quiet = match tail {
             Tail::Infinite => false,
             Tail::Samples(_) => !busy,
             Tail::Auto => !busy && output_quiet(),
         };
-        self.quiet = if quiet { self.quiet.saturating_add(frames as u64) } else { 0 };
+        self.quiet = if quiet {
+            self.quiet.saturating_add(frames as u64)
+        } else {
+            0
+        };
         let needed = match tail {
             Tail::Infinite => return false,
             Tail::Samples(n) => u64::from(n),
@@ -1241,7 +1518,11 @@ impl<P: Process + PluginMeta> crate::mcp::Endpoint for Endpoint<P> {
     }
 
     fn sample_rate(&self) -> f64 {
-        f64::from_bits(unsafe { &*self.instance }.sample_rate.load(Ordering::Relaxed))
+        f64::from_bits(
+            unsafe { &*self.instance }
+                .sample_rate
+                .load(Ordering::Relaxed),
+        )
     }
 
     fn identity(&self) -> (&'static str, &'static str, &'static str) {
@@ -1275,7 +1556,9 @@ impl<P: Process + PluginMeta> crate::mcp::Endpoint for Endpoint<P> {
         let index = (0..=P::Params::infos().len())
             .find(|&i| {
                 info_at::<P>(i).is_some_and(|info| {
-                    info.key == parameter || info.id.to_string() == parameter || P::localized().param_name(i).eq_ignore_ascii_case(parameter)
+                    info.key == parameter
+                        || info.id.to_string() == parameter
+                        || P::localized().param_name(i).eq_ignore_ascii_case(parameter)
                 })
             })
             .ok_or_else(|| format!("no parameter `{parameter}`"))?;
@@ -1284,9 +1567,13 @@ impl<P: Process + PluginMeta> crate::mcp::Endpoint for Endpoint<P> {
         instance.set_value(index, plain);
         instance.handle.0.params_moved();
         // Tell the DAW, as an edit from the editor would.
-        self.shared.link.edited(info.id, normalize_or(info, plain, 0.0));
+        self.shared
+            .link
+            .edited(info.id, normalize_or(info, plain, 0.0));
         instance.handle.0.wake.store(true, Ordering::Release);
-        Ok(serde_json::json!({ "key": info.key, "value": plain, "text": P::localized().format(index, info, plain) }))
+        Ok(
+            serde_json::json!({ "key": info.key, "value": plain, "text": P::localized().format(index, info, plain) }),
+        )
     }
 }
 
@@ -1297,14 +1584,20 @@ pub(crate) unsafe extern "C" fn create<P: Process + PluginMeta>() -> *mut c_void
     if !crate::extend::admitted(P::admit, P::INFO.id) {
         return std::ptr::null_mut();
     }
-    let Some(mut plugin) = guarded(P::default) else { return std::ptr::null_mut() };
-    let Some(params) = guarded(|| std::sync::Arc::new(P::Params::default())) else { return std::ptr::null_mut() };
+    let Some(mut plugin) = guarded(P::default) else {
+        return std::ptr::null_mut();
+    };
+    let Some(params) = guarded(|| std::sync::Arc::new(P::Params::default())) else {
+        return std::ptr::null_mut();
+    };
     let link = crate::instance::Link::new::<P>(P::INFO.id, params.clone(), P::presets());
     let handle = crate::InstanceHandle(link.clone());
     // The worker exists before `init`, so `init` can take what the worker hands over.
     let worker = {
         let any: std::sync::Arc<dyn std::any::Any + Send + Sync> = params.clone();
-        guarded(|| P::make_worker(&any, &handle)).flatten().map(crate::worker::Slot::new)
+        guarded(|| P::make_worker(&any, &handle))
+            .flatten()
+            .map(crate::worker::Slot::new)
     };
     if guarded(|| plugin.init(&handle)).is_none() {
         link.destroy();
@@ -1325,6 +1618,7 @@ pub(crate) unsafe extern "C" fn create<P: Process + PluginMeta>() -> *mut c_void
         mcp: ParamCell::new(MCP_SWITCH.default),
         quality: ParamCell::new(QUALITY.default),
         sleep: UnsafeCell::new(Sleep::default()),
+        ear: UnsafeCell::new(crate::ear_safety::Meter::default()),
         seen: crate::plugin::Seen::new(),
         smooth: crate::smooth::SmoothBank::new(),
         bypassfx: crate::bypass::Bypass::new(),
@@ -1332,7 +1626,10 @@ pub(crate) unsafe extern "C" fn create<P: Process + PluginMeta>() -> *mut c_void
         scratch: crate::plugin::Scratch::new(),
         snap: AtomicBool::new(false),
         transport: UnsafeCell::new(crate::transport::TransportC::default()),
-        sidechain: UnsafeCell::new(SidechainSlot { ptrs: [std::ptr::null(); MAX_CHANNELS], len: 0 }),
+        sidechain: UnsafeCell::new(SidechainSlot {
+            ptrs: [std::ptr::null(); MAX_CHANNELS],
+            len: 0,
+        }),
         layout: UnsafeCell::new(crate::midi::SpeakerLayout::default()),
         tail: crate::util::CachePadded::new(AtomicU32::new(TAIL_UNKNOWN)),
         silent: crate::util::CachePadded::new(AtomicBool::new(false)),
@@ -1352,7 +1649,10 @@ pub(crate) unsafe extern "C" fn create<P: Process + PluginMeta>() -> *mut c_void
     let _ = guarded(|| P::preload_view(true));
     #[cfg(any(windows, unix))]
     if let Some(shared) = unsafe { &(*ptr).mcp_shared } {
-        crate::mcp::register(std::sync::Arc::new(Endpoint::<P> { instance: ptr, shared: shared.clone() }));
+        crate::mcp::register(std::sync::Arc::new(Endpoint::<P> {
+            instance: ptr,
+            shared: shared.clone(),
+        }));
     }
     ptr.cast()
 }
@@ -1382,16 +1682,25 @@ pub(crate) unsafe extern "C" fn destroy<P: Process + PluginMeta>(ptr: *mut c_voi
 }
 
 pub(crate) unsafe extern "C" fn param_count<P: Process + PluginMeta>() -> u32 {
-    P::Params::infos().len() as u32 + 1 + P::MCP as u32 + P::QUALITY as u32 + P::program_param().is_some() as u32
+    P::Params::infos().len() as u32
+        + 1
+        + P::MCP as u32
+        + P::QUALITY as u32
+        + P::program_param().is_some() as u32
 }
 
 /// `param_info` of plugin `P` (for the description).
-pub(crate) unsafe fn param_info_of<P: Process + PluginMeta>(index: u32, out: *mut ParamInfoC) -> bool {
+pub(crate) unsafe fn param_info_of<P: Process + PluginMeta>(
+    index: u32,
+    out: *mut ParamInfoC,
+) -> bool {
     unsafe { param_info::<P>(index, out) }
 }
 
 unsafe extern "C" fn param_info<P: Process + PluginMeta>(index: u32, out: *mut ParamInfoC) -> bool {
-    let Some(info) = info_at::<P>(index as usize) else { return false };
+    let Some(info) = info_at::<P>(index as usize) else {
+        return false;
+    };
     if out.is_null() {
         return false;
     }
@@ -1399,7 +1708,9 @@ unsafe extern "C" fn param_info<P: Process + PluginMeta>(index: u32, out: *mut P
         _ if info.id == BYPASS.id => PARAM_BYPASS,
         _ if info.id == MCP_SWITCH.id => PARAM_NOT_AUTOMATABLE,
         _ if info.id == QUALITY.id => PARAM_LIST | PARAM_NOT_AUTOMATABLE,
-        _ if info.id == crate::__private::PROGRAM_ID => PARAM_LIST | PARAM_NOT_AUTOMATABLE | PARAM_HIDDEN | PARAM_PROGRAM,
+        _ if info.id == crate::__private::PROGRAM_ID => {
+            PARAM_LIST | PARAM_NOT_AUTOMATABLE | PARAM_HIDDEN | PARAM_PROGRAM
+        }
         ParamKind::Enum { .. } => PARAM_LIST,
         _ => 0,
     };
@@ -1432,18 +1743,34 @@ unsafe extern "C" fn param_info<P: Process + PluginMeta>(index: u32, out: *mut P
     true
 }
 
-pub(crate) unsafe extern "C" fn get_param<P: Process + PluginMeta>(ptr: *mut c_void, id: u32) -> f64 {
+pub(crate) unsafe extern "C" fn get_param<P: Process + PluginMeta>(
+    ptr: *mut c_void,
+    id: u32,
+) -> f64 {
     let instance = unsafe { instance::<P>(ptr) };
     lookup::<P>(id).map_or(0.0, |(index, info)| {
-        let plain = if index < P::Params::infos().len() { instance.handle.0.pending_value(index) } else { None };
-        guarded(|| info.normalize(plain.unwrap_or_else(|| instance.cell(index).get()))).unwrap_or(0.0)
+        let plain = if index < P::Params::infos().len() {
+            instance.handle.0.pending_value(index)
+        } else {
+            None
+        };
+        guarded(|| info.normalize(plain.unwrap_or_else(|| instance.cell(index).get())))
+            .unwrap_or(0.0)
     })
 }
 
-pub(crate) unsafe extern "C" fn set_param<P: Process + PluginMeta>(ptr: *mut c_void, id: u32, normalized: f64) -> bool {
+pub(crate) unsafe extern "C" fn set_param<P: Process + PluginMeta>(
+    ptr: *mut c_void,
+    id: u32,
+    normalized: f64,
+) -> bool {
     let instance = unsafe { instance::<P>(ptr) };
-    let Some((index, info)) = lookup::<P>(id) else { return false };
-    let Some(plain) = guarded(|| info.denormalize(normalized)) else { return false };
+    let Some((index, info)) = lookup::<P>(id) else {
+        return false;
+    };
+    let Some(plain) = guarded(|| info.denormalize(normalized)) else {
+        return false;
+    };
     instance.set_value(index, plain);
     instance.handle.0.params_moved();
     if id == crate::__private::PROGRAM_ID {
@@ -1453,20 +1780,34 @@ pub(crate) unsafe extern "C" fn set_param<P: Process + PluginMeta>(ptr: *mut c_v
 }
 
 pub(crate) unsafe extern "C" fn to_plain<P: Process + PluginMeta>(id: u32, normalized: f64) -> f64 {
-    lookup::<P>(id).and_then(|(_, info)| guarded(|| info.denormalize(normalized))).unwrap_or(0.0)
+    lookup::<P>(id)
+        .and_then(|(_, info)| guarded(|| info.denormalize(normalized)))
+        .unwrap_or(0.0)
 }
 
 pub(crate) unsafe extern "C" fn to_normalized<P: Process + PluginMeta>(id: u32, plain: f64) -> f64 {
-    lookup::<P>(id).and_then(|(_, info)| guarded(|| info.normalize(plain))).unwrap_or(0.0)
+    lookup::<P>(id)
+        .and_then(|(_, info)| guarded(|| info.normalize(plain)))
+        .unwrap_or(0.0)
 }
 
-pub(crate) unsafe extern "C" fn format_param<P: Process + PluginMeta>(id: u32, normalized: f64, buf: *mut u8, cap: u32) -> i32 {
-    let Some((index, info)) = lookup::<P>(id) else { return -1 };
+pub(crate) unsafe extern "C" fn format_param<P: Process + PluginMeta>(
+    id: u32,
+    normalized: f64,
+    buf: *mut u8,
+    cap: u32,
+) -> i32 {
+    let Some((index, info)) = lookup::<P>(id) else {
+        return -1;
+    };
     if buf.is_null() {
         return -1;
     }
     // A panic in the plugin's text function is not sent to the host.
-    let Some(text) = guarded(|| P::localized().format(index, info, info.denormalize(normalized))) else { return -1 };
+    let Some(text) = guarded(|| P::localized().format(index, info, info.denormalize(normalized)))
+    else {
+        return -1;
+    };
     // Truncate at a character boundary.
     let mut len = text.len().min(cap as usize);
     while !text.is_char_boundary(len) {
@@ -1476,12 +1817,22 @@ pub(crate) unsafe extern "C" fn format_param<P: Process + PluginMeta>(id: u32, n
     len as i32
 }
 
-pub(crate) unsafe extern "C" fn parse_param<P: Process + PluginMeta>(id: u32, text: FerritronStr, out: *mut f64) -> bool {
-    let Some((index, info)) = lookup::<P>(id) else { return false };
-    let Some(text) = (unsafe { text.to_str() }) else { return false };
+pub(crate) unsafe extern "C" fn parse_param<P: Process + PluginMeta>(
+    id: u32,
+    text: FerritronStr,
+    out: *mut f64,
+) -> bool {
+    let Some((index, info)) = lookup::<P>(id) else {
+        return false;
+    };
+    let Some(text) = (unsafe { text.to_str() }) else {
+        return false;
+    };
     match guarded(|| P::localized().parse(index, info, text)).flatten() {
         Some(plain) if !out.is_null() => {
-            let Some(normalized) = guarded(|| info.normalize(plain)) else { return false };
+            let Some(normalized) = guarded(|| info.normalize(plain)) else {
+                return false;
+            };
             unsafe { *out = normalized };
             true
         }
@@ -1489,7 +1840,11 @@ pub(crate) unsafe extern "C" fn parse_param<P: Process + PluginMeta>(id: u32, te
     }
 }
 
-pub(crate) unsafe extern "C" fn activate<P: Process + PluginMeta>(ptr: *mut c_void, sample_rate: f64, max_block_size: u32) -> bool {
+pub(crate) unsafe extern "C" fn activate<P: Process + PluginMeta>(
+    ptr: *mut c_void,
+    sample_rate: f64,
+    max_block_size: u32,
+) -> bool {
     let instance = unsafe { instance::<P>(ptr) };
     // SAFETY: hosts do not process while activating.
     let plugin = unsafe { &mut *instance.plugin.get() };
@@ -1502,11 +1857,15 @@ pub(crate) unsafe extern "C" fn activate<P: Process + PluginMeta>(ptr: *mut c_vo
         layout: unsafe { *instance.layout.get() },
         latency: instance.latency.load(Ordering::Relaxed),
     };
-    instance.sample_rate.store(sample_rate.to_bits(), Ordering::Relaxed);
+    instance
+        .sample_rate
+        .store(sample_rate.to_bits(), Ordering::Relaxed);
     if let Some(slot) = &instance.worker {
         slot.activated(setup);
     }
     unsafe { *instance.sleep.get() = Sleep::default() };
+    // SAFETY: as the sleep state.
+    unsafe { (*instance.ear.get()).prepare(sample_rate) };
     instance.seen.prepare(&*instance.params);
     instance.smooth.prepare(&*instance.params, sample_rate);
     // Whatever the values are when the first block comes, start there (no ramp from the defaults).
@@ -1517,19 +1876,22 @@ pub(crate) unsafe extern "C" fn activate<P: Process + PluginMeta>(ptr: *mut c_vo
         plugin.reset();
         let latency = plugin.latency();
         instance.latency.store(latency, Ordering::Relaxed);
-        instance.tail.store(tail_samples(plugin.tail(), latency), Ordering::Relaxed);
+        instance
+            .tail
+            .store(tail_samples(plugin.tail(), latency), Ordering::Relaxed);
         let channels = match setup.layout.len() {
             0 => 2,
             n => n,
         };
-        instance.bypassfx.prepare(channels, max_block_size as usize, latency, sample_rate);
+        instance
+            .bypassfx
+            .prepare(channels, max_block_size as usize, latency, sample_rate);
         instance.scratch.prepare(plugin.scratch(&setup).bytes);
     })
     .is_some();
     instance.failed.store(!ok, Ordering::Relaxed);
     ok
 }
-
 
 /// Most channels `process` accepts (one bus).
 pub const MAX_CHANNELS: usize = 32;
@@ -1609,31 +1971,117 @@ pub struct NoteData {
 
 impl Event {
     pub fn param(offset: u32, id: u32, normalized: f64) -> Self {
-        Self { offset, kind: EVENT_PARAM, data: EventData { param: ParamData { id, normalized } } }
+        Self {
+            offset,
+            kind: EVENT_PARAM,
+            data: EventData {
+                param: ParamData { id, normalized },
+            },
+        }
     }
 
     pub fn midi(offset: u32, status: u8, channel: u8, data1: u8, data2: u8) -> Self {
-        Self { offset, kind: EVENT_MIDI, data: EventData { midi: MidiData { status, channel, data1, data2 } } }
+        Self {
+            offset,
+            kind: EVENT_MIDI,
+            data: EventData {
+                midi: MidiData {
+                    status,
+                    channel,
+                    data1,
+                    data2,
+                },
+            },
+        }
     }
 
     /// A per-note modulation of parameter `param_id` by `amount` (plain units).
-    pub fn note_mod(offset: u32, note_id: i32, key: i8, channel: i8, param_id: u32, amount: f32) -> Self {
-        Self { offset, kind: EVENT_NOTE_MOD, data: EventData { voice: VoiceData { note_id, target: param_id, value: amount, key, channel, reserved: 0 } } }
+    pub fn note_mod(
+        offset: u32,
+        note_id: i32,
+        key: i8,
+        channel: i8,
+        param_id: u32,
+        amount: f32,
+    ) -> Self {
+        Self {
+            offset,
+            kind: EVENT_NOTE_MOD,
+            data: EventData {
+                voice: VoiceData {
+                    note_id,
+                    target: param_id,
+                    value: amount,
+                    key,
+                    channel,
+                    reserved: 0,
+                },
+            },
+        }
     }
 
     /// A note expression (`expression` is `ExpressionKind as u32`).
-    pub fn note_expression(offset: u32, note_id: i32, key: i8, channel: i8, expression: u32, value: f32) -> Self {
-        Self { offset, kind: EVENT_NOTE_EXPRESSION, data: EventData { voice: VoiceData { note_id, target: expression, value, key, channel, reserved: 0 } } }
+    pub fn note_expression(
+        offset: u32,
+        note_id: i32,
+        key: i8,
+        channel: i8,
+        expression: u32,
+        value: f32,
+    ) -> Self {
+        Self {
+            offset,
+            kind: EVENT_NOTE_EXPRESSION,
+            data: EventData {
+                voice: VoiceData {
+                    note_id,
+                    target: expression,
+                    value,
+                    key,
+                    channel,
+                    reserved: 0,
+                },
+            },
+        }
     }
 
-    pub fn note(offset: u32, on: bool, key: i16, channel: i16, velocity: f32, note_id: i32) -> Self {
+    pub fn note(
+        offset: u32,
+        on: bool,
+        key: i16,
+        channel: i16,
+        velocity: f32,
+        note_id: i32,
+    ) -> Self {
         let kind = if on { EVENT_NOTE_ON } else { EVENT_NOTE_OFF };
-        Self { offset, kind, data: EventData { note: NoteData { note_id, channel, key, velocity } } }
+        Self {
+            offset,
+            kind,
+            data: EventData {
+                note: NoteData {
+                    note_id,
+                    channel,
+                    key,
+                    velocity,
+                },
+            },
+        }
     }
 
     /// The voice of a note ended (`EVENT_NOTE_END`, plugin to host).
     pub fn note_end(offset: u32, note_id: i32, channel: i16, key: i16) -> Self {
-        Self { offset, kind: EVENT_NOTE_END, data: EventData { note: NoteData { note_id, channel, key, velocity: 0.0 } } }
+        Self {
+            offset,
+            kind: EVENT_NOTE_END,
+            data: EventData {
+                note: NoteData {
+                    note_id,
+                    channel,
+                    key,
+                    velocity: 0.0,
+                },
+            },
+        }
     }
 
     /// (2.1) One MIDI channel message as an event, the same as `ferritron_event_from_midi` in
@@ -1641,9 +2089,21 @@ impl Event {
     /// off), note off, and the other channel messages 0xA0..0xE0 as `EVENT_MIDI`. Data bytes are
     /// taken as 7 bits. `None` for system messages and bytes without a status bit.
     pub fn from_midi(offset: u32, bytes: [u8; 3]) -> Option<Self> {
-        let (status, channel, d1, d2) = (bytes[0] & 0xF0, bytes[0] & 0x0F, bytes[1] & 0x7F, bytes[2] & 0x7F);
+        let (status, channel, d1, d2) = (
+            bytes[0] & 0xF0,
+            bytes[0] & 0x0F,
+            bytes[1] & 0x7F,
+            bytes[2] & 0x7F,
+        );
         match status {
-            0x80 | 0x90 => Some(Self::note(offset, status == 0x90 && d2 > 0, d1 as i16, channel as i16, d2 as f32 / 127.0, -1)),
+            0x80 | 0x90 => Some(Self::note(
+                offset,
+                status == 0x90 && d2 > 0,
+                d1 as i16,
+                channel as i16,
+                d2 as f32 / 127.0,
+                -1,
+            )),
             0xA0..=0xE0 => Some(Self::midi(offset, status, channel, d1, d2)),
             _ => None,
         }
@@ -1658,12 +2118,25 @@ impl Event {
                 // SAFETY: notes carry `NoteData`.
                 let n = unsafe { self.data.note };
                 let v = n.velocity;
-                let mut vel = if v.is_nan() || v <= 0.0 { 0 } else if v >= 1.0 { 127 } else { (v * 127.0 + 0.5) as u8 };
+                let mut vel = if v.is_nan() || v <= 0.0 {
+                    0
+                } else if v >= 1.0 {
+                    127
+                } else {
+                    (v * 127.0 + 0.5) as u8
+                };
                 let on = self.kind == EVENT_NOTE_ON;
                 if on && vel == 0 {
                     vel = 1;
                 }
-                Some(([if on { 0x90 } else { 0x80 } | (n.channel as u8 & 0x0F), n.key as u8 & 0x7F, vel], 3))
+                Some((
+                    [
+                        if on { 0x90 } else { 0x80 } | (n.channel as u8 & 0x0F),
+                        n.key as u8 & 0x7F,
+                        vel,
+                    ],
+                    3,
+                ))
             }
             EVENT_MIDI => {
                 // SAFETY: `EVENT_MIDI` carries `MidiData`.
@@ -1672,8 +2145,15 @@ impl Event {
                 if !(0x80..=0xE0).contains(&status) {
                     return None;
                 }
-                let len = if status == 0xC0 || status == 0xD0 { 2 } else { 3 };
-                Some(([status | (m.channel & 0x0F), m.data1 & 0x7F, m.data2 & 0x7F], len))
+                let len = if status == 0xC0 || status == 0xD0 {
+                    2
+                } else {
+                    3
+                };
+                Some((
+                    [status | (m.channel & 0x0F), m.data1 & 0x7F, m.data2 & 0x7F],
+                    len,
+                ))
             }
             _ => None,
         }
@@ -1689,12 +2169,20 @@ pub fn sort_events(events: &mut [Event], scratch: &mut [Event]) {
     if events.windows(2).all(|w| w[0].offset <= w[1].offset) {
         return;
     }
-    assert!(scratch.len() >= n, "sort_events: scratch holds {} events, {n} needed", scratch.len());
+    assert!(
+        scratch.len() >= n,
+        "sort_events: scratch holds {} events, {n} needed",
+        scratch.len()
+    );
     let scratch = &mut scratch[..n];
     let mut in_events = true; // where the sorted runs are
     let mut width = 1;
     while width < n {
-        let (from, to): (&[Event], &mut [Event]) = if in_events { (&*events, &mut *scratch) } else { (&*scratch, &mut *events) };
+        let (from, to): (&[Event], &mut [Event]) = if in_events {
+            (&*events, &mut *scratch)
+        } else {
+            (&*scratch, &mut *events)
+        };
         let mut lo = 0;
         while lo < n {
             let mid = (lo + width).min(n);
@@ -1736,7 +2224,11 @@ pub struct QueueBuilder {
 impl QueueBuilder {
     /// Room for `points` parameter changes per block (more are dropped, the earliest first).
     pub fn with_capacity(points: usize) -> Self {
-        Self { tmp: Vec::with_capacity(points), points: Vec::with_capacity(points), queues: Vec::with_capacity(MAX_PARAM_QUEUES) }
+        Self {
+            tmp: Vec::with_capacity(points),
+            points: Vec::with_capacity(points),
+            queues: Vec::with_capacity(MAX_PARAM_QUEUES),
+        }
     }
 
     /// Takes the parameter events out of `events` (the others keep their order) and returns them
@@ -1752,12 +2244,21 @@ impl QueueBuilder {
             }
             let p = unsafe { e.data.param };
             let seq = self.tmp.last().map_or(0, |t| t.1.wrapping_add(1));
-            self.tmp.push((p.id, seq, ParamPoint { offset: e.offset, reserved: 0, normalized: p.normalized }));
+            self.tmp.push((
+                p.id,
+                seq,
+                ParamPoint {
+                    offset: e.offset,
+                    reserved: 0,
+                    normalized: p.normalized,
+                },
+            ));
         }
         events.retain(|e| e.kind != EVENT_PARAM);
         // By parameter, then time, then arrival (unstable sort: no allocation; the arrival order
         // keeps equal offsets of one ID in the host's order, so the last one wins).
-        self.tmp.sort_unstable_by_key(|(id, seq, p)| (*id, p.offset, *seq));
+        self.tmp
+            .sort_unstable_by_key(|(id, seq, p)| (*id, p.offset, *seq));
         let mut runs = 0;
         for (i, &(id, _, p)) in self.tmp.iter().enumerate() {
             if i == 0 || self.tmp[i - 1].0 != id {
@@ -1772,7 +2273,11 @@ impl QueueBuilder {
         for i in 0..self.points.len() {
             let id = self.tmp[i].0;
             if i + 1 == self.points.len() || self.tmp[i + 1].0 != id {
-                self.queues.push(ParamQueue { id, count: (i + 1 - first) as u32, points: self.points[first..].as_ptr() });
+                self.queues.push(ParamQueue {
+                    id,
+                    count: (i + 1 - first) as u32,
+                    points: self.points[first..].as_ptr(),
+                });
                 first = i + 1;
             }
         }
@@ -1837,7 +2342,14 @@ pub struct ProcessData {
 }
 
 impl ProcessData {
-    pub fn new(channels: *const *mut f32, num_channels: u32, frames: u32, events: *const Event, num_events: u32, executor: *const Executor) -> Self {
+    pub fn new(
+        channels: *const *mut f32,
+        num_channels: u32,
+        frames: u32,
+        events: *const Event,
+        num_events: u32,
+        executor: *const Executor,
+    ) -> Self {
         Self {
             size: size_of::<Self>() as u32,
             frames,
@@ -1879,8 +2391,15 @@ impl ProcessResult {
     }
 }
 
-pub(crate) unsafe extern "C" fn process<P: Process + PluginMeta>(ptr: *mut c_void, data: *const ProcessData) -> ProcessResult {
-    let Some(d) = (unsafe { data.as_ref() }).filter(|d| d.size as usize >= size_of::<ProcessData>()) else { return ProcessResult::default() };
+pub(crate) unsafe extern "C" fn process<P: Process + PluginMeta>(
+    ptr: *mut c_void,
+    data: *const ProcessData,
+) -> ProcessResult {
+    let Some(d) =
+        (unsafe { data.as_ref() }).filter(|d| d.size as usize >= size_of::<ProcessData>())
+    else {
+        return ProcessResult::default();
+    };
     let instance = unsafe { instance::<P>(ptr) };
     // Audio runs: the pump (notifications, watches) keeps looking (ID-3).
     instance.handle.0.count_block();
@@ -1888,20 +2407,49 @@ pub(crate) unsafe extern "C" fn process<P: Process + PluginMeta>(ptr: *mut c_voi
     instance.out.begin(d.out_events, d.out_capacity as usize);
     // The block's sidechain, transport and offline flag come with it (RT-6).
     // SAFETY: the audio thread owns these slots; `process` is not reentered.
-    set_sidechain(unsafe { &mut *instance.sidechain.get() }, d.sidechain, d.num_sidechain);
+    set_sidechain(
+        unsafe { &mut *instance.sidechain.get() },
+        d.sidechain,
+        d.num_sidechain,
+    );
     unsafe { *instance.transport.get() = d.transport.as_ref().copied().unwrap_or_default() };
-    instance.offline.store(d.flags & PROCESS_OFFLINE != 0, Ordering::Relaxed);
+    instance
+        .offline
+        .store(d.flags & PROCESS_OFFLINE != 0, Ordering::Relaxed);
     let silent_inputs = (d.flags & PROCESS_SILENCE_KNOWN != 0).then_some(d.silent_inputs);
-    let events: &[Event] = if d.num_events == 0 || d.events.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(d.events, d.num_events as usize) } };
-    let queues: &[ParamQueue] =
-        if d.num_queues == 0 || d.queues.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(d.queues, (d.num_queues as usize).min(MAX_PARAM_QUEUES)) } };
-    let (ok, silent) = unsafe { process_with::<P>(instance, d.channels, d.num_channels, d.frames, events, queues, silent_inputs, d.executor) };
+    let events: &[Event] = if d.num_events == 0 || d.events.is_null() {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(d.events, d.num_events as usize) }
+    };
+    let queues: &[ParamQueue] = if d.num_queues == 0 || d.queues.is_null() {
+        &[]
+    } else {
+        unsafe {
+            std::slice::from_raw_parts(d.queues, (d.num_queues as usize).min(MAX_PARAM_QUEUES))
+        }
+    };
+    let (ok, silent) = unsafe {
+        process_with::<P>(
+            instance,
+            d.channels,
+            d.num_channels,
+            d.frames,
+            events,
+            queues,
+            silent_inputs,
+            d.executor,
+        )
+    };
     if P::program_param().is_some() {
         // The host chose a preset through the Program parameter: the main thread loads it.
         instance.handle.0.check_program();
     }
     let out_count = instance.out.finish() as u32;
-    ProcessResult { status: if ok { RESULT_OK } else { 0 } | if silent { RESULT_SILENT } else { 0 }, out_count }
+    ProcessResult {
+        status: if ok { RESULT_OK } else { 0 } | if silent { RESULT_SILENT } else { 0 },
+        out_count,
+    }
 }
 
 /// One parameter queue of the block, looked up once (RT-1: one lookup per queue, not per point).
@@ -1953,20 +2501,28 @@ unsafe fn process_with<P: Process + PluginMeta>(
     // Values set in bulk (a preset) switch over together, at the start of the block.
     if instance.handle.0.apply_bulk() | instance.snap.swap(false, Ordering::AcqRel) {
         instance.smooth.snap(&*instance.params);
-        instance.bypassfx.snap(instance.bypass.get() >= 0.5);
+        instance.bypassfx.snap(instance.bypassed());
     }
     let executor = unsafe { executor.as_ref() };
     // The queues, each looked up once; unknown IDs are dropped.
     let mut qbuf = [const { std::mem::MaybeUninit::<Queue>::uninit() }; MAX_PARAM_QUEUES];
     let mut nq = 0;
     for q in queues {
-        if let (Some((index, info)), false) = (lookup::<P>(q.id), q.points.is_null() || q.count == 0) {
-            qbuf[nq] = std::mem::MaybeUninit::new(Queue { index, info, points: unsafe { std::slice::from_raw_parts(q.points, q.count as usize) }, next: 0 });
+        if let (Some((index, info)), false) =
+            (lookup::<P>(q.id), q.points.is_null() || q.count == 0)
+        {
+            qbuf[nq] = std::mem::MaybeUninit::new(Queue {
+                index,
+                info,
+                points: unsafe { std::slice::from_raw_parts(q.points, q.count as usize) },
+                next: 0,
+            });
             nq += 1;
         }
     }
     // SAFETY: the first `nq` entries were written above.
-    let qs: &mut [Queue] = unsafe { std::slice::from_raw_parts_mut(qbuf.as_mut_ptr().cast::<Queue>(), nq) };
+    let qs: &mut [Queue] =
+        unsafe { std::slice::from_raw_parts_mut(qbuf.as_mut_ptr().cast::<Queue>(), nq) };
     let cell = |index: usize| instance.cell(index).get();
     // Each queue's last value, now (a failed or sleeping plugin, the "events" mode).
     let apply_last = |qs: &[Queue]| {
@@ -1980,26 +2536,36 @@ unsafe fn process_with<P: Process + PluginMeta>(
             instance.handle.0.params_moved();
         }
     };
-    if instance.failed.load(Ordering::Relaxed) || num_channels as usize > MAX_CHANNELS || (num_channels > 0 && channels.is_null()) {
+    if instance.failed.load(Ordering::Relaxed)
+        || num_channels as usize > MAX_CHANNELS
+        || (num_channels > 0 && channels.is_null())
+    {
         apply_last(qs);
         return (false, false);
     }
-    let channels: &[*mut f32] =
-        if num_channels == 0 { &[] } else { unsafe { std::slice::from_raw_parts(channels, num_channels as usize) } };
+    let channels: &[*mut f32] = if num_channels == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(channels, num_channels as usize) }
+    };
     if channels.iter().any(|p| p.is_null()) {
         apply_last(qs);
         return (false, false);
     }
     // AI access on: keep the audio before and after the plugin (crate::mcp).
     #[cfg(any(windows, unix))]
-    let tap = match &instance.mcp_shared {
-        Some(shared) if instance.mcp.get() >= 0.5 => shared.tap(),
+    let tap_lease = match &instance.mcp_shared {
+        Some(shared) if instance.mcp.get() >= 0.5 => shared.lend_tap(),
         _ => None,
     };
     #[cfg(any(windows, unix))]
+    let tap = tap_lease.as_deref();
+    #[cfg(any(windows, unix))]
     if let Some(tap) = tap {
         for (c, &p) in channels.iter().enumerate() {
-            tap.write(c, false, unsafe { std::slice::from_raw_parts(p, frames as usize) });
+            tap.write(c, false, unsafe {
+                std::slice::from_raw_parts(p, frames as usize)
+            });
         }
     }
     // SAFETY: only the audio thread touches the plugin while processing.
@@ -2014,7 +2580,11 @@ unsafe fn process_with<P: Process + PluginMeta>(
     // Woken from outside (`InstanceHandle::wake`, edits through a handle), or by a value that
     // changes (hosts may resend unchanged values every block).
     let mut woken = instance.handle.0.wake.swap(false, Ordering::AcqRel)
-        || qs.iter().any(|q| q.points.iter().any(|p| q.plain(p, cell(q.index)) != cell(q.index)));
+        || qs.iter().any(|q| {
+            q.points
+                .iter()
+                .any(|p| q.plain(p, cell(q.index)) != cell(q.index))
+        });
     for event in events {
         match event.kind {
             EVENT_MIDI => {
@@ -2030,7 +2600,9 @@ unsafe fn process_with<P: Process + PluginMeta>(
             }
             EVENT_NOTE_ON | EVENT_NOTE_OFF => {
                 let note = unsafe { event.data.note };
-                if let (Ok(key @ 0..=127), Ok(channel @ 0..=15)) = (u32::try_from(note.key), usize::try_from(note.channel)) {
+                if let (Ok(key @ 0..=127), Ok(channel @ 0..=15)) =
+                    (u32::try_from(note.key), usize::try_from(note.channel))
+                {
                     if event.kind == EVENT_NOTE_ON {
                         sleep.held[channel] |= 1 << key;
                         woken = true;
@@ -2045,7 +2617,11 @@ unsafe fn process_with<P: Process + PluginMeta>(
     // The host's silence flags when it gives them (RT-4); otherwise the samples are read.
     let input_quiet = match silent_inputs {
         Some(mask) if channels.len() <= 64 => {
-            let all = if channels.len() == 64 { u64::MAX } else { (1u64 << channels.len()) - 1 };
+            let all = if channels.len() == 64 {
+                u64::MAX
+            } else {
+                (1u64 << channels.len()) - 1
+            };
             mask & all == all
         }
         _ => is_quiet(channels.iter().map(|&p| p as *const f32), frames as usize),
@@ -2065,7 +2641,9 @@ unsafe fn process_with<P: Process + PluginMeta>(
         #[cfg(any(windows, unix))]
         if let Some(tap) = tap {
             for (c, &p) in channels.iter().enumerate() {
-                tap.write(c, true, unsafe { std::slice::from_raw_parts(p, frames as usize) });
+                tap.write(c, true, unsafe {
+                    std::slice::from_raw_parts(p, frames as usize)
+                });
             }
             tap.advance(frames as usize);
         }
@@ -2079,7 +2657,7 @@ unsafe fn process_with<P: Process + PluginMeta>(
     // the block at every change; "events" never splits and hands the changes to
     // the plugin (`ctx.param_events()`); "ramp" never splits and hands each control period's
     // start and end values (`ctx.param_ramps()`). Each piece gets the notes inside it.
-    let bypassed = instance.bypass.get() >= 0.5;
+    let bypassed = instance.bypassed();
     let plan = instance.bypassfx.begin(bypassed, channels, frames as usize);
     // The plugin was not called while fully bypassed: reset it before it runs again, so notes
     // held across the bypass stop and old delay contents do not come back.
@@ -2095,13 +2673,27 @@ unsafe fn process_with<P: Process + PluginMeta>(
     let hook = crate::extend::block_hook().filter(|_| !plan.skip_plugin);
     if let Some(hook) = hook {
         let offline = instance.offline.load(Ordering::Relaxed);
-        let mut info = unsafe { crate::extend::BlockInfo::new(frames as usize, sample_rate, block_transport, offline, channels) };
+        let mut info = unsafe {
+            crate::extend::BlockInfo::new(
+                frames as usize,
+                sample_rate,
+                block_transport,
+                offline,
+                channels,
+            )
+        };
         let _ = guarded(|| (hook.before)(&mut info));
     }
     let ran = guarded(|| {
         // SAFETY: the sidechain slot belongs to the audio thread.
         let sc = unsafe { &*instance.sidechain.get() };
-        let mut run = |start: usize, end: usize, notes: &[NoteEvent], midi: &[MidiEvent], voice: &[VoiceEvent], pev: &[ParamEvent], ramps: &[ParamRamp]| {
+        let mut run = |start: usize,
+                       end: usize,
+                       notes: &[NoteEvent],
+                       midi: &[MidiEvent],
+                       voice: &[VoiceEvent],
+                       pev: &[ParamEvent],
+                       ramps: &[ParamRamp]| {
             // Bypassed: the shim already copied the input to the output.
             if end <= start || plan.skip_plugin {
                 return;
@@ -2115,7 +2707,8 @@ unsafe fn process_with<P: Process + PluginMeta>(
             for (slot, &p) in sc_ptrs.iter_mut().zip(&sc.ptrs[..sc.len]) {
                 *slot = unsafe { p.add(start) };
             }
-            let sidechain = (sc.len > 0).then(|| unsafe { crate::midi::Sidechain::new(&sc_ptrs[..sc.len], end - start) });
+            let sidechain = (sc.len > 0)
+                .then(|| unsafe { crate::midi::Sidechain::new(&sc_ptrs[..sc.len], end - start) });
             // Read per piece: the user's switch may change inside the block.
             let quality = instance.quality();
             let mut transport = block_transport;
@@ -2124,18 +2717,46 @@ unsafe fn process_with<P: Process + PluginMeta>(
                 if let Some(p) = transport.position_samples.as_mut() {
                     *p += start as i64;
                 }
-                if let (Some(beats), Some(tempo)) = (transport.position_beats.as_mut(), transport.tempo) {
+                if let (Some(beats), Some(tempo)) =
+                    (transport.position_beats.as_mut(), transport.tempo)
+                {
                     *beats += start as f64 / sample_rate * tempo / 60.0;
                 }
                 // The bar start moves on when the piece starts in a later bar.
-                if let (Some(pos), Some(bar), Some((num, den))) = (transport.position_beats, transport.bar_start_beats.as_mut(), transport.time_signature) {
+                if let (Some(pos), Some(bar), Some((num, den))) = (
+                    transport.position_beats,
+                    transport.bar_start_beats.as_mut(),
+                    transport.time_signature,
+                ) {
                     let bar_len = f64::from(num) * 4.0 / f64::from(den);
                     if bar_len > 0.0 && pos >= *bar + bar_len {
                         *bar += ((pos - *bar) / bar_len).floor() * bar_len;
                     }
                 }
             }
-            let mut ctx = Context { params: &*instance.params, io, notes, sample_rate, quality, transport, midi, sidechain, latency_cell: &instance.latency, main_requests: &instance.handle.0.main_requests, executor, instance: &instance.handle, param_events: pev, param_ramps: ramps, voice_events: voice, control_block: instance.control_period(), block_offset: start as u32, seen: &instance.seen, smooth: &instance.smooth, out: &instance.out, scratch: &instance.scratch };
+            let mut ctx = Context {
+                params: &*instance.params,
+                io,
+                notes,
+                sample_rate,
+                quality,
+                transport,
+                midi,
+                sidechain,
+                latency_cell: &instance.latency,
+                main_requests: &instance.handle.0.main_requests,
+                executor,
+                instance: &instance.handle,
+                param_events: pev,
+                param_ramps: ramps,
+                voice_events: voice,
+                control_block: instance.control_period(),
+                block_offset: start as u32,
+                seen: &instance.seen,
+                smooth: &instance.smooth,
+                out: &instance.out,
+                scratch: &instance.scratch,
+            };
             instance.scratch.rewind();
             // The values changed since the previous piece, and the smoothed ones that move (PM-2).
             instance.seen.begin(&*instance.params, &instance.smooth);
@@ -2240,7 +2861,15 @@ unsafe fn process_with<P: Process + PluginMeta>(
             ($at:expr) => {{
                 let at: usize = $at;
                 if at > start {
-                    run(start, at, notes_upto!(count), midi_upto!(mcount), voice_upto!(vcount), &[], &[]);
+                    run(
+                        start,
+                        at,
+                        notes_upto!(count),
+                        midi_upto!(mcount),
+                        voice_upto!(vcount),
+                        &[],
+                        &[],
+                    );
                     (count, mcount, vcount, start) = (0, 0, 0, at);
                 }
             }};
@@ -2252,7 +2881,10 @@ unsafe fn process_with<P: Process + PluginMeta>(
                 // changes splits the block there.
                 loop {
                     match earliest(qs) {
-                        Some((i, o)) if (o as usize) < frames && (e >= events.len() || events[e].offset > o) => {
+                        Some((i, o))
+                            if (o as usize) < frames
+                                && (e >= events.len() || events[e].offset > o) =>
+                        {
                             let q = &mut qs[i];
                             let p = q.points[q.next];
                             q.next += 1;
@@ -2271,16 +2903,33 @@ unsafe fn process_with<P: Process + PluginMeta>(
                         _ => break,
                     }
                 }
-                run(start, frames, notes_upto!(count), midi_upto!(mcount), voice_upto!(vcount), &[], &[]);
+                run(
+                    start,
+                    frames,
+                    notes_upto!(count),
+                    midi_upto!(mcount),
+                    voice_upto!(vcount),
+                    &[],
+                    &[],
+                );
                 // Points at or past the end of the block: after it.
                 let late: &[Queue] = qs;
-                let late_moved = late.iter().filter(|q| q.next < q.points.len()).fold(false, |m, q| m | instance.set_value(q.index, q.plain(q.points.last().unwrap(), cell(q.index))));
+                let late_moved =
+                    late.iter()
+                        .filter(|q| q.next < q.points.len())
+                        .fold(false, |m, q| {
+                            m | instance.set_value(
+                                q.index,
+                                q.plain(q.points.last().unwrap(), cell(q.index)),
+                            )
+                        });
                 if late_moved {
                     instance.handle.0.params_moved();
                 }
             }
             AUTOMATION_EVENTS => {
-                let mut pev = [const { std::mem::MaybeUninit::<ParamEvent>::uninit() }; MAX_PARAM_EVENTS];
+                let mut pev =
+                    [const { std::mem::MaybeUninit::<ParamEvent>::uninit() }; MAX_PARAM_EVENTS];
                 let mut pcount = 0;
                 // Every point, in time order (the plugin sees the values from the start of the block).
                 while let Some((i, o)) = earliest(qs) {
@@ -2288,7 +2937,11 @@ unsafe fn process_with<P: Process + PluginMeta>(
                     let p = q.points[q.next];
                     q.next += 1;
                     if pcount < MAX_PARAM_EVENTS {
-                        pev[pcount] = std::mem::MaybeUninit::new(ParamEvent { offset: (o as usize).min(frames) as u32, index: q.index as u32, plain: q.plain(&p, cell(q.index)) });
+                        pev[pcount] = std::mem::MaybeUninit::new(ParamEvent {
+                            offset: (o as usize).min(frames) as u32,
+                            index: q.index as u32,
+                            plain: q.plain(&p, cell(q.index)),
+                        });
                         pcount += 1;
                     }
                 }
@@ -2296,8 +2949,18 @@ unsafe fn process_with<P: Process + PluginMeta>(
                     ingest!(event, (event.offset as usize).min(frames));
                 }
                 // SAFETY: the first `pcount` entries were written above; `MaybeUninit<ParamEvent>` has the layout of `ParamEvent`.
-                let pev = unsafe { std::slice::from_raw_parts(pev.as_ptr().cast::<ParamEvent>(), pcount) };
-                run(0, frames, notes_upto!(count), midi_upto!(mcount), voice_upto!(vcount), pev, &[]);
+                let pev = unsafe {
+                    std::slice::from_raw_parts(pev.as_ptr().cast::<ParamEvent>(), pcount)
+                };
+                run(
+                    0,
+                    frames,
+                    notes_upto!(count),
+                    midi_upto!(mcount),
+                    voice_upto!(vcount),
+                    pev,
+                    &[],
+                );
                 apply_last(qs);
             }
             AUTOMATION_RAMP => {
@@ -2305,7 +2968,8 @@ unsafe fn process_with<P: Process + PluginMeta>(
                 // that moves in the block; the values are set to the block's end before the plugin
                 // runs, so `value()` reads where they arrive.
                 let period = (instance.control_period() as usize).max(1);
-                let mut ramps = [const { std::mem::MaybeUninit::<ParamRamp>::uninit() }; MAX_PARAM_RAMPS];
+                let mut ramps =
+                    [const { std::mem::MaybeUninit::<ParamRamp>::uninit() }; MAX_PARAM_RAMPS];
                 let mut rcount = 0;
                 for q in qs.iter_mut() {
                     let mut from = cell(q.index);
@@ -2315,9 +2979,22 @@ unsafe fn process_with<P: Process + PluginMeta>(
                         while q.next < q.points.len() && (q.points[q.next].offset as usize) < end {
                             q.next += 1;
                         }
-                        let to = if q.next > 0 { q.plain(&q.points[q.next - 1], from) } else { from };
-                        if to != from && rcount < MAX_PARAM_RAMPS && q.index < P::Params::infos().len() {
-                            ramps[rcount] = std::mem::MaybeUninit::new(ParamRamp { offset: seg as u32, len: (end - seg) as u32, index: q.index as u32, from, to });
+                        let to = if q.next > 0 {
+                            q.plain(&q.points[q.next - 1], from)
+                        } else {
+                            from
+                        };
+                        if to != from
+                            && rcount < MAX_PARAM_RAMPS
+                            && q.index < P::Params::infos().len()
+                        {
+                            ramps[rcount] = std::mem::MaybeUninit::new(ParamRamp {
+                                offset: seg as u32,
+                                len: (end - seg) as u32,
+                                index: q.index as u32,
+                                from,
+                                to,
+                            });
                             rcount += 1;
                         }
                         from = to;
@@ -2331,16 +3008,35 @@ unsafe fn process_with<P: Process + PluginMeta>(
                 let mut moved = false;
                 for q in qs.iter() {
                     if q.next > 0 {
-                        moved |= instance.set_value(q.index, q.plain(&q.points[q.next - 1], cell(q.index)));
+                        moved |= instance
+                            .set_value(q.index, q.plain(&q.points[q.next - 1], cell(q.index)));
                     }
                 }
                 if moved {
                     instance.handle.0.params_moved();
                 }
                 // SAFETY: the first `rcount` entries were written above.
-                let ramps = unsafe { std::slice::from_raw_parts(ramps.as_ptr().cast::<ParamRamp>(), rcount) };
-                run(0, frames, notes_upto!(count), midi_upto!(mcount), voice_upto!(vcount), &[], ramps);
-                let late_moved = qs.iter().filter(|q| q.next < q.points.len()).fold(false, |m, q| m | instance.set_value(q.index, q.plain(q.points.last().unwrap(), cell(q.index))));
+                let ramps = unsafe {
+                    std::slice::from_raw_parts(ramps.as_ptr().cast::<ParamRamp>(), rcount)
+                };
+                run(
+                    0,
+                    frames,
+                    notes_upto!(count),
+                    midi_upto!(mcount),
+                    voice_upto!(vcount),
+                    &[],
+                    ramps,
+                );
+                let late_moved =
+                    qs.iter()
+                        .filter(|q| q.next < q.points.len())
+                        .fold(false, |m, q| {
+                            m | instance.set_value(
+                                q.index,
+                                q.plain(q.points.last().unwrap(), cell(q.index)),
+                            )
+                        });
                 if late_moved {
                     instance.handle.0.params_moved();
                 }
@@ -2391,9 +3087,25 @@ unsafe fn process_with<P: Process + PluginMeta>(
                 for event in &events[e..] {
                     ingest!(event, frames);
                 }
-                run(start, frames, notes_upto!(count), midi_upto!(mcount), voice_upto!(vcount), &[], &[]);
+                run(
+                    start,
+                    frames,
+                    notes_upto!(count),
+                    midi_upto!(mcount),
+                    voice_upto!(vcount),
+                    &[],
+                    &[],
+                );
                 // Points at or past the end of the block: after it.
-                let late_moved = qs.iter().filter(|q| q.next < q.points.len()).fold(false, |m, q| m | instance.set_value(q.index, q.plain(q.points.last().unwrap(), cell(q.index))));
+                let late_moved =
+                    qs.iter()
+                        .filter(|q| q.next < q.points.len())
+                        .fold(false, |m, q| {
+                            m | instance.set_value(
+                                q.index,
+                                q.plain(q.points.last().unwrap(), cell(q.index)),
+                            )
+                        });
                 if late_moved {
                     instance.handle.0.params_moved();
                 }
@@ -2403,15 +3115,37 @@ unsafe fn process_with<P: Process + PluginMeta>(
     });
     if let (Some(hook), Some(_)) = (hook, &ran) {
         let offline = instance.offline.load(Ordering::Relaxed);
-        let mut info = unsafe { crate::extend::BlockInfo::new(frames as usize, sample_rate, block_transport, offline, channels) };
+        let mut info = unsafe {
+            crate::extend::BlockInfo::new(
+                frames as usize,
+                sample_rate,
+                block_transport,
+                offline,
+                channels,
+            )
+        };
         let _ = guarded(|| (hook.after)(&mut info));
     }
     let ran = match ran {
         Some(tail) => {
-            instance.bypassfx.finish(plan, instance.bypass.get() >= 0.5, channels, frames as usize);
+            instance.bypassfx.finish(
+                plan,
+                instance.bypassed(),
+                channels,
+                frames as usize,
+            );
             let latency = instance.latency.load(Ordering::Relaxed);
-            instance.tail.store(tail_samples(tail, latency), Ordering::Relaxed);
-            sleep.update(tail, busy, || is_quiet(channels.iter().map(|&p| p as *const f32), frames as usize), frames as usize, sample_rate, latency);
+            instance
+                .tail
+                .store(tail_samples(tail, latency), Ordering::Relaxed);
+            sleep.update(
+                tail,
+                busy,
+                || is_quiet(channels.iter().map(|&p| p as *const f32), frames as usize),
+                frames as usize,
+                sample_rate,
+                latency,
+            );
             true
         }
         None => {
@@ -2420,10 +3154,15 @@ unsafe fn process_with<P: Process + PluginMeta>(
             false
         }
     };
+    // (2.2) Ear Safety: what leaves the instance, after the plugin and the bypass.
+    // SAFETY: the meter belongs to the audio thread; the channels hold `frames` samples.
+    unsafe { (*instance.ear.get()).apply(&instance.handle.0.ear, channels, frames as usize) };
     #[cfg(any(windows, unix))]
     if let Some(tap) = tap {
         for (c, &p) in channels.iter().enumerate() {
-            tap.write(c, true, unsafe { std::slice::from_raw_parts(p, frames as usize) });
+            tap.write(c, true, unsafe {
+                std::slice::from_raw_parts(p, frames as usize)
+            });
         }
         tap.advance(frames as usize);
     }
@@ -2433,7 +3172,11 @@ unsafe fn process_with<P: Process + PluginMeta>(
 /// The store entry that carries `Process::STATE_VERSION`.
 const STATE_VERSION_KEY: &str = "ferritron.state_version";
 
-pub(crate) unsafe extern "C" fn save_state<P: Process + PluginMeta>(ptr: *mut c_void, buf: *mut u8, cap: u32) -> u32 {
+pub(crate) unsafe extern "C" fn save_state<P: Process + PluginMeta>(
+    ptr: *mut c_void,
+    buf: *mut u8,
+    cap: u32,
+) -> u32 {
     let instance = unsafe { instance::<P>(ptr) };
     let mut extra = vec![(BYPASS.id, instance.bypass.get())];
     if P::MCP {
@@ -2443,7 +3186,10 @@ pub(crate) unsafe extern "C" fn save_state<P: Process + PluginMeta>(ptr: *mut c_
         extra.push((QUALITY.id, instance.quality.get()));
     }
     if P::program_param().is_some() {
-        extra.push((crate::__private::PROGRAM_ID, instance.handle.0.program.get()));
+        extra.push((
+            crate::__private::PROGRAM_ID,
+            instance.handle.0.program.get(),
+        ));
     }
     let size = instance.editor_size.load(Ordering::Relaxed);
     if size != 0 {
@@ -2454,15 +3200,33 @@ pub(crate) unsafe extern "C" fn save_state<P: Process + PluginMeta>(ptr: *mut c_
     extra.push((INSTANCE_ID_HIGH, (id >> 32) as f64));
     extra.push((INSTANCE_ID_LOW, (id & 0xffff_ffff) as f64));
     let mut store = instance.handle.0.store_snapshot();
-    store.insert(STATE_VERSION_KEY.to_string(), P::STATE_VERSION.to_le_bytes().to_vec());
-    let data = state::serialize(&*instance.params, |i| instance.handle.0.pending_value(i).unwrap_or_else(|| instance.params.cell(i).get()), &extra, &store);
+    store.insert(
+        STATE_VERSION_KEY.to_string(),
+        P::STATE_VERSION.to_le_bytes().to_vec(),
+    );
+    let data = state::serialize(
+        &*instance.params,
+        |i| {
+            instance
+                .handle
+                .0
+                .pending_value(i)
+                .unwrap_or_else(|| instance.params.cell(i).get())
+        },
+        &extra,
+        &store,
+    );
     if !buf.is_null() && data.len() <= cap as usize {
         unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), buf, data.len()) };
     }
     data.len() as u32
 }
 
-pub(crate) unsafe extern "C" fn load_state<P: Process + PluginMeta>(ptr: *mut c_void, data: *const u8, len: u32) -> bool {
+pub(crate) unsafe extern "C" fn load_state<P: Process + PluginMeta>(
+    ptr: *mut c_void,
+    data: *const u8,
+    len: u32,
+) -> bool {
     let instance = unsafe { instance::<P>(ptr) };
     if data.is_null() {
         return false;
@@ -2470,16 +3234,24 @@ pub(crate) unsafe extern "C" fn load_state<P: Process + PluginMeta>(ptr: *mut c_
     let data = unsafe { std::slice::from_raw_parts(data, len as usize) };
     let (mut width, mut height) = (0u32, 0u32);
     let (mut id_high, mut id_low) = (None, None);
-    let pixels = |v: f64| if v.is_finite() && (1.0..=65_535.0).contains(&v) { v as u32 } else { 0 };
+    let pixels = |v: f64| {
+        if v.is_finite() && (1.0..=65_535.0).contains(&v) {
+            v as u32
+        } else {
+            0
+        }
+    };
     let word = |v: f64| (v.is_finite() && (0.0..=u32::MAX as f64).contains(&v)).then_some(v as u64);
-    let loaded = state::deserialize(&*instance.params, data, |id, value| {
+    let loaded = state::deserialize_with_store(&*instance.params, data, |id, value| {
         if id == BYPASS.id {
             instance.bypass.store(BYPASS.sanitize(value));
         } else if P::MCP && id == MCP_SWITCH.id {
             instance.mcp.store(MCP_SWITCH.sanitize(value));
         } else if P::QUALITY && id == QUALITY.id {
             instance.quality.store(QUALITY.sanitize(value));
-        } else if let Some(program) = P::program_param().filter(|_| id == crate::__private::PROGRAM_ID) {
+        } else if let Some(program) =
+            P::program_param().filter(|_| id == crate::__private::PROGRAM_ID)
+        {
             // The preset's values are in the state already: remember the choice, load nothing.
             instance.handle.0.set_program(program.sanitize(value));
         } else if id == EDITOR_WIDTH {
@@ -2492,19 +3264,24 @@ pub(crate) unsafe extern "C" fn load_state<P: Process + PluginMeta>(ptr: *mut c_
             id_low = word(value);
         }
     });
-    if loaded {
+    if let Some(mut store) = loaded {
+        instance.handle.0.cancel_bulk();
         instance.snap.store(true, Ordering::Release);
         unsafe { set_editor_size::<P>(ptr, width, height) };
         if let (Some(high), Some(low)) = (id_high, id_low) {
             instance.handle.0.restore_id((high << 32) | low);
         }
-        let mut store = state::store_of(data);
-        let saved = store.get(STATE_VERSION_KEY).and_then(|v| v.as_slice().try_into().ok()).map_or(0, u32::from_le_bytes);
+        let saved = store
+            .get(STATE_VERSION_KEY)
+            .and_then(|v| v.as_slice().try_into().ok())
+            .map_or(0, u32::from_le_bytes);
         store.remove(STATE_VERSION_KEY);
         if saved != P::STATE_VERSION {
             // A panic in the plugin's migration: the state is kept as it was saved.
             let before = store.clone();
-            if guarded(|| P::migrate_state(saved, P::STATE_VERSION, &*instance.params, &mut store)).is_none() {
+            if guarded(|| P::migrate_state(saved, P::STATE_VERSION, &*instance.params, &mut store))
+                .is_none()
+            {
                 store = before;
             }
             // A migration may store into cells directly: every parameter counts as changed.
@@ -2513,8 +3290,9 @@ pub(crate) unsafe extern "C" fn load_state<P: Process + PluginMeta>(ptr: *mut c_
         instance.handle.0.replace_store(store);
         // Whatever changed must reach `process`, even while it sleeps.
         instance.handle.0.wake.store(true, Ordering::Release);
+        return true;
     }
-    loaded
+    false
 }
 
 #[cfg(test)]
@@ -2532,12 +3310,23 @@ mod tests {
         changes: crate::ParamChanges,
     }
 
-    static INFOS: [ParamInfo; 1] =
-        [ParamInfo { id: 7, key: "amount", name: "Amount", unit: "", kind: ParamKind::Float { min: 0.0, max: 4.0 }, default: 2.0, scale: ParamScale::Linear, text: None }];
+    static INFOS: [ParamInfo; 1] = [ParamInfo {
+        id: 7,
+        key: "amount",
+        name: "Amount",
+        unit: "",
+        kind: ParamKind::Float { min: 0.0, max: 4.0 },
+        default: 2.0,
+        scale: ParamScale::Linear,
+        text: None,
+    }];
 
     impl Default for Params {
         fn default() -> Self {
-            Self { amount: FloatParam::new(2.0), changes: crate::ParamChanges::new(1) }
+            Self {
+                amount: FloatParam::new(2.0),
+                changes: crate::ParamChanges::new(1),
+            }
         }
     }
 
@@ -2567,7 +3356,12 @@ mod tests {
     impl Process for Doubler {
         type Params = Params;
         const STATE_VERSION: u32 = 3;
-        fn migrate_state(from: u32, to: u32, params: &Params, store: &mut std::collections::BTreeMap<String, Vec<u8>>) {
+        fn migrate_state(
+            from: u32,
+            to: u32,
+            params: &Params,
+            store: &mut std::collections::BTreeMap<String, Vec<u8>>,
+        ) {
             MIGRATED.with(|m| m.set(Some((from, to))));
             assert!(!PANIC_MIGRATE.with(|p| p.get()), "migration bug");
             if UPGRADE.with(|u| u.get()) {
@@ -2619,9 +3413,16 @@ mod tests {
             offset_of!(I, params),
             offset_of!(I, handle),
         ];
-        for (name, at) in [("silent", offset_of!(I, silent)), ("tail", offset_of!(I, tail))] {
+        for (name, at) in [
+            ("silent", offset_of!(I, silent)),
+            ("tail", offset_of!(I, tail)),
+        ] {
             for other in others {
-                assert_ne!(at / 128, other / 128, "{name} at {at} shares a 128-byte line with a field at {other}");
+                assert_ne!(
+                    at / 128,
+                    other / 128,
+                    "{name} at {at} shares a 128-byte line with a field at {other}"
+                );
             }
         }
         assert_ne!(offset_of!(I, silent) / 128, offset_of!(I, tail) / 128);
@@ -2636,7 +3437,7 @@ mod tests {
         }
     }
 
-    static INFO_C: PluginInfoC = PluginInfoC::new(&INFO);
+    static INFO_C: PluginInfoC = PluginInfoC::new::<Doubler>(&INFO);
     static API: PluginApi = PluginApi::of::<Doubler>(&INFO_C);
 
     /// The saved state of `instance` (`save_state` asked for its size first, as hosts do).
@@ -2657,7 +3458,10 @@ mod tests {
         assert!(role.struct_size as usize >= size_of::<RoleApi>());
         unsafe { (role.set_role)(controller, ROLE_CONTROLLER) };
         let id_of = |p: *mut c_void| unsafe { &*(p as *const Instance<Doubler>) }.handle.id();
-        let listed: Vec<_> = crate::instance::instances::<Doubler>().iter().map(|h| h.id()).collect();
+        let listed: Vec<_> = crate::instance::instances::<Doubler>()
+            .iter()
+            .map(|h| h.id())
+            .collect();
         assert!(listed.contains(&id_of(processor)));
         assert!(!listed.contains(&id_of(controller)));
         unsafe {
@@ -2686,8 +3490,18 @@ mod tests {
 
     /// Processes one block as a shim does under ABI 3: the parameter events (sorted) become one
     /// queue per parameter, the others stay events.
-    unsafe fn call(api: &PluginApi, instance: *mut c_void, ptrs: &[*mut f32], frames: u32, events: &[Event]) -> ProcessResult {
-        let notes: Vec<Event> = events.iter().filter(|e| e.kind != EVENT_PARAM).copied().collect();
+    unsafe fn call(
+        api: &PluginApi,
+        instance: *mut c_void,
+        ptrs: &[*mut f32],
+        frames: u32,
+        events: &[Event],
+    ) -> ProcessResult {
+        let notes: Vec<Event> = events
+            .iter()
+            .filter(|e| e.kind != EVENT_PARAM)
+            .copied()
+            .collect();
         let mut ids: Vec<u32> = Vec::new();
         let mut lists: Vec<Vec<ParamPoint>> = Vec::new();
         for e in events.iter().filter(|e| e.kind == EVENT_PARAM) {
@@ -2697,10 +3511,29 @@ mod tests {
                 lists.push(Vec::new());
                 ids.len() - 1
             });
-            lists[i].push(ParamPoint { offset: e.offset, reserved: 0, normalized: p.normalized });
+            lists[i].push(ParamPoint {
+                offset: e.offset,
+                reserved: 0,
+                normalized: p.normalized,
+            });
         }
-        let queues: Vec<ParamQueue> = ids.iter().zip(&lists).map(|(&id, l)| ParamQueue { id, count: l.len() as u32, points: l.as_ptr() }).collect();
-        let mut d = ProcessData::new(ptrs.as_ptr(), ptrs.len() as u32, frames, notes.as_ptr(), notes.len() as u32, std::ptr::null());
+        let queues: Vec<ParamQueue> = ids
+            .iter()
+            .zip(&lists)
+            .map(|(&id, l)| ParamQueue {
+                id,
+                count: l.len() as u32,
+                points: l.as_ptr(),
+            })
+            .collect();
+        let mut d = ProcessData::new(
+            ptrs.as_ptr(),
+            ptrs.len() as u32,
+            frames,
+            notes.as_ptr(),
+            notes.len() as u32,
+            std::ptr::null(),
+        );
         d.queues = queues.as_ptr();
         d.num_queues = queues.len() as u32;
         d.flags = BLOCK_FLAGS.with(|f| f.get());
@@ -2734,9 +3567,19 @@ mod tests {
                 s.len() == 100
             });
             let second = ctx.scratch::<f32>(100);
-            SCRATCH.with(|c| c.set((first == Some(true), second.is_none(), ctx.scratch::<f32>(0).is_some())));
+            SCRATCH.with(|c| {
+                c.set((
+                    first == Some(true),
+                    second.is_none(),
+                    ctx.scratch::<f32>(0).is_some(),
+                ))
+            });
             let start = ctx.params().amount.value();
-            let list: Vec<_> = ctx.param_events().iter().map(|e| (e.offset, e.index, e.plain)).collect();
+            let list: Vec<_> = ctx
+                .param_events()
+                .iter()
+                .map(|e| (e.offset, e.index, e.plain))
+                .collect();
             PROBE.with(|p| {
                 let mut p = p.borrow_mut();
                 p.0 += 1;
@@ -2771,8 +3614,16 @@ mod tests {
             assert_eq!(calls, 1, "the block is never split");
             assert_eq!(start, 2.0, "values are those from the start of the block");
             assert_eq!(list, vec![(10, 0, 1.0), (50, 0, 3.0)]);
-            assert_eq!(SCRATCH.with(|c| c.get()), (true, true, true), "scratch lends once, then runs out");
-            assert_eq!((PROBE_API.get_param)(a, 7), 0.75, "the last value stays afterwards");
+            assert_eq!(
+                SCRATCH.with(|c| c.get()),
+                (true, true, true),
+                "scratch lends once, then runs out"
+            );
+            assert_eq!(
+                (PROBE_API.get_param)(a, 7),
+                0.75,
+                "the last value stays afterwards"
+            );
             (PROBE_API.destroy)(a);
         }
     }
@@ -2789,7 +3640,11 @@ mod tests {
         type Params = Params;
         fn process(&mut self, ctx: &mut Context<'_, Params>) {
             let now = ctx.params().amount.value();
-            let list: Vec<_> = ctx.param_ramps().iter().map(|r| (r.offset, r.len, r.index, r.from, r.to)).collect();
+            let list: Vec<_> = ctx
+                .param_ramps()
+                .iter()
+                .map(|r| (r.offset, r.len, r.index, r.from, r.to))
+                .collect();
             RAMPS.with(|p| {
                 let mut p = p.borrow_mut();
                 p.0 += 1;
@@ -2819,13 +3674,25 @@ mod tests {
             let mut buf = [0.0f32; 64];
             let ptrs = [buf.as_mut_ptr()];
             // amount: 2.0 -> 1.0 at 10 -> 3.0 at 50, and 4.0 past the end (normalized over 0..4).
-            let events = [Event::param(10, 7, 0.25), Event::param(50, 7, 0.75), Event::param(70, 7, 1.0)];
+            let events = [
+                Event::param(10, 7, 0.25),
+                Event::param(50, 7, 0.75),
+                Event::param(70, 7, 1.0),
+            ];
             assert!(call(&RAMP_API, a, &ptrs, 64, &events).ok());
             let (calls, now, list) = RAMPS.with(|p| p.borrow().clone());
             assert_eq!(calls, 1, "the block is never split");
             assert_eq!(now, 3.0, "values are those at the end of the block");
-            assert_eq!(list, vec![(0, 16, 0, 2.0, 1.0), (48, 16, 0, 1.0, 3.0)], "periods without a move have no ramp");
-            assert_eq!((RAMP_API.get_param)(a, 7), 1.0, "a point past the end applies after the block");
+            assert_eq!(
+                list,
+                vec![(0, 16, 0, 2.0, 1.0), (48, 16, 0, 1.0, 3.0)],
+                "periods without a move have no ramp"
+            );
+            assert_eq!(
+                (RAMP_API.get_param)(a, 7),
+                1.0,
+                "a point past the end applies after the block"
+            );
             (RAMP_API.destroy)(a);
         }
     }
@@ -2953,7 +3820,9 @@ mod tests {
     #[test]
     fn the_description_carries_keys_kinds_and_builtins() {
         let ext = unsafe { (API.get_extension)(EXT_DESCRIBE.as_ptr()) } as *const DescribeApi;
-        let describe = unsafe { ext.as_ref() }.expect("ferritron.describe.v1").describe;
+        let describe = unsafe { ext.as_ref() }
+            .expect("ferritron.describe.v1")
+            .describe;
         let len = unsafe { describe(std::ptr::null_mut(), 0) };
         let mut buf = vec![0u8; len as usize];
         assert_eq!(unsafe { describe(buf.as_mut_ptr(), len) }, len);
@@ -3010,7 +3879,12 @@ mod tests {
             assert_eq!(sleeper(a).calls, calls + 301 + 200);
             // A parameter that changes wakes it; one resent unchanged does not.
             let before = sleeper(a).calls;
-            feed(a, 1, 0.0, &[Event::param(0, 7, (SLEEP_API.get_param)(a, 7))]);
+            feed(
+                a,
+                1,
+                0.0,
+                &[Event::param(0, 7, (SLEEP_API.get_param)(a, 7))],
+            );
             assert_eq!(sleeper(a).calls, before);
             feed(a, 1, 0.0, &[Event::param(0, 7, 0.9)]);
             assert_eq!(sleeper(a).calls, before + 1);
@@ -3062,7 +3936,11 @@ mod tests {
             assert_eq!(sleeper(a).calls, 401, "a held note may still sound");
             feed(a, 1, 0.0, &[Event::note(0, false, 60, 0, 0.0, -1)]);
             feed(a, 400, 0.0, &[]);
-            assert_eq!(sleeper(a).calls, 402 + 199, "released: asleep two seconds later");
+            assert_eq!(
+                sleeper(a).calls,
+                402 + 199,
+                "released: asleep two seconds later"
+            );
             // A new note wakes it.
             feed(a, 1, 0.0, &[Event::note(5, true, 64, 3, 1.0, -1)]);
             assert_eq!(sleeper(a).calls, 402 + 199 + 1);
@@ -3078,7 +3956,10 @@ mod tests {
             assert_eq!((SLEEP_API.param_count)(), 3);
             let mut info = std::mem::zeroed::<ParamInfoC>();
             assert!((SLEEP_API.param_info)(2, &mut info));
-            assert_eq!((info.id, info.step_count, info.flags), (QUALITY.id, 2, PARAM_LIST | PARAM_NOT_AUTOMATABLE));
+            assert_eq!(
+                (info.id, info.step_count, info.flags),
+                (QUALITY.id, 2, PARAM_LIST | PARAM_NOT_AUTOMATABLE)
+            );
             assert_eq!(sleeper(a).setup_quality, Some(Quality::Normal));
             feed(a, 1, 0.0, &[]);
             assert_eq!(sleeper(a).quality, Some(Quality::Normal));
@@ -3098,7 +3979,12 @@ mod tests {
             assert_eq!(sleeper(a).quality, Some(Quality::Normal));
             (render.set_offline)(a, false);
             BLOCK_FLAGS.with(|f| f.set(0));
-            feed(a, 1, 0.0, &[Event::param(0, QUALITY.id, QUALITY.normalize(2.0))]);
+            feed(
+                a,
+                1,
+                0.0,
+                &[Event::param(0, QUALITY.id, QUALITY.normalize(2.0))],
+            );
             assert_eq!(sleeper(a).quality, Some(Quality::Best));
 
             // Saved with the project.
@@ -3182,8 +4068,15 @@ mod tests {
             PANIC_MIGRATE.with(|p| p.set(true));
             let loaded = (API.load_state)(a, old.as_ptr(), old.len() as u32);
             PANIC_MIGRATE.with(|p| p.set(false));
-            assert!(loaded, "the load must succeed although the migration panicked");
-            assert_eq!((API.get_param)(a, 7), 1.0, "the state is kept as saved (4.0 of 0..4)");
+            assert!(
+                loaded,
+                "the load must succeed although the migration panicked"
+            );
+            assert_eq!(
+                (API.get_param)(a, 7),
+                1.0,
+                "the state is kept as saved (4.0 of 0..4)"
+            );
             (API.destroy)(a);
         }
     }
@@ -3203,8 +4096,15 @@ mod tests {
             old.extend_from_slice(&4.0f64.to_le_bytes());
             assert!((API.load_state)(a, old.as_ptr(), old.len() as u32));
             assert_eq!(MIGRATED.with(|m| m.take()), Some((0, 3)));
-            assert_eq!(handle_of::<Doubler>(a).store().get("migrated"), Some(vec![1]));
-            assert_eq!((API.get_param)(a, 7), 1.5 / 4.0, "the migration rewrote the value");
+            assert_eq!(
+                handle_of::<Doubler>(a).store().get("migrated"),
+                Some(vec![1])
+            );
+            assert_eq!(
+                (API.get_param)(a, 7),
+                1.5 / 4.0,
+                "the migration rewrote the value"
+            );
             // State saved now carries the current version: no migration on the way back.
             let data = saved_state(a);
             assert!((API.load_state)(a, data.as_ptr(), data.len() as u32));
@@ -3229,11 +4129,22 @@ mod tests {
 
             let data = std::sync::Arc::new(String::from("analysis"));
             handle.attach(data.clone());
-            assert!(std::sync::Arc::ptr_eq(&handle.shared::<String>().unwrap(), &data));
+            assert!(std::sync::Arc::ptr_eq(
+                &handle.shared::<String>().unwrap(),
+                &data
+            ));
             assert!(handle.shared::<u32>().is_none());
-            assert_eq!(std::sync::Arc::strong_count(&data), 2, "ours and the instance's");
+            assert_eq!(
+                std::sync::Arc::strong_count(&data),
+                2,
+                "ours and the instance's"
+            );
             (API.destroy)(a);
-            assert_eq!(std::sync::Arc::strong_count(&data), 1, "released with the instance");
+            assert_eq!(
+                std::sync::Arc::strong_count(&data),
+                1,
+                "released with the instance"
+            );
         }
     }
 
@@ -3277,6 +4188,22 @@ mod tests {
             assert_eq!(buf, [2.0, 2.0, 1.0, 1.0, 3.0, 3.0]);
             assert_eq!((API.get_param)(a, 7), 0.5);
             (API.destroy)(a);
+        }
+    }
+
+    #[test]
+    fn restored_values_supersede_pending_bulk_edits() {
+        unsafe {
+            let ptr = (API.create)();
+            assert!((API.activate)(ptr, 48_000.0, 64));
+            let state = saved_state(ptr);
+            instance::<Doubler>(ptr).handle.load_values(&[(0, 3.0)]);
+            assert!((API.load_state)(ptr, state.as_ptr(), state.len() as u32));
+            assert_eq!(saved_state(ptr), state);
+            let mut audio = [1.0; 2];
+            assert!(run(ptr, &mut audio));
+            assert_eq!(audio, [2.0; 2]);
+            (API.destroy)(ptr);
         }
     }
 
@@ -3351,11 +4278,19 @@ mod tests {
             let b = (API.create)();
             let before = handle_of::<Doubler>(b).revision();
             assert!((API.load_state)(b, state.as_ptr(), state.len() as u32));
-            assert_eq!(handle_of::<Doubler>(b).store().get_str("name").as_deref(), Some("リード"));
+            assert_eq!(
+                handle_of::<Doubler>(b).store().get_str("name").as_deref(),
+                Some("リード")
+            );
             assert!(handle_of::<Doubler>(b).revision() > before);
             // State without a store empties it: the project is what counts.
             let defaults = Params::default();
-            let plain = state::serialize(&defaults, |i| defaults.cell(i).get(), &[], &Default::default());
+            let plain = state::serialize(
+                &defaults,
+                |i| defaults.cell(i).get(),
+                &[],
+                &Default::default(),
+            );
             assert!((API.load_state)(b, plain.as_ptr(), plain.len() as u32));
             assert!(handle_of::<Doubler>(b).store().keys().is_empty());
             (API.destroy)(a);
@@ -3396,10 +4331,17 @@ mod tests {
             let host2 = (SLEEP_API.get_extension)(EXT_HOST2.as_ptr()) as *const HostApi2;
             let mut marker = 0u8;
             let ctx = &mut marker as *mut u8 as *mut c_void;
-            let callbacks = crate::instance::HostCallbacks2 { ctx, edit: Some(record_edit), request_process: Some(record_wake) };
+            let callbacks = crate::instance::HostCallbacks2 {
+                ctx,
+                edit: Some(record_edit),
+                request_process: Some(record_wake),
+            };
             ((*host2).attach)(a, &callbacks);
             let handle = handle_of::<Sleeper>(a).clone();
-            assert_eq!(crate::InstanceHandle::for_shim_ctx(ctx), Some(handle.clone()));
+            assert_eq!(
+                crate::InstanceHandle::for_shim_ctx(ctx),
+                Some(handle.clone())
+            );
 
             // Fall asleep (Tail::Auto: two seconds of silence).
             feed(a, 250, 0.0, &[]);
@@ -3413,8 +4355,21 @@ mod tests {
             handle.set("amount", 3.0);
             handle.end("amount");
             assert_eq!(handle.value("amount"), Some(3.0));
-            let edits: Vec<_> = EDITS.lock().unwrap().iter().filter(|e| e.1 == 7).copied().collect();
-            assert_eq!(edits, [(crate::instance::EDIT_BEGIN, 7, 0.5), (crate::instance::EDIT_PERFORM, 7, 0.75), (crate::instance::EDIT_END, 7, 0.75)]);
+            let edits: Vec<_> = EDITS
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|e| e.1 == 7)
+                .copied()
+                .collect();
+            assert_eq!(
+                edits,
+                [
+                    (crate::instance::EDIT_BEGIN, 7, 0.5),
+                    (crate::instance::EDIT_PERFORM, 7, 0.75),
+                    (crate::instance::EDIT_END, 7, 0.75)
+                ]
+            );
             assert!(WAKES.load(Ordering::Relaxed) >= 1);
             feed(a, 1, 0.0, &[]);
             assert_eq!(sleeper(a).calls, calls + 1);
@@ -3437,10 +4392,25 @@ mod tests {
         unsafe {
             let a = (API.create)();
             let track = (API.get_extension)(EXT_TRACK.as_ptr()) as *const TrackApi;
-            let info = TrackInfoC { flags: TRACK_HAS_NAME | TRACK_HAS_COLOR, name: FerritronStr::new("Vocal"), color: [255, 0, 128], index: 0, kind: 0, location: 0, channels: 0 };
+            let info = TrackInfoC {
+                flags: TRACK_HAS_NAME | TRACK_HAS_COLOR,
+                name: FerritronStr::new("Vocal"),
+                color: [255, 0, 128],
+                index: 0,
+                kind: 0,
+                location: 0,
+                channels: 0,
+            };
             ((*track).set_track_info)(a, &info);
             let handle = handle_of::<Doubler>(a);
-            assert_eq!(handle.track(), crate::TrackInfo { name: Some("Vocal".into()), color: Some([255, 0, 128]), ..Default::default() });
+            assert_eq!(
+                handle.track(),
+                crate::TrackInfo {
+                    name: Some("Vocal".into()),
+                    color: Some([255, 0, 128]),
+                    ..Default::default()
+                }
+            );
             // The v1 entry still sets the name.
             let host = (API.get_extension)(EXT_HOST.as_ptr()) as *const HostApi;
             ((*host).set_track_name)(a, FerritronStr::new("Lead"));
@@ -3452,11 +4422,21 @@ mod tests {
     #[test]
     fn the_queue_builder_groups_points_by_parameter() {
         let mut b = QueueBuilder::with_capacity(8);
-        let mut events = vec![Event::param(5, 2, 0.5), Event::note(1, true, 60, 0, 1.0, -1), Event::param(1, 2, 0.25), Event::param(3, 9, 1.0)];
+        let mut events = vec![
+            Event::param(5, 2, 0.5),
+            Event::note(1, true, 60, 0, 1.0, -1),
+            Event::param(1, 2, 0.25),
+            Event::param(3, 9, 1.0),
+        ];
         let q = b.take(&mut events);
         assert_eq!(events.len(), 1, "the note stays");
         assert_eq!(q.len(), 2);
-        let pts = |q: &ParamQueue| unsafe { std::slice::from_raw_parts(q.points, q.count as usize) }.iter().map(|p| (p.offset, p.normalized)).collect::<Vec<_>>();
+        let pts = |q: &ParamQueue| {
+            unsafe { std::slice::from_raw_parts(q.points, q.count as usize) }
+                .iter()
+                .map(|p| (p.offset, p.normalized))
+                .collect::<Vec<_>>()
+        };
         assert_eq!((q[0].id, pts(&q[0])), (2, vec![(1, 0.25), (5, 0.5)]));
         assert_eq!((q[1].id, pts(&q[1])), (9, vec![(3, 1.0)]));
     }
@@ -3464,11 +4444,16 @@ mod tests {
     #[test]
     fn the_queue_builder_keeps_the_host_order_at_one_offset() {
         let mut b = QueueBuilder::with_capacity(64);
-        let mut events: Vec<Event> = (0..40).map(|i| Event::param(0, 7, i as f64 / 40.0)).collect();
+        let mut events: Vec<Event> = (0..40)
+            .map(|i| Event::param(0, 7, i as f64 / 40.0))
+            .collect();
         events.push(Event::param(0, 7, 0.875));
         let q = b.take(&mut events);
         let last = unsafe { *q[0].points.add(q[0].count as usize - 1) };
-        assert_eq!(last.normalized, 0.875, "the host's last change at one offset wins");
+        assert_eq!(
+            last.normalized, 0.875,
+            "the host's last change at one offset wins"
+        );
     }
 
     // The same sizes are asserted in `include/ferritron_abi.h` (the FERRITRON_ABI_ASSERT lines at
@@ -3500,12 +4485,25 @@ mod tests {
                 declared.push(value.trim_end_matches(['"', ';']).to_string());
             }
         }
-        let listed: Vec<String> = EXTENSIONS.iter().map(|e| e.to_str().unwrap().to_string()).collect();
+        let listed: Vec<String> = EXTENSIONS
+            .iter()
+            .map(|e| e.to_str().unwrap().to_string())
+            .collect();
         for id in &declared {
-            assert!(listed.contains(id), "EXT constant {id} is missing from abi::EXTENSIONS");
-            assert!(header.contains(&format!("\"{id}\"")), "ferritron_abi.h does not define {id}");
+            assert!(
+                listed.contains(id),
+                "EXT constant {id} is missing from abi::EXTENSIONS"
+            );
+            assert!(
+                header.contains(&format!("\"{id}\"")),
+                "ferritron_abi.h does not define {id}"
+            );
         }
-        assert_eq!(declared.len(), listed.len(), "abi::EXTENSIONS lists something that is not an EXT constant");
+        assert_eq!(
+            declared.len(),
+            listed.len(),
+            "abi::EXTENSIONS lists something that is not an EXT constant"
+        );
     }
 
     /// Every path between a shim and the plugin says how it answers every extension.
@@ -3553,8 +4551,16 @@ mod sort_tests {
             expected.sort_by_key(|e| e.offset); // std's stable sort as the reference
             let mut scratch = vec![Event::midi(0, 0, 0, 0, 0); n];
             sort_events(&mut events, &mut scratch);
-            let key = |e: &Event| (e.offset, unsafe { e.data.midi.data1 }, unsafe { e.data.midi.data2 });
-            assert_eq!(events.iter().map(key).collect::<Vec<_>>(), expected.iter().map(key).collect::<Vec<_>>(), "n = {n}");
+            let key = |e: &Event| {
+                (e.offset, unsafe { e.data.midi.data1 }, unsafe {
+                    e.data.midi.data2
+                })
+            };
+            assert_eq!(
+                events.iter().map(key).collect::<Vec<_>>(),
+                expected.iter().map(key).collect::<Vec<_>>(),
+                "n = {n}"
+            );
         }
     }
 

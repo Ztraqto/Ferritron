@@ -42,9 +42,15 @@ mod tests {
         h.automate(32, "gain", 0.0);
         let (mut left, mut right) = ([1.0f32; 64], [1.0f32; 64]);
         assert!(h.process(&mut [&mut left, &mut right]));
-        assert!((left[0] - 0.501).abs() < 1e-3 && (left[31] - 0.501).abs() < 1e-3, "{left:?}");
+        assert!(
+            (left[0] - 0.501).abs() < 1e-3 && (left[31] - 0.501).abs() < 1e-3,
+            "{left:?}"
+        );
         // From the control period at 32 the gain glides up (20 ms) instead of jumping.
-        assert!(left[32] > 0.501 && left[32] < 0.6 && left[63] > left[32], "{left:?}");
+        assert!(
+            left[32] > 0.501 && left[32] < 0.6 && left[63] > left[32],
+            "{left:?}"
+        );
         assert_eq!(left, right);
 
         h.set_param("gain", -60.0);
@@ -94,19 +100,28 @@ mod tests {
         let mut buf = [1.0f32; 64];
         h.process_events(&mut [&mut buf], &[point]);
         assert_eq!(buf[4], 1.0, "unchanged before the point");
-        assert!(buf[6] < 1.0 && buf[6] > 0.9, "the glide starts at the point's sample, not at 32: {:?}", &buf[..8]);
+        assert!(
+            buf[6] < 1.0 && buf[6] > 0.9,
+            "the glide starts at the point's sample, not at 32: {:?}",
+            &buf[..8]
+        );
 
         let m = h.memory_report();
         println!("{m:?}, framework {} bytes", m.framework());
         assert!(m.smoothing > 0, "activation allocated the smoother");
-        assert_eq!(m.bypass, 0, "no latency, no bypass delay; the crossfade buffer is shared (T5)");
+        assert_eq!(
+            m.bypass, 0,
+            "no latency, no bypass delay; the crossfade buffer is shared (T5)"
+        );
         assert!(m.framework() < 64 * 1024, "{m:?}");
     }
 
     #[test]
     fn reported_latency_matches_the_delay() {
         // `cargo ferritron check gain` runs this test: a gain has no delay and reports none.
-        let m = ferritron::testing::check_latency::<Gain>().unwrap().expect("a gain answers an impulse");
+        let m = ferritron::testing::check_latency::<Gain>()
+            .unwrap()
+            .expect("a gain answers an impulse");
         assert_eq!((m.measured, m.reported), (0, 0));
     }
 
@@ -117,7 +132,11 @@ mod tests {
         h.process(&mut [&mut l, &mut r]);
         // Jumps between 0 dB and -40 dB every 64 samples.
         for i in (0..512).step_by(64) {
-            h.automate(i as u32, "gain", if (i / 64) % 2 == 0 { -40.0 } else { 0.0 });
+            h.automate(
+                i as u32,
+                "gain",
+                if (i / 64) % 2 == 0 { -40.0 } else { 0.0 },
+            );
         }
         let mut seen = Vec::new();
         for _ in 0..4 {
@@ -126,8 +145,14 @@ mod tests {
             assert!(h.process(&mut [&mut l, &mut r]));
             seen.extend_from_slice(&l);
         }
-        let biggest_step = seen.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
-        assert!(biggest_step < 0.01, "a jump of {biggest_step} between neighbouring samples");
+        let biggest_step = seen
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            biggest_step < 0.01,
+            "a jump of {biggest_step} between neighbouring samples"
+        );
     }
 
     /// An AI client reaches the plugin through the MCP hub, only while the
@@ -139,9 +164,15 @@ mod tests {
         use std::time::{Duration, Instant};
 
         // A private hub for this test: its own port and token.
-        let token_path = std::env::temp_dir().join(format!("ferritron-mcp-test-{}", std::process::id())).join("token");
+        let token_path = std::env::temp_dir()
+            .join(format!("ferritron-mcp-test-{}", std::process::id()))
+            .join("token");
         let token = ferritron_mcp::ensure_token(&token_path).unwrap();
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
         // SAFETY: set before any plugin instance's agent reads them.
         unsafe {
             std::env::set_var("FERRITRON_MCP_PORT", port.to_string());
@@ -159,7 +190,11 @@ mod tests {
         let wait_for = |want_some: bool| {
             let start = Instant::now();
             while start.elapsed() < Duration::from_secs(5) {
-                let found = list().as_array().unwrap().iter().any(|p| p["plugin"] == "Ferritron Gain");
+                let found = list()
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|p| p["plugin"] == "Ferritron Gain");
                 if found == want_some {
                     return true;
                 }
@@ -171,26 +206,65 @@ mod tests {
         // Off by default: nothing to reach.
         play(&mut h, 10);
         std::thread::sleep(Duration::from_millis(500));
-        assert!(!list().as_array().unwrap().iter().any(|p| p["plugin"] == "Ferritron Gain"), "listed while AI access is off");
+        assert!(
+            !list()
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["plugin"] == "Ferritron Gain"),
+            "listed while AI access is off"
+        );
 
         h.set_param("ferritron.mcp", 1.0);
         assert!(wait_for(true), "the plugin never reached the hub");
-        let entry = list().as_array().unwrap().iter().find(|p| p["plugin"] == "Ferritron Gain").unwrap().clone();
+        let entry = list()
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["plugin"] == "Ferritron Gain")
+            .unwrap()
+            .clone();
         assert_eq!(entry["daw_pid"], std::process::id());
         let handle = entry["handle"].as_str().unwrap().to_string();
 
-        let params = hub.call_tool("get_parameters", &json!({ "handle": handle })).unwrap();
-        let keys: Vec<&str> = params["parameters"].as_array().unwrap().iter().filter_map(|p| p["key"].as_str()).collect();
-        assert!(keys.contains(&"gain") && !keys.contains(&"ferritron.mcp"), "the AI cannot see its own switch: {keys:?}");
+        let params = hub
+            .call_tool("get_parameters", &json!({ "handle": handle }))
+            .unwrap();
+        let keys: Vec<&str> = params["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p["key"].as_str())
+            .collect();
+        assert!(
+            keys.contains(&"gain") && !keys.contains(&"ferritron.mcp"),
+            "the AI cannot see its own switch: {keys:?}"
+        );
 
-        let set = hub.call_tool("set_parameter", &json!({ "handle": handle, "parameter": "gain", "value": -6.0 })).unwrap();
+        let set = hub
+            .call_tool(
+                "set_parameter",
+                &json!({ "handle": handle, "parameter": "gain", "value": -6.0 }),
+            )
+            .unwrap();
         assert_eq!(set["value"], -6.0);
         assert_eq!(h.param("gain"), -6.0);
-        assert!(hub.call_tool("set_parameter", &json!({ "handle": handle, "parameter": "ferritron.mcp", "value": 0.0 })).is_err());
+        assert!(
+            hub.call_tool(
+                "set_parameter",
+                &json!({ "handle": handle, "parameter": "ferritron.mcp", "value": 0.0 })
+            )
+            .is_err()
+        );
 
         // Audio before and after the plugin: 0.5 in, -6 dB applied.
         play(&mut h, 40);
-        let capture = hub.call_tool("capture_audio", &json!({ "handle": handle, "seconds": 0.1 })).unwrap();
+        let capture = hub
+            .call_tool(
+                "capture_audio",
+                &json!({ "handle": handle, "seconds": 0.1 }),
+            )
+            .unwrap();
         let peak = |side: &str| capture[side]["levels"][0]["peak_db"].as_f64().unwrap();
         assert!((peak("before") - -6.02).abs() < 0.1, "{capture}");
         assert!((peak("after") - -12.04).abs() < 0.1, "{capture}");
@@ -198,7 +272,10 @@ mod tests {
 
         // Off again: the plugin leaves the hub.
         h.set_param("ferritron.mcp", 0.0);
-        assert!(wait_for(false), "still reachable after AI access was turned off");
+        assert!(
+            wait_for(false),
+            "still reachable after AI access was turned off"
+        );
     }
 }
 
@@ -206,7 +283,10 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn loads_state_saved_by_1_4_0() {
-    let n = ferritron::testing::check_fixture::<Gain>(include_str!("../../../tests/fixtures/1.4.0/gain.json")).unwrap_or_else(|e| panic!("{e}"));
+    let n = ferritron::testing::check_fixture::<Gain>(include_str!(
+        "../../../tests/fixtures/1.4.0/gain.json"
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
     assert!(n > 0);
 }
 
@@ -218,14 +298,18 @@ fn loads_state_saved_by_1_4_0() {
 #[ignore]
 fn bench_s5() {
     use ferritron::testing::Harness;
-    let mut all: Vec<Harness<Gain>> = (0..64).map(|_| Harness::<Gain>::new(48_000.0, 512)).collect();
+    let mut all: Vec<Harness<Gain>> = (0..64)
+        .map(|_| Harness::<Gain>::new(48_000.0, 512))
+        .collect();
     for (i, h) in all.iter_mut().enumerate() {
         h.set_param("gain", -(i as f64 % 12.0));
     }
     let (mut l, mut r) = (vec![0.0f32; 512], vec![0.0f32; 512]);
     // The input (a 97-sample sawtooth) is copied from a table, as a host copies its buffers: made
     // sample by sample inside the timing, it took 51 of the 70 us measured before 2026-11-13.
-    let saw: Vec<f32> = (0..512 + 97).map(|i| ((i % 97) as f32 / 97.0 - 0.5) * 0.5).collect();
+    let saw: Vec<f32> = (0..512 + 97)
+        .map(|i| ((i % 97) as f32 / 97.0 - 0.5) * 0.5)
+        .collect();
     let t = ferritron::testing::time_blocks(500, |b| {
         let at = (b * 512) % 97;
         for h in all.iter_mut() {
@@ -262,6 +346,12 @@ fn denormal_input_is_not_slower() {
         .mean_us
     };
     let (normal, denormal) = (time(0.25), time(1.0e-40));
-    println!("BENCH denormals: normal {normal:.3} us, denormal {denormal:.3} us ({:.2}x)", denormal / normal);
-    assert!(denormal < normal * 1.5, "denormal input {denormal:.3} us vs normal {normal:.3} us");
+    println!(
+        "BENCH denormals: normal {normal:.3} us, denormal {denormal:.3} us ({:.2}x)",
+        denormal / normal
+    );
+    assert!(
+        denormal < normal * 1.5,
+        "denormal input {denormal:.3} us vs normal {normal:.3} us"
+    );
 }

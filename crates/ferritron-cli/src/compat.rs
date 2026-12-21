@@ -3,13 +3,21 @@
 use std::path::PathBuf;
 
 fn major(version: &str) -> u32 {
-    version.split(['.', '-', '+']).next().and_then(|m| m.parse().ok()).unwrap_or(0)
+    version
+        .split(['.', '-', '+'])
+        .next()
+        .and_then(|m| m.parse().ok())
+        .unwrap_or(0)
 }
 
 /// Where the migration guide is: in the Ferritron folder (`FERRITRON_HOME`, when set).
 fn guide() -> String {
     match std::env::var_os("FERRITRON_HOME").filter(|h| !h.is_empty()) {
-        Some(home) => PathBuf::from(home).join("docs").join("migration-2.0.md").display().to_string(),
+        Some(home) => PathBuf::from(home)
+            .join("docs")
+            .join("migration-2.0.md")
+            .display()
+            .to_string(),
         None => "docs/migration-2.0.md".into(),
     }
 }
@@ -30,7 +38,12 @@ pub fn legacy_plugin_notice(ours: &str, plugin: &str) -> Option<String> {
 
 /// The version of the `ferritron` package in `cargo metadata`.
 pub fn plugin_framework_version(metadata: &serde_json::Value) -> Option<String> {
-    metadata["packages"].as_array()?.iter().find(|p| p["name"] == "ferritron")?["version"].as_str().map(str::to_string)
+    metadata["packages"]
+        .as_array()?
+        .iter()
+        .find(|p| p["name"] == "ferritron")?["version"]
+        .as_str()
+        .map(str::to_string)
 }
 
 #[cfg(test)]
@@ -40,17 +53,29 @@ mod tests {
     #[test]
     fn only_a_two_point_tool_with_a_one_point_plugin_gets_the_notice() {
         let note = legacy_plugin_notice("2.0.0", "1.4.0").unwrap();
-        assert!(note.contains("1.4.0") && note.contains("2.0.0") && note.contains("migration-2.0.md"), "{note}");
+        assert!(
+            note.contains("1.4.0") && note.contains("2.0.0") && note.contains("migration-2.0.md"),
+            "{note}"
+        );
         assert!(legacy_plugin_notice("2.0.0", "2.0.0").is_none());
         assert!(legacy_plugin_notice("2.1.3", "2.0.0-rc1").is_none());
-        assert!(legacy_plugin_notice("1.4.0", "1.4.0").is_none(), "a 1.x tool handles 1.x");
-        assert!(legacy_plugin_notice("1.4.0", "1.3.0").is_none(), "that is the deprecation warning's job");
+        assert!(
+            legacy_plugin_notice("1.4.0", "1.4.0").is_none(),
+            "a 1.x tool handles 1.x"
+        );
+        assert!(
+            legacy_plugin_notice("1.4.0", "1.3.0").is_none(),
+            "that is the deprecation warning's job"
+        );
     }
 
     #[test]
     fn finds_the_framework_version() {
         let m = serde_json::json!({ "packages": [ { "name": "serde", "version": "1.0.0" }, { "name": "ferritron", "version": "1.4.0" } ] });
         assert_eq!(plugin_framework_version(&m).as_deref(), Some("1.4.0"));
-        assert_eq!(plugin_framework_version(&serde_json::json!({ "packages": [] })), None);
+        assert_eq!(
+            plugin_framework_version(&serde_json::json!({ "packages": [] })),
+            None
+        );
     }
 }

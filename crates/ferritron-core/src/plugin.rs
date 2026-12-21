@@ -138,8 +138,14 @@ pub struct AudioConfig {
 
 impl AudioConfig {
     /// Mono or stereo, no sidechain, no MIDI: what 1.3.0 plugins have.
-    pub const DEFAULT: Self =
-        Self { min_channels: 1, max_channels: 2, sidechain: None, midi_input: false, passthrough: false, host_cc: false };
+    pub const DEFAULT: Self = Self {
+        min_channels: 1,
+        max_channels: 2,
+        sidechain: None,
+        midi_input: false,
+        passthrough: false,
+        host_cc: false,
+    };
 }
 
 /// Processing configuration, passed to [`Process::activate`].
@@ -373,7 +379,6 @@ impl<P> Context<'_, P> {
         self.instance.notify(code)
     }
 
-
     /// Tells the host that the latency is now `samples` (say, after the user
     /// switched to a linear-phase mode). Call it from `process`: it only
     /// stores a number and never allocates or locks. Ferritron then does what
@@ -387,7 +392,8 @@ impl<P> Context<'_, P> {
     pub fn request_latency(&self, samples: u32) {
         use std::sync::atomic::Ordering;
         if self.latency_cell.swap(samples, Ordering::Relaxed) != samples {
-            self.main_requests.fetch_or(crate::abi::REQUEST_LATENCY, Ordering::Release);
+            self.main_requests
+                .fetch_or(crate::abi::REQUEST_LATENCY, Ordering::Release);
         }
     }
 
@@ -405,7 +411,9 @@ impl<P> Context<'_, P> {
         unsafe impl<T: Send> Sync for Items<T> {}
         let base = Items(items.as_mut_ptr());
         let base = &base;
-        crate::parallel::run(self.executor, items.len(), &|i| f(unsafe { &mut *base.0.add(i) }));
+        crate::parallel::run(self.executor, items.len(), &|i| {
+            f(unsafe { &mut *base.0.add(i) })
+        });
     }
 }
 
@@ -471,7 +479,12 @@ pub trait Process: Default + Send + 'static {
     /// instance's saved key-value data) to what `to` expects. Parameters are
     /// matched by ID, so adding, removing or reordering them needs no migration.
     /// It is also called when the state is newer than the plugin (from > to: a project saved by a later version); leave such state alone unless you know better.
-    fn migrate_state(from: u32, to: u32, params: &Self::Params, store: &mut std::collections::BTreeMap<String, Vec<u8>>) {
+    fn migrate_state(
+        from: u32,
+        to: u32,
+        params: &Self::Params,
+        store: &mut std::collections::BTreeMap<String, Vec<u8>>,
+    ) {
         let _ = (from, to, params, store);
     }
 
@@ -490,6 +503,14 @@ pub trait Process: Default + Send + 'static {
         Tail::Auto
     }
 
+    /// Transparent recorders can keep observing audio and transport during bypass.
+    /// Opt in only when processing leaves the output unchanged and adds no latency.
+    const PROCESS_WHEN_BYPASSED: bool = false;
+
+    /// `true`: the plugin opens the capture devices it needs itself, so the Windows and Linux
+    /// standalone app does not open the default input for it. Plugin hosts ignore it.
+    const OWNS_INPUT: bool = false;
+
     fn process(&mut self, ctx: &mut Context<'_, Self::Params>);
 
     // ---- Parameter display and mapping (1.3.1) ---------------------------
@@ -503,7 +524,11 @@ pub trait Process: Default + Send + 'static {
     /// Hosts, the editors and AI clients all show this text. Because hosts
     /// may append `unit`, leave `unit` out of the project file for such a
     /// parameter and write the unit here.
-    fn format_param_text(param: crate::ParamRef, plain: f64, out: &mut dyn std::fmt::Write) -> bool {
+    fn format_param_text(
+        param: crate::ParamRef,
+        plain: f64,
+        out: &mut dyn std::fmt::Write,
+    ) -> bool {
         let _ = (param, plain, out);
         false
     }
@@ -602,7 +627,11 @@ impl Seen {
             st.all = false;
             for (w, word) in st.now.iter_mut().enumerate() {
                 let left = st.n.saturating_sub(w * 64);
-                *word = if left >= 64 { u64::MAX } else { (1u64 << left) - 1 };
+                *word = if left >= 64 {
+                    u64::MAX
+                } else {
+                    (1u64 << left) - 1
+                };
             }
             st.any = st.n > 0;
         }
@@ -610,7 +639,10 @@ impl Seen {
     }
 
     fn is_set(&self, index: usize) -> bool {
-        self.state().now.get(index / 64).is_some_and(|w| w >> (index % 64) & 1 == 1)
+        self.state()
+            .now
+            .get(index / 64)
+            .is_some_and(|w| w >> (index % 64) & 1 == 1)
     }
 }
 
@@ -638,7 +670,9 @@ impl<P: ParamSet> Context<'_, P> {
     /// not a change. For a smoothed parameter, a piece in which the smoothed value moved
     /// counts as changed.
     pub fn changed(&self, p: &impl crate::Param) -> bool {
-        self.params.index_of_cell(p.param_cell()).is_some_and(|i| self.seen.is_set(i))
+        self.params
+            .index_of_cell(p.param_cell())
+            .is_some_and(|i| self.seen.is_set(i))
     }
 
     /// Whether any parameter changed since the previous `process` call.
@@ -699,7 +733,8 @@ impl<P: ParamSet> Context<'_, P> {
 
     /// Whether `p` is still moving towards its target.
     pub fn is_smoothing(&self, p: &impl AnyFloatParam) -> bool {
-        self.smooth_index(p).is_some_and(|i| self.smooth.is_smoothing(i))
+        self.smooth_index(p)
+            .is_some_and(|i| self.smooth.is_smoothing(i))
     }
 }
 
@@ -745,7 +780,8 @@ impl OutQueue {
     pub(crate) fn push(&self, event: crate::abi::Event) -> bool {
         let n = self.len.get();
         if n >= self.capacity.get() {
-            self.dropped.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.dropped
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return false;
         }
         // SAFETY: `dst` holds `capacity` events while the block runs (`begin`).
@@ -767,13 +803,19 @@ impl<P: ParamSet> Context<'_, P> {
     /// automation where the format allows). Costs no allocation; if the
     /// block's queue is full the host is not told (the value still changes).
     pub fn set_param(&self, p: &impl crate::Param, plain: f64) {
-        let Some(index) = self.params.index_of_cell(p.param_cell()) else { return };
+        let Some(index) = self.params.index_of_cell(p.param_cell()) else {
+            return;
+        };
         let info = &P::infos()[index];
         let plain = info.sanitize(plain);
         self.params.set_value(index, plain);
         self.instance.0.params_moved();
         // Host offsets are inside the block: the piece's start is added (see `block_offset`).
-        self.out.push(crate::abi::Event::param(self.block_offset, info.id, info.normalize(plain)));
+        self.out.push(crate::abi::Event::param(
+            self.block_offset,
+            info.id,
+            info.normalize(plain),
+        ));
     }
 
     /// Sends a MIDI message out of the plugin at `offset` samples into this
@@ -794,14 +836,25 @@ impl<P: ParamSet> Context<'_, P> {
             ProgramChange(p) => (0xC0, p.min(127), 0),
         };
         // Host offsets are inside the block: the piece's start is added (see `block_offset`).
-        self.out.push(crate::abi::Event::midi(self.block_offset + offset, status, channel.min(15), d1, d2));
+        self.out.push(crate::abi::Event::midi(
+            self.block_offset + offset,
+            status,
+            channel.min(15),
+            d1,
+            d2,
+        ));
     }
 
     /// Tells the host that the voice of a note has ended, `offset` samples into this piece (CLAP
     /// `NOTE_END`). For plugins with `REPORTS_VOICE_END = true`, when the release tail is over.
     /// Hosts get the offset inside the block, so the piece's start is added.
     pub fn voice_ended(&self, offset: u32, voice: crate::VoiceId, note_id: i32) {
-        self.out.push(crate::abi::Event::note_end(self.block_offset + offset, note_id, i16::from(voice.channel), i16::from(voice.key)));
+        self.out.push(crate::abi::Event::note_end(
+            self.block_offset + offset,
+            note_id,
+            i16::from(voice.channel),
+            i16::from(voice.key),
+        ));
     }
 }
 
@@ -816,12 +869,16 @@ impl ScratchSpec {
 
     /// Room for `n` values of type `T`, plus alignment slack for each of up to 8 borrows.
     pub const fn of<T>(n: usize) -> Self {
-        Self { bytes: n * std::mem::size_of::<T>() + 64 }
+        Self {
+            bytes: n * std::mem::size_of::<T>() + 64,
+        }
     }
 
     /// Both specs together.
     pub const fn plus(self, other: Self) -> Self {
-        Self { bytes: self.bytes + other.bytes }
+        Self {
+            bytes: self.bytes + other.bytes,
+        }
     }
 }
 
@@ -861,7 +918,10 @@ unsafe impl Send for Scratch {}
 
 impl Scratch {
     pub(crate) fn new() -> Self {
-        Self { chunks: std::cell::UnsafeCell::new(Vec::new()), used: std::cell::Cell::new(0) }
+        Self {
+            chunks: std::cell::UnsafeCell::new(Vec::new()),
+            used: std::cell::Cell::new(0),
+        }
     }
 
     /// Heap bytes held (the scratch memory the plugin asked for).

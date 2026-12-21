@@ -22,7 +22,11 @@ pub enum ParamScale {
     /// The plugin's own: `Process::param_normalize` / `param_denormalize`, asked about `param`
     /// (the same two functions for every parameter: data, not code per parameter, PM-6).
     /// Called on any thread, so they must not allocate or lock.
-    Custom { normalize: fn(ParamRef, f64) -> f64, denormalize: fn(ParamRef, f64) -> f64, param: ParamRef },
+    Custom {
+        normalize: fn(ParamRef, f64) -> f64,
+        denormalize: fn(ParamRef, f64) -> f64,
+        param: ParamRef,
+    },
 }
 
 /// Which parameter a hook of the plugin is asked about.
@@ -53,7 +57,11 @@ pub enum ParamText {
     Display(crate::display::Display),
     /// The plugin's own (`text = "custom"`): `Process::format_param_text` / `parse_param_text`,
     /// asked about `param`. `format` returning `false` falls back to the default display.
-    Custom { format: fn(ParamRef, f64, &mut dyn std::fmt::Write) -> bool, parse: fn(ParamRef, &str) -> ParsedText, param: ParamRef },
+    Custom {
+        format: fn(ParamRef, f64, &mut dyn std::fmt::Write) -> bool,
+        parse: fn(ParamRef, &str) -> ParsedText,
+        param: ParamRef,
+    },
 }
 
 impl ParamText {
@@ -112,8 +120,16 @@ impl ParamInfo {
     /// Clamps a plain value into range and rounds it for discrete parameters.
     pub fn sanitize(&self, plain: f64) -> f64 {
         let (min, max) = self.plain_range();
-        let clamped = if plain.is_nan() { self.default } else { plain.clamp(min, max) };
-        if self.step_count() > 0 { clamped.round() } else { clamped }
+        let clamped = if plain.is_nan() {
+            self.default
+        } else {
+            plain.clamp(min, max)
+        };
+        if self.step_count() > 0 {
+            clamped.round()
+        } else {
+            clamped
+        }
     }
 
     /// Converts a plain value to the normalized `0.0..=1.0` range.
@@ -131,7 +147,9 @@ impl ParamInfo {
                 Some(k) => ((plain - min) / (max - min)).powf(k),
                 None => (plain - min) / (max - min),
             },
-            ParamScale::Custom { normalize, param, .. } => normalize(param, plain),
+            ParamScale::Custom {
+                normalize, param, ..
+            } => normalize(param, plain),
         };
         if n.is_nan() { 0.0 } else { n.clamp(0.0, 1.0) }
     }
@@ -139,7 +157,11 @@ impl ParamInfo {
     /// Converts a normalized `0.0..=1.0` value to a plain value.
     pub fn denormalize(&self, normalized: f64) -> f64 {
         let (min, max) = self.plain_range();
-        let n = if normalized.is_nan() { 0.0 } else { normalized.clamp(0.0, 1.0) };
+        let n = if normalized.is_nan() {
+            0.0
+        } else {
+            normalized.clamp(0.0, 1.0)
+        };
         let plain = match self.scale {
             ParamScale::Linear => min + n * (max - min),
             ParamScale::Log if min > 0.0 && max > min => min * (max / min).powf(n),
@@ -148,7 +170,9 @@ impl ParamInfo {
                 Some(k) => min + (max - min) * n.powf(1.0 / k),
                 None => min + n * (max - min),
             },
-            ParamScale::Custom { denormalize, param, .. } => denormalize(param, n),
+            ParamScale::Custom {
+                denormalize, param, ..
+            } => denormalize(param, n),
         };
         self.sanitize(plain)
     }
@@ -188,10 +212,12 @@ impl ParamInfo {
                 "off" | "false" | "0" => 0.0,
                 _ => return None,
             },
-            ParamKind::Enum { choices } => match choices.iter().position(|c| c.eq_ignore_ascii_case(text)) {
-                Some(index) => index as f64,
-                None => text.parse().ok()?,
-            },
+            ParamKind::Enum { choices } => {
+                match choices.iter().position(|c| c.eq_ignore_ascii_case(text)) {
+                    Some(index) => index as f64,
+                    None => text.parse().ok()?,
+                }
+            }
         };
         Some(self.sanitize(value))
     }
@@ -262,7 +288,11 @@ impl ParamChanges {
     pub fn new(n: usize) -> Self {
         let words = n.div_ceil(64).max(1);
         let bits: Box<[AtomicU64]> = (0..READERS * words).map(|_| AtomicU64::new(0)).collect();
-        let me = Self { epoch: AtomicU64::new(1), bits, words };
+        let me = Self {
+            epoch: AtomicU64::new(1),
+            bits,
+            words,
+        };
         me.mark_all(n);
         me
     }
@@ -297,7 +327,11 @@ impl ParamChanges {
     pub fn mark_all(&self, n: usize) {
         for w in 0..self.words {
             let left = n.saturating_sub(w * 64);
-            let mask = if left >= 64 { u64::MAX } else { (1u64 << left) - 1 };
+            let mask = if left >= 64 {
+                u64::MAX
+            } else {
+                (1u64 << left) - 1
+            };
             for r in 0..READERS {
                 self.bits[r * self.words + w].fetch_or(mask, Ordering::Release);
             }
@@ -318,7 +352,11 @@ impl ParamChanges {
         for (w, o) in out.iter_mut().enumerate().take(self.words) {
             // A load first: most words are zero, and a swap would write the line.
             let cell = &self.bits[base + w];
-            *o = if cell.load(Ordering::Relaxed) == 0 { 0 } else { cell.swap(0, Ordering::Acquire) };
+            *o = if cell.load(Ordering::Relaxed) == 0 {
+                0
+            } else {
+                cell.swap(0, Ordering::Acquire)
+            };
             any |= *o;
         }
         any != 0
@@ -409,7 +447,10 @@ pub struct SmoothedFloatParam {
 
 impl SmoothedFloatParam {
     pub const fn new(default: f64) -> Self {
-        Self { cell: ParamCell::new(default), shown: AtomicU64::new(default.to_bits()) }
+        Self {
+            cell: ParamCell::new(default),
+            shown: AtomicU64::new(default.to_bits()),
+        }
     }
 
     pub fn cell(&self) -> &ParamCell {
@@ -472,7 +513,11 @@ pub struct ParamOptions {
 }
 
 impl ParamOptions {
-    pub const DEFAULT: Self = Self { automatable: true, hidden: false, poly: false };
+    pub const DEFAULT: Self = Self {
+        automatable: true,
+        hidden: false,
+        poly: false,
+    };
 }
 
 impl Default for ParamOptions {
@@ -542,12 +587,27 @@ mod tests {
     use super::*;
 
     fn info(kind: ParamKind, default: f64) -> ParamInfo {
-        ParamInfo { id: 1, key: "p", name: "P", unit: "dB", kind, default, scale: ParamScale::Linear, text: None }
+        ParamInfo {
+            id: 1,
+            key: "p",
+            name: "P",
+            unit: "dB",
+            kind,
+            default,
+            scale: ParamScale::Linear,
+            text: None,
+        }
     }
 
     #[test]
     fn float_normalization_roundtrip() {
-        let p = info(ParamKind::Float { min: -60.0, max: 12.0 }, 0.0);
+        let p = info(
+            ParamKind::Float {
+                min: -60.0,
+                max: 12.0,
+            },
+            0.0,
+        );
         assert_eq!(p.normalize(-60.0), 0.0);
         assert_eq!(p.normalize(12.0), 1.0);
         assert!((p.denormalize(p.normalize(-6.0)) + 6.0).abs() < 1e-9);
@@ -559,20 +619,36 @@ mod tests {
         let p = info(ParamKind::Int { min: 0, max: 4 }, 0.0);
         assert_eq!(p.step_count(), 4);
         assert_eq!(p.denormalize(0.6), 2.0);
-        let e = info(ParamKind::Enum { choices: &["A", "B", "C"] }, 0.0);
+        let e = info(
+            ParamKind::Enum {
+                choices: &["A", "B", "C"],
+            },
+            0.0,
+        );
         assert_eq!(e.denormalize(1.0), 2.0);
         assert_eq!(e.format(1.0), "B");
     }
 
     #[test]
     fn parse_accepts_display_text() {
-        let p = info(ParamKind::Float { min: -60.0, max: 12.0 }, 0.0);
+        let p = info(
+            ParamKind::Float {
+                min: -60.0,
+                max: 12.0,
+            },
+            0.0,
+        );
         assert_eq!(p.parse("-6.5 dB"), Some(-6.5));
         assert_eq!(p.parse("100"), Some(12.0));
         assert_eq!(p.parse("abc"), None);
         let b = info(ParamKind::Bool, 0.0);
         assert_eq!(b.parse("On"), Some(1.0));
-        let e = info(ParamKind::Enum { choices: &["Low", "High"] }, 0.0);
+        let e = info(
+            ParamKind::Enum {
+                choices: &["Low", "High"],
+            },
+            0.0,
+        );
         assert_eq!(e.parse("high"), Some(1.0));
     }
 
@@ -582,7 +658,10 @@ mod tests {
         let c = ParamChanges::new(130);
         assert_eq!(c.words(), 3);
         let mut out = [0u64; 3];
-        assert!(c.take(ParamReader::Audio, &mut out), "a new set reports every parameter");
+        assert!(
+            c.take(ParamReader::Audio, &mut out),
+            "a new set reports every parameter"
+        );
         assert_eq!(out, [u64::MAX, u64::MAX, 0b11]);
         assert!(!c.take(ParamReader::Audio, &mut out));
         assert_eq!(out, [0; 3]);

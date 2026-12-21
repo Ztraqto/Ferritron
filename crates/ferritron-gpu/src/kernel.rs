@@ -72,14 +72,23 @@ macro_rules! slang_kernel {
             #[link_name = concat!("ferritron_cpu_", stringify!($name))]
             fn cpu(x: f32, args: *const $crate::KernelArgs) -> f32;
         }
-        $crate::Kernel { name: stringify!($name), wgsl: include_str!(concat!(env!("OUT_DIR"), "/", stringify!($name), ".wgsl")), cpu: $crate::KernelFn::Stateless(cpu) }
+        $crate::Kernel {
+            name: stringify!($name),
+            wgsl: include_str!(concat!(env!("OUT_DIR"), "/", stringify!($name), ".wgsl")),
+            cpu: $crate::KernelFn::Stateless(cpu),
+        }
     }};
     ($name:ident, stateful) => {{
         unsafe extern "C" {
             #[link_name = concat!("ferritron_cpu_stateful_", stringify!($name))]
-            fn cpu(x: f32, args: *const $crate::KernelArgs, state: *mut $crate::KernelState) -> f32;
+            fn cpu(x: f32, args: *const $crate::KernelArgs, state: *mut $crate::KernelState)
+            -> f32;
         }
-        $crate::Kernel { name: stringify!($name), wgsl: include_str!(concat!(env!("OUT_DIR"), "/", stringify!($name), ".wgsl")), cpu: $crate::KernelFn::Stateful(cpu) }
+        $crate::Kernel {
+            name: stringify!($name),
+            wgsl: include_str!(concat!(env!("OUT_DIR"), "/", stringify!($name), ".wgsl")),
+            cpu: $crate::KernelFn::Stateful(cpu),
+        }
     }};
 }
 
@@ -118,15 +127,31 @@ impl GpuKernel {
         let device = &ctx.device;
         let max_block = max_block.max(1);
         let buffer = |label: &'static str, size: usize, usage: wgpu::BufferUsages| {
-            device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: size.max(16) as u64, usage, mapped_at_creation: false })
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size.max(16) as u64,
+                usage,
+                mapped_at_creation: false,
+            })
         };
         use wgpu::BufferUsages as U;
-        let data = buffer("kernel data", channels * max_block * 4, U::STORAGE | U::COPY_DST | U::COPY_SRC);
-        let staging = buffer("kernel staging", channels * max_block * 4, U::MAP_READ | U::COPY_DST);
+        let data = buffer(
+            "kernel data",
+            channels * max_block * 4,
+            U::STORAGE | U::COPY_DST | U::COPY_SRC,
+        );
+        let staging = buffer(
+            "kernel staging",
+            channels * max_block * 4,
+            U::MAP_READ | U::COPY_DST,
+        );
         let stages = kernels
             .iter()
             .map(|kernel| {
-                let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(kernel.name), source: wgpu::ShaderSource::Wgsl(kernel.wgsl.into()) });
+                let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(kernel.name),
+                    source: wgpu::ShaderSource::Wgsl(kernel.wgsl.into()),
+                });
                 let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                     label: Some(kernel.name),
                     layout: None,
@@ -136,20 +161,46 @@ impl GpuKernel {
                     cache: None,
                 });
                 let params = buffer("kernel params", 48, U::UNIFORM | U::COPY_DST);
-                let state = kernel.is_stateful().then(|| buffer("kernel state", channels * std::mem::size_of::<KernelState>(), U::STORAGE | U::COPY_DST));
+                let state = kernel.is_stateful().then(|| {
+                    buffer(
+                        "kernel state",
+                        channels * std::mem::size_of::<KernelState>(),
+                        U::STORAGE | U::COPY_DST,
+                    )
+                });
                 let mut entries = vec![entry(0, &params), entry(1, &data)];
                 if let Some(state) = &state {
                     entries.push(entry(2, state));
                 }
-                let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipeline.get_bind_group_layout(0), entries: &entries });
-                Stage { pipeline, group, params, state }
+                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: None,
+                    layout: &pipeline.get_bind_group_layout(0),
+                    entries: &entries,
+                });
+                Stage {
+                    pipeline,
+                    group,
+                    params,
+                    state,
+                }
             })
             .collect();
-        let mut gpu = Self { ctx: ctx.clone(), stages, data, staging, channels, max_block };
+        let mut gpu = Self {
+            ctx: ctx.clone(),
+            stages,
+            data,
+            staging,
+            channels,
+            max_block,
+        };
         // Pay pipeline setup now, not on the first block.
         let mut sink = vec![vec![0.0f32; 1]; channels];
         let values = vec![[0.0f32; 8]; kernels.len()];
-        gpu.process_chain(&vec![&[0.0f32][..]; channels], &mut sink.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>(), &values);
+        gpu.process_chain(
+            &vec![&[0.0f32][..]; channels],
+            &mut sink.iter_mut().map(|c| &mut c[..]).collect::<Vec<_>>(),
+            &values,
+        );
         gpu.reset();
         Ok(gpu)
     }
@@ -163,7 +214,11 @@ impl GpuKernel {
     /// Clears the state of stateful kernels.
     pub fn reset(&mut self) {
         for state in self.stages.iter().filter_map(|s| s.state.as_ref()) {
-            self.ctx.queue.write_buffer(state, 0, &vec![0u8; self.channels * std::mem::size_of::<KernelState>()]);
+            self.ctx.queue.write_buffer(
+                state,
+                0,
+                &vec![0u8; self.channels * std::mem::size_of::<KernelState>()],
+            );
         }
     }
 
@@ -173,21 +228,43 @@ impl GpuKernel {
     }
 
     /// Runs the chain over a block; `values[i]` are kernel `i`'s parameters.
-    pub fn process_chain(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]], values: &[[f32; 8]]) {
-        let n = inputs.iter().map(|c| c.len()).chain(outputs.iter().map(|c| c.len())).min().unwrap_or(0).min(self.max_block);
+    pub fn process_chain(
+        &mut self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        values: &[[f32; 8]],
+    ) {
+        let n = inputs
+            .iter()
+            .map(|c| c.len())
+            .chain(outputs.iter().map(|c| c.len()))
+            .min()
+            .unwrap_or(0)
+            .min(self.max_block);
         if n == 0 || inputs.len() < self.channels || outputs.len() < self.channels {
             return;
         }
         let queue = &self.ctx.queue;
         for (ch, input) in inputs.iter().take(self.channels).enumerate() {
-            queue.write_buffer(&self.data, (ch * self.max_block * 4) as u64, &f32_bytes(&input[..n]));
+            queue.write_buffer(
+                &self.data,
+                (ch * self.max_block * 4) as u64,
+                &f32_bytes(&input[..n]),
+            );
         }
-        for (stage, values) in self.stages.iter().zip(values.iter().chain(std::iter::repeat(&[0.0; 8]))) {
+        for (stage, values) in self
+            .stages
+            .iter()
+            .zip(values.iter().chain(std::iter::repeat(&[0.0; 8])))
+        {
             let mut params = u32_bytes(&[n as u32, self.channels as u32, self.max_block as u32, 0]);
             params.extend(f32_bytes(values));
             queue.write_buffer(&stage.params, 0, &params);
         }
-        let mut encoder = self.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let mut encoder = self
+            .ctx
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
             // Each dispatch sees the previous one's writes (WebGPU orders them).
@@ -201,7 +278,13 @@ impl GpuKernel {
                 }
             }
         }
-        encoder.copy_buffer_to_buffer(&self.data, 0, &self.staging, 0, (self.channels * self.max_block * 4) as u64);
+        encoder.copy_buffer_to_buffer(
+            &self.data,
+            0,
+            &self.staging,
+            0,
+            (self.channels * self.max_block * 4) as u64,
+        );
         queue.submit([encoder.finish()]);
         self.staging.map_async(wgpu::MapMode::Read, .., |_| {});
         let _ = self.ctx.device.poll(wgpu::PollType::wait_indefinitely());
@@ -250,7 +333,12 @@ impl KernelNode {
     }
 
     /// A node with these parts and no other side kept beside it.
-    fn bare(kernels: &[Kernel], channels: usize, setup: &NodeSetup, gpu: Option<GpuKernel>) -> Self {
+    fn bare(
+        kernels: &[Kernel],
+        channels: usize,
+        setup: &NodeSetup,
+        gpu: Option<GpuKernel>,
+    ) -> Self {
         Self {
             kernels: kernels.to_vec(),
             channels,
@@ -275,7 +363,8 @@ impl KernelNode {
         {
             candidates.push((Device::Gpu, Self::bare(kernels, channels, setup, Some(gpu))));
         }
-        let (mut chosen, measured) = choose(candidates, setup).expect("the CPU candidate is always there");
+        let (mut chosen, measured) =
+            choose(candidates, setup).expect("the CPU candidate is always there");
         chosen.measured = measured;
         if chosen.gpu.is_some() {
             chosen.fallback = Some(Box::new(Self::bare(kernels, channels, setup, None)));
@@ -299,7 +388,11 @@ impl KernelNode {
     }
 
     pub fn device(&self) -> Device {
-        if self.gpu.is_some() { Device::Gpu } else { Device::Cpu }
+        if self.gpu.is_some() {
+            Device::Gpu
+        } else {
+            Device::Cpu
+        }
     }
 
     pub fn measurements(&self) -> &[Measured] {
@@ -317,7 +410,10 @@ impl Node for KernelNode {
     }
 
     fn reset(&mut self) {
-        self.states.iter_mut().flatten().for_each(|s| *s = KernelState::default());
+        self.states
+            .iter_mut()
+            .flatten()
+            .for_each(|s| *s = KernelState::default());
         if let Some(gpu) = &mut self.gpu {
             gpu.reset();
         }
@@ -333,7 +429,9 @@ impl Node for KernelNode {
         if !self.lost() {
             return false;
         }
-        let Some(mut other) = self.fallback.take() else { return false };
+        let Some(mut other) = self.fallback.take() else {
+            return false;
+        };
         std::mem::swap(self, &mut *other);
         self.fallback = Some(other);
         true
@@ -346,10 +444,18 @@ impl Node for KernelNode {
         if let Some(parked) = self.fallback.as_mut()
             && parked.lost()
         {
-            parked.gpu = GpuKernel::chain(&parked.kernels, parked.channels, parked.setup.max_block).ok();
+            parked.gpu =
+                GpuKernel::chain(&parked.kernels, parked.channels, parked.setup.max_block).ok();
         }
-        if self.gpu.is_none() && self.fallback.as_ref().is_some_and(|f| f.gpu.is_some() && !f.lost()) {
-            let Some(mut other) = self.fallback.take() else { return };
+        if self.gpu.is_none()
+            && self
+                .fallback
+                .as_ref()
+                .is_some_and(|f| f.gpu.is_some() && !f.lost())
+        {
+            let Some(mut other) = self.fallback.take() else {
+                return;
+            };
             std::mem::swap(self, &mut *other);
             self.fallback = Some(other);
             self.reset();
@@ -367,7 +473,12 @@ impl Node for KernelNode {
             gpu.process_chain(inputs, outputs, &self.values);
             return;
         }
-        for (stage, (kernel, (args, states))) in self.kernels.iter().zip(self.args.iter().zip(&mut self.states)).enumerate() {
+        for (stage, (kernel, (args, states))) in self
+            .kernels
+            .iter()
+            .zip(self.args.iter().zip(&mut self.states))
+            .enumerate()
+        {
             let mut args = *args;
             for (ch, (out, state)) in outputs.iter_mut().zip(states.iter_mut()).enumerate() {
                 args.channel = ch as u32;

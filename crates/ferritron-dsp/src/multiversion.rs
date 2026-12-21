@@ -146,7 +146,9 @@ mod tests {
     }
     impl Gain {
         fn activate() -> Self {
-            Gain { kernel: scale::best() }
+            Gain {
+                kernel: scale::best(),
+            }
         }
         fn process(&self, block: &mut [f32]) {
             (self.kernel)(block, 0.5);
@@ -168,7 +170,10 @@ mod tests {
             let mut v = vec![3.0f32; 33];
             scale::avx2(&mut v, 2.0);
             assert!(v.iter().all(|&x| x == 6.0));
-            assert_eq!(dot::select(Isa::Avx2) as usize, (dot::avx2 as dot::Kernel) as usize);
+            assert_eq!(
+                dot::select(Isa::Avx2) as usize,
+                (dot::avx2 as dot::Kernel) as usize
+            );
         } else {
             eprintln!("AVX2 not available: not verified here");
         }

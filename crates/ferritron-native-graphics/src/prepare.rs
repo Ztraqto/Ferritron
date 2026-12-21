@@ -28,6 +28,10 @@ const SUB_STEPS: f32 = 4.0;
 const FREE_BIT: u64 = 1 << 62;
 /// Shapes wider or taller than this (device pixels) are cut to the target, as before.
 const FREE_MAX: f32 = 4000.0;
+/// Side, in pixels, of the tiles a large mask is stored as (see `fill_tiled`).
+const TILE: u32 = 128;
+/// A mask whose box is larger than this (pixels) is stored as tiles.
+const TILED_MIN_PX: f32 = 256.0 * 256.0;
 /// Whole-pixel parts of a translation beyond this are not split off (no fraction left).
 const SPLIT_MAX: f32 = 8.0e6;
 
@@ -50,14 +54,32 @@ impl Shape {
     /// target size).
     fn new(xf: &Affine, kind: u8, a: u64, free_b: u64, fixed_b: u64) -> Shape {
         let m = xf.0;
-        let ix = if m[4].abs() < SPLIT_MAX { m[4].floor() } else { 0.0 };
-        let iy = if m[5].abs() < SPLIT_MAX { m[5].floor() } else { 0.0 };
+        let ix = if m[4].abs() < SPLIT_MAX {
+            m[4].floor()
+        } else {
+            0.0
+        };
+        let iy = if m[5].abs() < SPLIT_MAX {
+            m[5].floor()
+        } else {
+            0.0
+        };
         let fx = ((m[4] - ix) * SUB_STEPS).round() / SUB_STEPS;
         let fy = ((m[5] - iy) * SUB_STEPS).round() / SUB_STEPS;
         let local = Affine([m[0], m[1], m[2], m[3], fx, fy]);
         Shape {
-            free: MaskKey { kind, a, b: free_b | FREE_BIT, xf: Planner::xf_bits(&local) },
-            fixed: MaskKey { kind, a, b: fixed_b, xf: Planner::xf_bits(xf) },
+            free: MaskKey {
+                kind,
+                a,
+                b: free_b | FREE_BIT,
+                xf: Planner::xf_bits(&local),
+            },
+            fixed: MaskKey {
+                kind,
+                a,
+                b: fixed_b,
+                xf: Planner::xf_bits(xf),
+            },
             off: (ix as i32, iy as i32),
             xf: local,
         }
@@ -136,7 +158,12 @@ pub(crate) struct PassBuild {
 
 impl PassBuild {
     fn new() -> PassBuild {
-        PassBuild { target: Target::Root, size: (0, 0), instances: Vec::new(), batches: Vec::new() }
+        PassBuild {
+            target: Target::Root,
+            size: (0, 0),
+            instances: Vec::new(),
+            batches: Vec::new(),
+        }
     }
     fn reset(&mut self, target: Target, size: (u32, u32)) {
         self.target = target;
@@ -158,7 +185,11 @@ impl PassBuild {
                 return;
             }
         }
-        self.batches.push(Batch { tex, start: n, end: n + 1 });
+        self.batches.push(Batch {
+            tex,
+            start: n,
+            end: n + 1,
+        });
     }
 }
 
@@ -193,7 +224,13 @@ fn hash_stops(s: &Stops) -> u64 {
 
 impl Ramps {
     fn new() -> Ramps {
-        Ramps { data: vec![0; RAMP_W * 4 * RAMP_ROWS], map: HashMap::new(), n: 0, dirty: Vec::new(), full_dirty: true }
+        Ramps {
+            data: vec![0; RAMP_W * 4 * RAMP_ROWS],
+            map: HashMap::new(),
+            n: 0,
+            dirty: Vec::new(),
+            full_dirty: true,
+        }
     }
     fn clear(&mut self) {
         self.map.clear();
@@ -355,7 +392,10 @@ impl Planner {
             }
             let mut st = self.st_pool.take().unwrap_or_else(|| State {
                 xf: Vec::new(),
-                clip: ClipState { rect: IRect::new(0, 0, 0, 0), round: None },
+                clip: ClipState {
+                    rect: IRect::new(0, 0, 0, 0),
+                    round: None,
+                },
                 clips: Vec::new(),
                 size: (0, 0),
             });
@@ -363,7 +403,10 @@ impl Planner {
             st.xf.push(Affine::scale(opts.scale, opts.scale));
             st.clips.clear();
             st.size = opts.size_px;
-            st.clip = ClipState { rect: IRect::new(0, 0, opts.size_px.0 as i32, opts.size_px.1 as i32), round: None };
+            st.clip = ClipState {
+                rect: IRect::new(0, 0, opts.size_px.0 as i32, opts.size_px.1 as i32),
+                round: None,
+            };
             let mut root = self.new_pass(Target::Root, opts.size_px);
             let mut pos = 0usize;
             let r = self.exec(scene, images, &mut pos, &mut root, &mut st, Stop::Never);
@@ -392,7 +435,12 @@ impl Planner {
         self.stats.instances = self.passes.iter().map(|p| p.instances.len()).sum();
         self.stats.batches = self.passes.iter().map(|p| p.batches.len()).sum();
         self.stats.atlas_masks = self.atlas.len();
-        self.stats.max_pass_px = self.passes.iter().map(|p| p.size.0.max(p.size.1)).max().unwrap_or(0);
+        self.stats.max_pass_px = self
+            .passes
+            .iter()
+            .map(|p| p.size.0.max(p.size.1))
+            .max()
+            .unwrap_or(0);
     }
 
     // ---- helpers ---------------------------------------------------------------------------
@@ -420,7 +468,13 @@ impl Planner {
 
     /// Fill the paint fields of `inst`. `Ok(None)` means the paint cannot be drawn (missing
     /// image, degenerate transform): skip the primitive.
-    fn apply_paint(&mut self, images: &ImageStore, paint: &Paint, xf: &Affine, inst: &mut Instance) -> Result<Option<TexRef>, Restart> {
+    fn apply_paint(
+        &mut self,
+        images: &ImageStore,
+        paint: &Paint,
+        xf: &Affine,
+        inst: &mut Instance,
+    ) -> Result<Option<TexRef>, Restart> {
         match paint {
             Paint::Solid(c) => {
                 inst.paint = [PAINT_SOLID, 0.0, 0.0, 0.0];
@@ -430,18 +484,35 @@ impl Planner {
             Paint::Linear { start, end, stops } => {
                 let d = *end - *start;
                 let l2 = d.dot(d);
-                let Some(inv) = xf.invert() else { return Ok(None) };
-                let Some(row) = self.ramp_row(stops)? else { return Ok(None) };
-                inst.paint = [PAINT_LINEAR, row as f32, 0.0, if l2 > 1e-12 { 1.0 / l2 } else { 0.0 }];
+                let Some(inv) = xf.invert() else {
+                    return Ok(None);
+                };
+                let Some(row) = self.ramp_row(stops)? else {
+                    return Ok(None);
+                };
+                inst.paint = [
+                    PAINT_LINEAR,
+                    row as f32,
+                    0.0,
+                    if l2 > 1e-12 { 1.0 / l2 } else { 0.0 },
+                ];
                 inst.pinv0 = [inv.0[0], inv.0[1], inv.0[2], inv.0[3]];
                 inst.pinv1 = [inv.0[4], inv.0[5], 0.0, 0.0];
                 inst.gp = [start.x, start.y, d.x, d.y];
                 inst.color = [1.0; 4];
                 Ok(Some(TexRef::None))
             }
-            Paint::Radial { center, radius, stops } => {
-                let Some(inv) = xf.invert() else { return Ok(None) };
-                let Some(row) = self.ramp_row(stops)? else { return Ok(None) };
+            Paint::Radial {
+                center,
+                radius,
+                stops,
+            } => {
+                let Some(inv) = xf.invert() else {
+                    return Ok(None);
+                };
+                let Some(row) = self.ramp_row(stops)? else {
+                    return Ok(None);
+                };
                 inst.paint = [PAINT_RADIAL, row as f32, 0.0, 0.0];
                 inst.pinv0 = [inv.0[0], inv.0[1], inv.0[2], inv.0[3]];
                 inst.pinv1 = [inv.0[4], inv.0[5], 0.0, 0.0];
@@ -449,10 +520,27 @@ impl Planner {
                 inst.color = [1.0; 4];
                 Ok(Some(TexRef::None))
             }
-            Paint::Image { image, transform, sampling } => {
-                let Some(img) = images.get(*image) else { return Ok(None) };
-                let Some(inv) = transform.then(xf).invert() else { return Ok(None) };
-                inst.paint = [PAINT_IMAGE, 0.0, if *sampling == Sampling::Nearest { 1.0 } else { 0.0 }, 0.0];
+            Paint::Image {
+                image,
+                transform,
+                sampling,
+            } => {
+                let Some(img) = images.get(*image) else {
+                    return Ok(None);
+                };
+                let Some(inv) = transform.then(xf).invert() else {
+                    return Ok(None);
+                };
+                inst.paint = [
+                    PAINT_IMAGE,
+                    0.0,
+                    if *sampling == Sampling::Nearest {
+                        1.0
+                    } else {
+                        0.0
+                    },
+                    0.0,
+                ];
                 inst.pinv0 = [inv.0[0], inv.0[1], inv.0[2], inv.0[3]];
                 inst.pinv1 = [inv.0[4], inv.0[5], img.width as f32, img.height as f32];
                 inst.color = [1.0; 4];
@@ -475,7 +563,12 @@ impl Planner {
     }
 
     /// An instance with the geometry transform and shape set.
-    fn shape_instance(kind: f32, xf: &Affine, shape: [f32; 4], shape2: [f32; 4]) -> Option<Instance> {
+    fn shape_instance(
+        kind: f32,
+        xf: &Affine,
+        shape: [f32; 4],
+        shape2: [f32; 4],
+    ) -> Option<Instance> {
         let inv = xf.invert()?;
         let mut i = Instance::default();
         i.inv0 = [inv.0[0], inv.0[1], inv.0[2], inv.0[3]];
@@ -490,20 +583,40 @@ impl Planner {
         let mut i = Instance::default();
         i.inv0 = [1.0, 0.0, 0.0, 1.0];
         i.inv1 = [0.0, 0.0, 1.0, KIND_MASK];
-        i.shape = [entry.x as f32, entry.y as f32, entry.w as f32, entry.h as f32];
+        i.shape = [
+            entry.x as f32,
+            entry.y as f32,
+            entry.w as f32,
+            entry.h as f32,
+        ];
         i.shape2 = [dx as f32, dy as f32, 0.0, 0.0];
-        (i, Rect::new(dx as f32, dy as f32, entry.w as f32, entry.h as f32))
+        (
+            i,
+            Rect::new(dx as f32, dy as f32, entry.w as f32, entry.h as f32),
+        )
     }
 
     /// Rasterize `self.flat` (if not cached under `key`) and return its atlas entry.
     /// The mask of `self.flat` (flattened with `shape.xf`), from the atlas or rasterized now.
     /// Its offset is relative to the frame without the whole translation: add `shape.off`.
-    fn mask_for_flat(&mut self, shape: &Shape, rule: FillRule, size: (u32, u32)) -> Result<Option<crate::atlas::Entry>, Restart> {
+    fn mask_for_flat(
+        &mut self,
+        shape: &Shape,
+        rule: FillRule,
+        size: (u32, u32),
+    ) -> Result<Option<crate::atlas::Entry>, Restart> {
         if let Some(e) = self.atlas.get(&shape.free) {
             return Ok(Some(e));
         }
         let bb = self.flat.bounds();
-        let fits = bb.x.is_finite() && bb.y.is_finite() && bb.w.is_finite() && bb.h.is_finite() && bb.x.abs() < SPLIT_MAX && bb.y.abs() < SPLIT_MAX && bb.w <= FREE_MAX && bb.h <= FREE_MAX;
+        let fits = bb.x.is_finite()
+            && bb.y.is_finite()
+            && bb.w.is_finite()
+            && bb.h.is_finite()
+            && bb.x.abs() < SPLIT_MAX
+            && bb.y.abs() < SPLIT_MAX
+            && bb.w <= FREE_MAX
+            && bb.h <= FREE_MAX;
         if fits {
             let mask = self.rast.fill(&self.flat, rule, IRect::outset(&bb));
             return self.insert_mask(shape.free, &mask, mask.x, mask.y);
@@ -518,7 +631,13 @@ impl Planner {
         self.insert_mask(shape.fixed, &mask, mask.x, mask.y)
     }
 
-    fn insert_mask(&mut self, key: MaskKey, mask: &crate::raster::Mask, ox: i32, oy: i32) -> Result<Option<crate::atlas::Entry>, Restart> {
+    fn insert_mask(
+        &mut self,
+        key: MaskKey,
+        mask: &crate::raster::Mask,
+        ox: i32,
+        oy: i32,
+    ) -> Result<Option<crate::atlas::Entry>, Restart> {
         self.stats.rasterized += 1;
         match self.atlas.insert(key, mask, ox, oy) {
             Ok(e) => Ok(Some(e)),
@@ -535,63 +654,276 @@ impl Planner {
 
     fn xf_bits(xf: &Affine) -> [u32; 6] {
         let m = xf.0;
-        [m[0].to_bits(), m[1].to_bits(), m[2].to_bits(), m[3].to_bits(), m[4].to_bits(), m[5].to_bits()]
+        [
+            m[0].to_bits(),
+            m[1].to_bits(),
+            m[2].to_bits(),
+            m[3].to_bits(),
+            m[4].to_bits(),
+            m[5].to_bits(),
+        ]
     }
 
-    fn fill_flat_op(&mut self, pb: &mut PassBuild, st: &State, images: &ImageStore, shape: &Shape, rule: FillRule, paint: &Paint, xf: &Affine) -> Result<(), Restart> {
-        let Some(entry) = self.mask_for_flat(shape, rule, st.size)? else { return Ok(()) };
+    fn fill_flat_op(
+        &mut self,
+        pb: &mut PassBuild,
+        st: &State,
+        images: &ImageStore,
+        shape: &Shape,
+        rule: FillRule,
+        paint: &Paint,
+        xf: &Affine,
+    ) -> Result<(), Restart> {
+        if self.atlas.get(&shape.free).is_none() {
+            let bb = self.flat.bounds();
+            let fits = bb.x.is_finite()
+                && bb.y.is_finite()
+                && bb.w.is_finite()
+                && bb.h.is_finite()
+                && bb.x.abs() < SPLIT_MAX
+                && bb.y.abs() < SPLIT_MAX
+                && bb.w <= FREE_MAX
+                && bb.h <= FREE_MAX;
+            if fits && bb.w * bb.h > TILED_MIN_PX {
+                return self.fill_tiled(pb, st, images, shape, rule, paint, xf);
+            }
+        }
+        let Some(entry) = self.mask_for_flat(shape, rule, st.size)? else {
+            return Ok(());
+        };
         if entry.w == 0 {
             return Ok(());
         }
-        let (mut inst, dev) = Self::mask_instance(&entry, entry.mx + shape.off.0, entry.my + shape.off.1);
-        let Some(tex) = self.apply_paint(images, paint, xf, &mut inst)? else { return Ok(()) };
+        let (mut inst, dev) =
+            Self::mask_instance(&entry, entry.mx + shape.off.0, entry.my + shape.off.1);
+        let Some(tex) = self.apply_paint(images, paint, xf, &mut inst)? else {
+            return Ok(());
+        };
         self.emit(pb, st, inst, tex, dev);
+        Ok(())
+    }
+
+    /// A large mask (a panel's outline, a big filled path) stored as tiles of [`TILE`] pixels:
+    /// the empty ones take no room in the atlas, so an outline does not fill it with the empty
+    /// inside of its box. An index entry says how many tiles there are; the tiles are cached
+    /// one by one, and a missing one (evicted) makes the shape rasterized again. `self.flat`
+    /// holds the shape (flattened with `shape.xf`); the caller flattens it every frame, as the
+    /// one-mask key is never stored for a tiled shape.
+    #[allow(clippy::too_many_arguments)]
+    fn fill_tiled(
+        &mut self,
+        pb: &mut PassBuild,
+        st: &State,
+        images: &ImageStore,
+        shape: &Shape,
+        rule: FillRule,
+        paint: &Paint,
+        xf: &Affine,
+    ) -> Result<(), Restart> {
+        let index_key = MaskKey {
+            kind: shape.free.kind | 0x40,
+            ..shape.free
+        };
+        let tile_key = |i: u32| MaskKey {
+            kind: shape.free.kind | 0x80,
+            a: shape.free.a ^ (i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+            ..shape.free
+        };
+        let cached = match self.atlas.get(&index_key) {
+            Some(ix) => {
+                let mut all = true;
+                for i in 0..ix.x * ix.y {
+                    all &= self.atlas.get(&tile_key(i)).is_some();
+                }
+                all.then_some(ix)
+            }
+            None => None,
+        };
+        let ix = match cached {
+            Some(ix) => ix,
+            None => {
+                let bb = self.flat.bounds();
+                let mask = self.rast.fill(&self.flat, rule, IRect::outset(&bb));
+                if mask.is_empty() {
+                    return Ok(());
+                }
+                let cols = mask.w.div_ceil(TILE);
+                let rows = mask.h.div_ceil(TILE);
+                let ix = self
+                    .atlas
+                    .insert_index(index_key, cols, rows, mask.x, mask.y);
+                let mut tile = crate::raster::Mask::default();
+                for ty in 0..rows {
+                    for tx in 0..cols {
+                        let key = tile_key(ty * cols + tx);
+                        if self.atlas.get(&key).is_some() {
+                            continue;
+                        }
+                        let (x0, y0) = (tx * TILE, ty * TILE);
+                        let (w, h) = (TILE.min(mask.w - x0), TILE.min(mask.h - y0));
+                        tile.data.clear();
+                        for row in y0..y0 + h {
+                            let start = (row * mask.w + x0) as usize;
+                            tile.data
+                                .extend_from_slice(&mask.data[start..start + w as usize]);
+                        }
+                        let (ox, oy) = (mask.x + x0 as i32, mask.y + y0 as i32);
+                        if tile.data.iter().all(|&c| c == 0) {
+                            // stored as an empty entry: known, takes no room
+                            tile.w = 0;
+                            tile.h = 0;
+                        } else {
+                            tile.w = w;
+                            tile.h = h;
+                        }
+                        tile.x = ox;
+                        tile.y = oy;
+                        if self.insert_mask(key, &tile, ox, oy)?.is_none() {
+                            return Ok(());
+                        }
+                    }
+                }
+                ix
+            }
+        };
+        for i in 0..ix.x * ix.y {
+            let Some(entry) = self.atlas.get(&tile_key(i)) else {
+                continue;
+            };
+            if entry.w == 0 {
+                continue;
+            }
+            let (mut inst, dev) =
+                Self::mask_instance(&entry, entry.mx + shape.off.0, entry.my + shape.off.1);
+            let Some(tex) = self.apply_paint(images, paint, xf, &mut inst)? else {
+                return Ok(());
+            };
+            self.emit(pb, st, inst, tex, dev);
+        }
         Ok(())
     }
 
     // ---- the walk --------------------------------------------------------------------------
 
-    fn exec(&mut self, scene: &Scene, images: &ImageStore, pos: &mut usize, pb: &mut PassBuild, st: &mut State, stop: Stop) -> Result<(), Restart> {
+    fn exec(
+        &mut self,
+        scene: &Scene,
+        images: &ImageStore,
+        pos: &mut usize,
+        pb: &mut PassBuild,
+        st: &mut State,
+        stop: Stop,
+    ) -> Result<(), Restart> {
         let xf_base = st.xf.len();
         let clip_base = st.clips.len();
         while *pos < scene.ops.len() {
             let op = scene.ops[*pos];
             *pos += 1;
             match op {
-                Op::Rect { rect, paint } => self.prim_rrect(pb, st, images, rect, 0.0, &scene.paints[paint as usize])?,
-                Op::RoundRect { rect, radius, paint } => self.prim_rrect(pb, st, images, rect, radius, &scene.paints[paint as usize])?,
-                Op::Ellipse { center, rx, ry, paint } => {
+                Op::Rect { rect, paint } => {
+                    self.prim_rrect(pb, st, images, rect, 0.0, &scene.paints[paint as usize])?
+                }
+                Op::RoundRect {
+                    rect,
+                    radius,
+                    paint,
+                } => {
+                    self.prim_rrect(pb, st, images, rect, radius, &scene.paints[paint as usize])?
+                }
+                Op::Ellipse {
+                    center,
+                    rx,
+                    ry,
+                    paint,
+                } => {
                     let xf = st.cur();
                     let aa = 1.5 / xf.mean_scale().max(1e-6);
-                    let Some(mut inst) = Self::shape_instance(KIND_ELLIPSE, &xf, [center.x, center.y, rx, ry], [0.0; 4]) else { continue };
-                    let dev = xf.map_rect(&Rect::new(center.x - rx, center.y - ry, rx * 2.0, ry * 2.0).inflate(aa));
-                    let Some(tex) = self.apply_paint(images, &scene.paints[paint as usize], &xf, &mut inst)? else { continue };
+                    let Some(mut inst) = Self::shape_instance(
+                        KIND_ELLIPSE,
+                        &xf,
+                        [center.x, center.y, rx, ry],
+                        [0.0; 4],
+                    ) else {
+                        continue;
+                    };
+                    let dev = xf.map_rect(
+                        &Rect::new(center.x - rx, center.y - ry, rx * 2.0, ry * 2.0).inflate(aa),
+                    );
+                    let Some(tex) =
+                        self.apply_paint(images, &scene.paints[paint as usize], &xf, &mut inst)?
+                    else {
+                        continue;
+                    };
                     self.emit(pb, st, inst, tex, dev);
                 }
-                Op::Line { a, b, width, cap, paint } => {
-                    self.prim_segment(pb, st, images, a, b, width, cap, cap, &scene.paints[paint as usize])?;
+                Op::Line {
+                    a,
+                    b,
+                    width,
+                    cap,
+                    paint,
+                } => {
+                    self.prim_segment(
+                        pb,
+                        st,
+                        images,
+                        a,
+                        b,
+                        width,
+                        cap,
+                        cap,
+                        &scene.paints[paint as usize],
+                    )?;
                 }
-                Op::Polyline { p0, p1, width, cap, paint } => {
+                Op::Polyline {
+                    p0,
+                    p1,
+                    width,
+                    cap,
+                    paint,
+                } => {
                     let pts = &scene.pts[p0 as usize..p1 as usize];
                     let n = pts.len();
                     let paint = &scene.paints[paint as usize];
                     for i in 0..n - 1 {
                         let c0 = if i == 0 { cap } else { Cap::Butt };
                         let c1 = if i + 2 == n { cap } else { Cap::Butt };
-                        self.prim_segment(pb, st, images, pts[i], pts[i + 1], width, c0, c1, paint)?;
+                        self.prim_segment(
+                            pb,
+                            st,
+                            images,
+                            pts[i],
+                            pts[i + 1],
+                            width,
+                            c0,
+                            c1,
+                            paint,
+                        )?;
                     }
                     // round joins
                     for p in &pts[1..n - 1] {
                         let xf = st.cur();
                         let hw = width * 0.5;
                         let aa = 1.5 / xf.mean_scale().max(1e-6);
-                        let Some(mut inst) = Self::shape_instance(KIND_ELLIPSE, &xf, [p.x, p.y, hw, hw], [0.0; 4]) else { continue };
-                        let dev = xf.map_rect(&Rect::new(p.x - hw, p.y - hw, width, width).inflate(aa));
-                        let Some(tex) = self.apply_paint(images, paint, &xf, &mut inst)? else { continue };
+                        let Some(mut inst) =
+                            Self::shape_instance(KIND_ELLIPSE, &xf, [p.x, p.y, hw, hw], [0.0; 4])
+                        else {
+                            continue;
+                        };
+                        let dev =
+                            xf.map_rect(&Rect::new(p.x - hw, p.y - hw, width, width).inflate(aa));
+                        let Some(tex) = self.apply_paint(images, paint, &xf, &mut inst)? else {
+                            continue;
+                        };
                         self.emit(pb, st, inst, tex, dev);
                     }
                 }
-                Op::FillUnder { p0, p1, baseline, paint } => {
+                Op::FillUnder {
+                    p0,
+                    p1,
+                    baseline,
+                    paint,
+                } => {
                     let pts = &scene.pts[p0 as usize..p1 as usize];
                     let paint = &scene.paints[paint as usize];
                     let xf = st.cur();
@@ -604,26 +936,70 @@ impl Planner {
                         }
                         // Bit 0: the left edge is the shape's (smoothed); bit 1: the right one.
                         let edges = (i == 0) as u32 as f32 + 2.0 * ((i + 2 == n) as u32 as f32);
-                        let Some(mut inst) = Self::shape_instance(KIND_UNDER, &xf, [a.x, a.y, b.x, b.y], [baseline, edges, 0.0, 0.0]) else { continue };
-                        let local = Rect::from_ltrb(a.x - aa, a.y.min(b.y).min(baseline) - aa, b.x + aa, a.y.max(b.y).max(baseline) + aa);
+                        let Some(mut inst) = Self::shape_instance(
+                            KIND_UNDER,
+                            &xf,
+                            [a.x, a.y, b.x, b.y],
+                            [baseline, edges, 0.0, 0.0],
+                        ) else {
+                            continue;
+                        };
+                        let local = Rect::from_ltrb(
+                            a.x - aa,
+                            a.y.min(b.y).min(baseline) - aa,
+                            b.x + aa,
+                            a.y.max(b.y).max(baseline) + aa,
+                        );
                         let dev = xf.map_rect(&local);
-                        let Some(tex) = self.apply_paint(images, paint, &xf, &mut inst)? else { continue };
+                        let Some(tex) = self.apply_paint(images, paint, &xf, &mut inst)? else {
+                            continue;
+                        };
                         self.emit(pb, st, inst, tex, dev);
                     }
                 }
                 Op::FillPath { path, rule, paint } => {
                     let xf = st.cur();
-                    let shape = Shape::new(&xf, 1, path.hash, rule as u64, (rule as u64) | ((st.size.0 as u64) << 8) | ((st.size.1 as u64) << 32));
+                    let shape = Shape::new(
+                        &xf,
+                        1,
+                        path.hash,
+                        rule as u64,
+                        (rule as u64) | ((st.size.0 as u64) << 8) | ((st.size.1 as u64) << 32),
+                    );
                     if self.atlas.get(&shape.free).is_none() {
-                        flatten_raw(&scene.verbs[path.v0 as usize..path.v1 as usize], &scene.pts[path.p0 as usize..path.p1 as usize], &shape.xf, TOL, &mut self.flat);
+                        flatten_raw(
+                            &scene.verbs[path.v0 as usize..path.v1 as usize],
+                            &scene.pts[path.p0 as usize..path.p1 as usize],
+                            &shape.xf,
+                            TOL,
+                            &mut self.flat,
+                        );
                     }
-                    self.fill_flat_op(pb, st, images, &shape, rule, &scene.paints[paint as usize], &xf)?;
+                    self.fill_flat_op(
+                        pb,
+                        st,
+                        images,
+                        &shape,
+                        rule,
+                        &scene.paints[paint as usize],
+                        &xf,
+                    )?;
                 }
-                Op::StrokePath { path, stroke, paint } => {
+                Op::StrokePath {
+                    path,
+                    stroke,
+                    paint,
+                } => {
                     let xf = st.cur();
                     let stroke = scene.strokes[stroke as usize];
                     let sh = stroke_hash(&stroke);
-                    let shape = Shape::new(&xf, 2, path.hash, sh, sh ^ ((st.size.0 as u64) << 20) ^ ((st.size.1 as u64) << 40));
+                    let shape = Shape::new(
+                        &xf,
+                        2,
+                        path.hash,
+                        sh,
+                        sh ^ ((st.size.0 as u64) << 20) ^ ((st.size.1 as u64) << 40),
+                    );
                     if self.atlas.get(&shape.free).is_none() {
                         let tol_local = TOL / xf.max_scale().max(1e-6);
                         flatten_raw(
@@ -637,29 +1013,75 @@ impl Planner {
                             std::mem::swap(&mut self.flat2, &mut self.flat3);
                             dash_flat(&self.flat3, &d, &mut self.flat2);
                         }
-                        stroke_polys_with(&self.flat2, &stroke, &shape.xf, tol_local, &mut self.flat, &mut self.stroke_scratch);
+                        stroke_polys_with(
+                            &self.flat2,
+                            &stroke,
+                            &shape.xf,
+                            tol_local,
+                            &mut self.flat,
+                            &mut self.stroke_scratch,
+                        );
                     }
-                    self.fill_flat_op(pb, st, images, &shape, FillRule::NonZero, &scene.paints[paint as usize], &xf)?;
+                    self.fill_flat_op(
+                        pb,
+                        st,
+                        images,
+                        &shape,
+                        FillRule::NonZero,
+                        &scene.paints[paint as usize],
+                        &xf,
+                    )?;
                 }
-                Op::BackdropBlur { rect, radius, blur } => self.prim_backdrop(pb, st, rect, radius, blur),
-                Op::Shadow { rect, radius, style } => {
+                Op::BackdropBlur { rect, radius, blur } => {
+                    self.prim_backdrop(pb, st, rect, radius, blur)
+                }
+                Op::Shadow {
+                    rect,
+                    radius,
+                    style,
+                } => {
                     let xf = st.cur();
                     let sigma = style.blur * 0.5;
                     let shifted = rect.translate(style.offset);
                     let reach = 3.0 * sigma.max(0.0) + 1.5 / xf.mean_scale().max(1e-6);
-                    let Some(mut inst) = Self::shape_instance(KIND_SHADOW, &xf, [shifted.x, shifted.y, shifted.w, shifted.h], [radius, sigma, 0.0, 0.0]) else { continue };
+                    let Some(mut inst) = Self::shape_instance(
+                        KIND_SHADOW,
+                        &xf,
+                        [shifted.x, shifted.y, shifted.w, shifted.h],
+                        [radius, sigma, 0.0, 0.0],
+                    ) else {
+                        continue;
+                    };
                     inst.paint = [PAINT_SOLID, 0.0, 0.0, 0.0];
                     inst.color = [style.color.r, style.color.g, style.color.b, style.color.a];
                     let dev = xf.map_rect(&shifted.inflate(reach));
                     self.emit(pb, st, inst, TexRef::None, dev);
                 }
-                Op::Image { image, dst, sampling } => {
-                    let Some(img) = images.get(image) else { continue };
-                    let t = Affine::scale(dst.w / img.width as f32, dst.h / img.height as f32).then(&Affine::translate(dst.x, dst.y));
-                    let paint = Paint::Image { image, transform: t, sampling };
+                Op::Image {
+                    image,
+                    dst,
+                    sampling,
+                } => {
+                    let Some(img) = images.get(image) else {
+                        continue;
+                    };
+                    let t = Affine::scale(dst.w / img.width as f32, dst.h / img.height as f32)
+                        .then(&Affine::translate(dst.x, dst.y));
+                    let paint = Paint::Image {
+                        image,
+                        transform: t,
+                        sampling,
+                    };
                     self.prim_rrect(pb, st, images, dst, 0.0, &paint)?;
                 }
-                Op::Glyphs { run, paint } => self.prim_glyphs(pb, st, images, scene, run as usize, &scene.paints[paint as usize])?,
+                Op::Glyphs { run, paint } => self.prim_glyphs(
+                    pb,
+                    st,
+                    images,
+                    scene,
+                    run as usize,
+                    &scene.paints[paint as usize],
+                )?,
                 Op::PushClipRect(r) => {
                     let xf = st.cur();
                     if xf.is_scale_translate() {
@@ -674,7 +1096,9 @@ impl Planner {
                 }
                 Op::PushClipRoundRect { rect, radius } => {
                     let xf = st.cur();
-                    let uniform = xf.is_scale_translate() && (xf.0[0] - xf.0[3]).abs() < 1e-4 * xf.0[0].abs().max(1.0) && xf.0[0] > 0.0;
+                    let uniform = xf.is_scale_translate()
+                        && (xf.0[0] - xf.0[3]).abs() < 1e-4 * xf.0[0].abs().max(1.0)
+                        && xf.0[0] > 0.0;
                     if uniform {
                         let dr = xf.map_rect(&rect);
                         st.clips.push(st.clip);
@@ -685,7 +1109,8 @@ impl Planner {
                             st.clip.rect = st.clip.rect.intersect(&o);
                         }
                         st.clip.rect = st.clip.rect.intersect(&b);
-                        st.clip.round = Some(([dr.x, dr.y, dr.right(), dr.bottom()], radius * xf.0[0]));
+                        st.clip.round =
+                            Some(([dr.x, dr.y, dr.right(), dr.bottom()], radius * xf.0[0]));
                     } else {
                         self.path.clear();
                         self.path.round_rect(rect, radius);
@@ -694,8 +1119,12 @@ impl Planner {
                 }
                 Op::PushClipPath { path, rule } => {
                     self.path.clear();
-                    self.path.verbs.extend_from_slice(&scene.verbs[path.v0 as usize..path.v1 as usize]);
-                    self.path.pts.extend_from_slice(&scene.pts[path.p0 as usize..path.p1 as usize]);
+                    self.path
+                        .verbs
+                        .extend_from_slice(&scene.verbs[path.v0 as usize..path.v1 as usize]);
+                    self.path
+                        .pts
+                        .extend_from_slice(&scene.pts[path.p0 as usize..path.p1 as usize]);
                     self.path_clip_group(scene, images, pos, pb, st, rule, 5, path.hash)?;
                 }
                 Op::PopClip => {
@@ -722,7 +1151,10 @@ impl Planner {
                     let mut group = self.new_pass(Target::Transient(slot), pb.size);
                     let saved = st.clip;
                     let saved_stack_len = st.clips.len();
-                    st.clip = ClipState { rect: IRect::new(0, 0, pb.size.0 as i32, pb.size.1 as i32), round: None };
+                    st.clip = ClipState {
+                        rect: IRect::new(0, 0, pb.size.0 as i32, pb.size.1 as i32),
+                        round: None,
+                    };
                     self.exec(scene, images, pos, &mut group, st, Stop::Opacity)?;
                     st.clips.truncate(saved_stack_len);
                     st.clip = saved;
@@ -743,30 +1175,64 @@ impl Planner {
                         return Ok(());
                     }
                 }
-                Op::Layer(idx) => self.prim_layer(pb, st, images, scene, &scene.layers[idx as usize])?,
+                Op::Layer(idx) => {
+                    self.prim_layer(pb, st, images, scene, &scene.layers[idx as usize])?
+                }
             }
         }
         Ok(())
     }
 
-    fn prim_rrect(&mut self, pb: &mut PassBuild, st: &State, images: &ImageStore, rect: Rect, radius: f32, paint: &Paint) -> Result<(), Restart> {
+    fn prim_rrect(
+        &mut self,
+        pb: &mut PassBuild,
+        st: &State,
+        images: &ImageStore,
+        rect: Rect,
+        radius: f32,
+        paint: &Paint,
+    ) -> Result<(), Restart> {
         let xf = st.cur();
         let aa = 1.5 / xf.mean_scale().max(1e-6);
-        let Some(mut inst) = Self::shape_instance(KIND_RRECT, &xf, [rect.x, rect.y, rect.w, rect.h], [radius, 0.0, 0.0, 0.0]) else { return Ok(()) };
+        let Some(mut inst) = Self::shape_instance(
+            KIND_RRECT,
+            &xf,
+            [rect.x, rect.y, rect.w, rect.h],
+            [radius, 0.0, 0.0, 0.0],
+        ) else {
+            return Ok(());
+        };
         let dev = xf.map_rect(&rect.inflate(aa));
-        let Some(tex) = self.apply_paint(images, paint, &xf, &mut inst)? else { return Ok(()) };
+        let Some(tex) = self.apply_paint(images, paint, &xf, &mut inst)? else {
+            return Ok(());
+        };
         self.emit(pb, st, inst, tex, dev);
         Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn prim_segment(&mut self, pb: &mut PassBuild, st: &State, images: &ImageStore, a: Point, b: Point, width: f32, cap0: Cap, cap1: Cap, paint: &Paint) -> Result<(), Restart> {
+    fn prim_segment(
+        &mut self,
+        pb: &mut PassBuild,
+        st: &State,
+        images: &ImageStore,
+        a: Point,
+        b: Point,
+        width: f32,
+        cap0: Cap,
+        cap1: Cap,
+        paint: &Paint,
+    ) -> Result<(), Restart> {
         let d = b - a;
         let len = d.length();
         if len < 1e-6 && cap0 == Cap::Butt {
             return Ok(());
         }
-        let dir = if len > 1e-6 { d * (1.0 / len) } else { Point::new(1.0, 0.0) };
+        let dir = if len > 1e-6 {
+            d * (1.0 / len)
+        } else {
+            Point::new(1.0, 0.0)
+        };
         let hw = width * 0.5;
         let mid = a.lerp(b, 0.5);
         let xf = st.cur();
@@ -775,36 +1241,75 @@ impl Planner {
             Cap::Round => 1.0,
             Cap::Square => 2.0,
         };
-        let Some(mut inst) = Self::shape_instance(KIND_LINE, &xf, [mid.x, mid.y, len * 0.5, hw], [dir.x, dir.y, capf(cap0), capf(cap1)]) else { return Ok(()) };
+        let Some(mut inst) = Self::shape_instance(
+            KIND_LINE,
+            &xf,
+            [mid.x, mid.y, len * 0.5, hw],
+            [dir.x, dir.y, capf(cap0), capf(cap1)],
+        ) else {
+            return Ok(());
+        };
         let aa = 1.5 / xf.mean_scale().max(1e-6);
         let ext = hw * 1.5 + aa;
-        let local = Rect::from_ltrb(a.x.min(b.x) - ext, a.y.min(b.y) - ext, a.x.max(b.x) + ext, a.y.max(b.y) + ext);
+        let local = Rect::from_ltrb(
+            a.x.min(b.x) - ext,
+            a.y.min(b.y) - ext,
+            a.x.max(b.x) + ext,
+            a.y.max(b.y) + ext,
+        );
         let dev = xf.map_rect(&local);
-        let Some(tex) = self.apply_paint(images, paint, &xf, &mut inst)? else { return Ok(()) };
+        let Some(tex) = self.apply_paint(images, paint, &xf, &mut inst)? else {
+            return Ok(());
+        };
         self.emit(pb, st, inst, tex, dev);
         Ok(())
     }
 
-    fn prim_glyphs(&mut self, pb: &mut PassBuild, st: &State, images: &ImageStore, scene: &Scene, run: usize, paint: &Paint) -> Result<(), Restart> {
+    fn prim_glyphs(
+        &mut self,
+        pb: &mut PassBuild,
+        st: &State,
+        images: &ImageStore,
+        scene: &Scene,
+        run: usize,
+        paint: &Paint,
+    ) -> Result<(), Restart> {
         let r = &scene.runs[run];
         let xf = st.cur();
-        let upright = xf.is_scale_translate() && xf.0[0] > 0.0 && xf.0[3] > 0.0 && (xf.0[0] - xf.0[3]).abs() < 1e-4;
+        let upright = xf.is_scale_translate()
+            && xf.0[0] > 0.0
+            && xf.0[3] > 0.0
+            && (xf.0[0] - xf.0[3]).abs() < 1e-4;
         let mut template = Instance::default();
         template.inv0 = [1.0, 0.0, 0.0, 1.0];
         template.inv1 = [0.0, 0.0, 1.0, KIND_MASK];
-        let Some(tex) = self.apply_paint(images, paint, &xf, &mut template)? else { return Ok(()) };
+        let Some(tex) = self.apply_paint(images, paint, &xf, &mut template)? else {
+            return Ok(());
+        };
         for g in &scene.glyphs[r.g0 as usize..r.g1 as usize] {
             if upright {
                 let dev = xf.apply(Point::new(g.x, g.y));
                 let size_px = r.size * xf.0[0];
                 let (ix, iy, sub) = glyph::place(dev);
-                let key = GlyphKey { font: r.font.uid(), glyph: g.glyph, size: glyph::quantize_size(size_px), sub };
+                let key = GlyphKey {
+                    font: r.font.uid(),
+                    glyph: g.glyph,
+                    size: glyph::quantize_size(size_px),
+                    sub,
+                };
                 let mkey = MaskKey::glyph(key.font, key.glyph, key.size, key.sub);
                 let entry = match self.atlas.get(&mkey) {
                     Some(e) => e,
                     None => {
                         let face = r.font.face();
-                        let mask = glyph::rasterize(&r.font, &face, &key, &mut self.rast, &mut self.path, &mut self.flat);
+                        let mask = glyph::rasterize(
+                            &r.font,
+                            &face,
+                            &key,
+                            &mut self.rast,
+                            &mut self.path,
+                            &mut self.flat,
+                        );
                         match self.insert_mask(mkey, &mask, mask.x, mask.y)? {
                             Some(e) => e,
                             None => continue,
@@ -824,7 +1329,13 @@ impl Planner {
             } else {
                 let gx = Affine::translate(g.x, g.y).then(&xf);
                 let gid = (g.glyph as u64) << 32;
-                let shape = Shape::new(&gx, 3, r.font.uid(), gid | r.size.to_bits() as u64, gid | r.size.to_bits() as u64 ^ ((st.size.0 as u64) << 48));
+                let shape = Shape::new(
+                    &gx,
+                    3,
+                    r.font.uid(),
+                    gid | r.size.to_bits() as u64,
+                    gid | r.size.to_bits() as u64 ^ ((st.size.0 as u64) << 48),
+                );
                 if self.atlas.get(&shape.free).is_none() {
                     let face = r.font.face();
                     self.path.clear();
@@ -833,11 +1344,14 @@ impl Planner {
                     }
                     self.path.flatten(&shape.xf, TOL, &mut self.flat);
                 }
-                let Some(entry) = self.mask_for_flat(&shape, FillRule::NonZero, st.size)? else { continue };
+                let Some(entry) = self.mask_for_flat(&shape, FillRule::NonZero, st.size)? else {
+                    continue;
+                };
                 if entry.w == 0 {
                     continue;
                 }
-                let (mut inst, devr) = Self::mask_instance(&entry, entry.mx + shape.off.0, entry.my + shape.off.1);
+                let (mut inst, devr) =
+                    Self::mask_instance(&entry, entry.mx + shape.off.0, entry.my + shape.off.1);
                 inst.paint = template.paint;
                 inst.color = template.color;
                 inst.pinv0 = template.pinv0;
@@ -852,15 +1366,33 @@ impl Planner {
     /// Everything until the matching `PopClip` is drawn into a texture, then composited through
     /// the clip path's coverage mask. The path to clip with is in `self.path` (local space).
     #[allow(clippy::too_many_arguments)]
-    fn path_clip_group(&mut self, scene: &Scene, images: &ImageStore, pos: &mut usize, pb: &mut PassBuild, st: &mut State, rule: FillRule, kind: u8, hash: u64) -> Result<(), Restart> {
+    fn path_clip_group(
+        &mut self,
+        scene: &Scene,
+        images: &ImageStore,
+        pos: &mut usize,
+        pb: &mut PassBuild,
+        st: &mut State,
+        rule: FillRule,
+        kind: u8,
+        hash: u64,
+    ) -> Result<(), Restart> {
         let xf = st.cur();
         let mut h = hash;
         if kind != 5 {
             for p in &self.path.pts {
-                h = h.wrapping_mul(0x0000_0100_0000_01b3) ^ p.x.to_bits() as u64 ^ ((p.y.to_bits() as u64) << 21);
+                h = h.wrapping_mul(0x0000_0100_0000_01b3)
+                    ^ p.x.to_bits() as u64
+                    ^ ((p.y.to_bits() as u64) << 21);
             }
         }
-        let shape = Shape::new(&xf, 8 + kind, h, rule as u64, (rule as u64) | ((st.size.0 as u64) << 8) | ((st.size.1 as u64) << 32));
+        let shape = Shape::new(
+            &xf,
+            8 + kind,
+            h,
+            rule as u64,
+            (rule as u64) | ((st.size.0 as u64) << 8) | ((st.size.1 as u64) << 32),
+        );
         if self.atlas.get(&shape.free).is_none() {
             let path = std::mem::take(&mut self.path);
             path.flatten(&shape.xf, TOL, &mut self.flat);
@@ -872,7 +1404,10 @@ impl Planner {
         let mut group = self.new_pass(Target::Transient(slot), pb.size);
         let saved = st.clip;
         let saved_len = st.clips.len();
-        st.clip = ClipState { rect: IRect::new(0, 0, pb.size.0 as i32, pb.size.1 as i32), round: None };
+        st.clip = ClipState {
+            rect: IRect::new(0, 0, pb.size.0 as i32, pb.size.1 as i32),
+            round: None,
+        };
         let xf_len = st.xf.len();
         self.exec(scene, images, pos, &mut group, st, Stop::Clip)?;
         st.xf.truncate(xf_len);
@@ -883,7 +1418,8 @@ impl Planner {
         if entry.w == 0 {
             return Ok(());
         }
-        let (mut inst, dev) = Self::mask_instance(&entry, entry.mx + shape.off.0, entry.my + shape.off.1);
+        let (mut inst, dev) =
+            Self::mask_instance(&entry, entry.mx + shape.off.0, entry.my + shape.off.1);
         inst.paint = [PAINT_IMAGE, 0.0, 1.0, 0.0];
         inst.pinv0 = [1.0, 0.0, 0.0, 1.0];
         inst.pinv1 = [0.0, 0.0, pb.size.0 as f32, pb.size.1 as f32];
@@ -896,7 +1432,14 @@ impl Planner {
     /// drawn back unchanged; the part under the rectangle is blurred along x into B and along y
     /// into C (both at a reduced resolution when the blur is large) and C is drawn over it with
     /// the rectangle's coverage.
-    fn prim_backdrop(&mut self, pb: &mut PassBuild, st: &State, rect: Rect, radius: f32, blur: f32) {
+    fn prim_backdrop(
+        &mut self,
+        pb: &mut PassBuild,
+        st: &State,
+        rect: Rect,
+        radius: f32,
+        blur: f32,
+    ) {
         let xf = st.cur();
         let sigma = blur * 0.5 * xf.mean_scale();
         if sigma.is_nan() || sigma <= 0.05 || pb.instances.is_empty() {
@@ -905,7 +1448,9 @@ impl Planner {
         let size = pb.size;
         let (fw, fh) = (size.0 as f32, size.1 as f32);
         let aa = 1.5 / xf.mean_scale().max(1e-6);
-        let dev = xf.map_rect(&rect.inflate(aa)).intersect(&Rect::new(0.0, 0.0, fw, fh));
+        let dev = xf
+            .map_rect(&rect.inflate(aa))
+            .intersect(&Rect::new(0.0, 0.0, fw, fh));
         if !(dev.w > 0.0 && dev.h > 0.0) {
             return;
         }
@@ -932,8 +1477,16 @@ impl Planner {
         let margin = 2.0 * df + 2.0;
         let reach = (3.0 * sigma).ceil() + 2.0 * df;
         let rc = dev.inflate(margin).intersect(&Rect::new(0.0, 0.0, fw, fh));
-        let rb = Rect::new(rc.x, rc.y - reach, rc.w, rc.h + 2.0 * reach).intersect(&Rect::new(0.0, 0.0, fw, fh));
-        let blur_pass = |planner: &mut Planner, slot: u32, out: (u32, u32), bbox: [f32; 4], pscale: (f32, f32), src: (u32, u32), dir: (f32, f32), from: u32| {
+        let rb = Rect::new(rc.x, rc.y - reach, rc.w, rc.h + 2.0 * reach)
+            .intersect(&Rect::new(0.0, 0.0, fw, fh));
+        let blur_pass = |planner: &mut Planner,
+                         slot: u32,
+                         out: (u32, u32),
+                         bbox: [f32; 4],
+                         pscale: (f32, f32),
+                         src: (u32, u32),
+                         dir: (f32, f32),
+                         from: u32| {
             let mut inst = Instance::default();
             inst.bbox = bbox;
             inst.inv0 = [1.0, 0.0, 0.0, 1.0];
@@ -949,12 +1502,32 @@ impl Planner {
             p.push(inst, TexRef::Transient(from));
             planner.passes.push(p);
         };
-        let span = |lo: f32, hi: f32, k: f32, max: u32| [(lo / k).floor().max(0.0), (hi / k).ceil().min(max as f32)];
+        let span = |lo: f32, hi: f32, k: f32, max: u32| {
+            [(lo / k).floor().max(0.0), (hi / k).ceil().min(max as f32)]
+        };
         let [bx0, bx1] = span(rb.x, rb.right(), df, bw);
-        blur_pass(self, b, (bw, size.1), [bx0, rb.y.floor(), bx1, rb.bottom().ceil()], (df, 1.0), size, (1.0, 0.0), a);
+        blur_pass(
+            self,
+            b,
+            (bw, size.1),
+            [bx0, rb.y.floor(), bx1, rb.bottom().ceil()],
+            (df, 1.0),
+            size,
+            (1.0, 0.0),
+            a,
+        );
         let [cx0, cx1] = span(rc.x, rc.right(), df, bw);
         let [cy0, cy1] = span(rc.y, rc.bottom(), df, bh);
-        blur_pass(self, c, (bw, bh), [cx0, cy0, cx1, cy1], (1.0, df), (bw, size.1), (0.0, 1.0), b);
+        blur_pass(
+            self,
+            c,
+            (bw, bh),
+            [cx0, cy0, cx1, cy1],
+            (1.0, df),
+            (bw, size.1),
+            (0.0, 1.0),
+            b,
+        );
 
         // A back, unchanged (not clipped: it is what was drawn)
         let mut back = Instance::default();
@@ -970,7 +1543,14 @@ impl Planner {
         pb.push(back, TexRef::Transient(a));
 
         // C over it, inside the rounded rectangle and the clip
-        let Some(mut inst) = Self::shape_instance(KIND_RRECT, &xf, [rect.x, rect.y, rect.w, rect.h], [radius, 0.0, 0.0, 0.0]) else { return };
+        let Some(mut inst) = Self::shape_instance(
+            KIND_RRECT,
+            &xf,
+            [rect.x, rect.y, rect.w, rect.h],
+            [radius, 0.0, 0.0, 0.0],
+        ) else {
+            return;
+        };
         inst.paint = [PAINT_IMAGE, 0.0, 0.0, 0.0];
         inst.pinv0 = [1.0 / df, 0.0, 0.0, 1.0 / df];
         inst.pinv1 = [0.0, 0.0, bw as f32, bh as f32];
@@ -978,12 +1558,20 @@ impl Planner {
         self.emit(pb, st, inst, TexRef::Transient(c), dev);
     }
 
-    fn prim_layer(&mut self, pb: &mut PassBuild, st: &mut State, images: &ImageStore, scene: &Scene, entry: &LayerEntry) -> Result<(), Restart> {
+    fn prim_layer(
+        &mut self,
+        pb: &mut PassBuild,
+        st: &mut State,
+        images: &ImageStore,
+        scene: &Scene,
+        entry: &LayerEntry,
+    ) -> Result<(), Restart> {
         // scale of the layer texture: the transform it is placed with (see `layer_scale`)
         // The texture must fit the device's largest texture. A smaller one is stretched back over
         // the layer (`pinv` below uses the same scale), so the layer is blurred, not dropped.
         let longest = entry.size.0.max(entry.size.1).max(1.0);
-        let scale = crate::scene::layer_scale(&st.cur(), st.xf[0].0[0], entry.size).min(self.max_dim as f32 / longest);
+        let scale = crate::scene::layer_scale(&st.cur(), st.xf[0].0[0], entry.size)
+            .min(self.max_dim as f32 / longest);
         let pw = (entry.size.0 * scale).ceil().max(1.0) as u32;
         let ph = (entry.size.1 * scale).ceil().max(1.0) as u32;
         let sbits = scale.to_bits();
@@ -991,14 +1579,24 @@ impl Planner {
         let fresh = match slot {
             Some(i) => {
                 let l = &self.layers[i];
-                l.version != entry.version || l.size != entry.size || l.scale_bits != sbits || l.px != (pw, ph)
+                l.version != entry.version
+                    || l.size != entry.size
+                    || l.scale_bits != sbits
+                    || l.px != (pw, ph)
             }
             None => true,
         };
         let idx = match slot {
             Some(i) => i,
             None => {
-                self.layers.push(LayerSlot { id: entry.id.0, version: 0, size: (-1.0, -1.0), scale_bits: 0, px: (0, 0), used: false });
+                self.layers.push(LayerSlot {
+                    id: entry.id.0,
+                    version: 0,
+                    size: (-1.0, -1.0),
+                    scale_bits: 0,
+                    px: (0, 0),
+                    used: false,
+                });
                 self.layers.len() - 1
             }
         };
@@ -1006,13 +1604,23 @@ impl Planner {
         if fresh {
             let mut lst = State {
                 xf: vec![Affine::scale(scale, scale)],
-                clip: ClipState { rect: IRect::new(0, 0, pw as i32, ph as i32), round: None },
+                clip: ClipState {
+                    rect: IRect::new(0, 0, pw as i32, ph as i32),
+                    round: None,
+                },
                 clips: Vec::new(),
                 size: (pw, ph),
             };
             let mut lpb = self.new_pass(Target::Layer(entry.id.0), (pw, ph));
             let mut pos = 0usize;
-            self.exec(&entry.scene, images, &mut pos, &mut lpb, &mut lst, Stop::Never)?;
+            self.exec(
+                &entry.scene,
+                images,
+                &mut pos,
+                &mut lpb,
+                &mut lst,
+                Stop::Never,
+            )?;
             self.passes.push(lpb);
             let l = &mut self.layers[idx];
             l.version = entry.version;
@@ -1022,10 +1630,19 @@ impl Planner {
         }
         let _ = scene;
         let xf = st.cur();
-        let Some(inv) = xf.invert() else { return Ok(()) };
+        let Some(inv) = xf.invert() else {
+            return Ok(());
+        };
         let r = Rect::new(0.0, 0.0, entry.size.0, entry.size.1);
         let aa = 1.5 / xf.mean_scale().max(1e-6);
-        let Some(mut inst) = Self::shape_instance(KIND_RRECT, &xf, [0.0, 0.0, entry.size.0, entry.size.1], [0.0; 4]) else { return Ok(()) };
+        let Some(mut inst) = Self::shape_instance(
+            KIND_RRECT,
+            &xf,
+            [0.0, 0.0, entry.size.0, entry.size.1],
+            [0.0; 4],
+        ) else {
+            return Ok(());
+        };
         let pinv = inv.then(&Affine::scale(scale, scale));
         inst.paint = [PAINT_IMAGE, 0.0, 0.0, 0.0];
         inst.pinv0 = [pinv.0[0], pinv.0[1], pinv.0[2], pinv.0[3]];

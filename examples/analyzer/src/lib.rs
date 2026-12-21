@@ -100,7 +100,9 @@ impl Worker for SpectrumWorker {
             tap: ctx.tap("wave"),
             fft,
             // Hann window
-            window: (0..N).map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / N as f32).cos()).collect(),
+            window: (0..N)
+                .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / N as f32).cos())
+                .collect(),
             history: vec![0.0; N],
             chunk: vec![0.0; N],
             frame: vec![0.0; N],
@@ -111,7 +113,11 @@ impl Worker for SpectrumWorker {
         }
     }
 
-    fn params_changed(&mut self, ctx: &mut WorkerContext<'_, Analyzer>, changed: &ChangedParams<'_>) {
+    fn params_changed(
+        &mut self,
+        ctx: &mut WorkerContext<'_, Analyzer>,
+        changed: &ChangedParams<'_>,
+    ) {
         if changed.contains(&ctx.params().floor) {
             self.floor = ctx.params().floor.value();
         }
@@ -161,7 +167,8 @@ mod tests {
     /// The worker pool is process-wide: the tests that count its workers take turns.
     fn serial() -> std::sync::MutexGuard<'static, ()> {
         static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        TURN.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Feeds `blocks` blocks of a sine (frequency `hz`, amplitude 1) through the plugin.
@@ -193,10 +200,20 @@ mod tests {
         h.set_editor_open(true);
         let spectrum = settle(&mut h, 1000.0);
         assert_eq!(spectrum.len(), 2048);
-        let (peak, level) = spectrum.iter().copied().enumerate().fold((0, f32::MIN), |m, (i, v)| if v > m.1 { (i, v) } else { m });
+        let (peak, level) = spectrum
+            .iter()
+            .copied()
+            .enumerate()
+            .fold((0, f32::MIN), |m, (i, v)| if v > m.1 { (i, v) } else { m });
         let expect = (1000.0 * N as f64 / RATE).round() as usize; // bin 85
-        assert!(peak.abs_diff(expect) <= 1, "peak at bin {peak}, expected {expect}");
-        assert!(level > -3.0 && level <= 0.5, "a full-scale sine is about 0 dB: {level}");
+        assert!(
+            peak.abs_diff(expect) <= 1,
+            "peak at bin {peak}, expected {expect}"
+        );
+        assert!(
+            level > -3.0 && level <= 0.5,
+            "a full-scale sine is about 0 dB: {level}"
+        );
         // far from the peak the spectrum is down at the floor of the window's leakage
         assert!(spectrum[1500] < -60.0, "{}", spectrum[1500]);
     }
@@ -209,9 +226,15 @@ mod tests {
         feed(&mut h, 1000.0, 20, &mut phase);
         h.run_workers();
         feed(&mut h, 1000.0, 2, &mut phase);
-        assert!(h.stream("spectrum").is_empty(), "the stream drops writes while no editor is open");
+        assert!(
+            h.stream("spectrum").is_empty(),
+            "the stream drops writes while no editor is open"
+        );
         h.set_editor_open(true);
-        assert!(!settle(&mut h, 1000.0).is_empty(), "and fills after the editor opens");
+        assert!(
+            !settle(&mut h, 1000.0).is_empty(),
+            "and fills after the editor opens"
+        );
         h.set_editor_open(false);
         let mut l = vec![0.5f32; 256];
         let mut r = l.clone();
@@ -227,7 +250,10 @@ mod tests {
         h.set_param("floor", -50.0);
         let spectrum = settle(&mut h, 1000.0);
         let min = spectrum.iter().copied().fold(f32::MAX, f32::min);
-        assert_eq!(min, -50.0, "the worker clamps to the floor it was told about");
+        assert_eq!(
+            min, -50.0,
+            "the worker clamps to the floor it was told about"
+        );
     }
 
     #[test]
@@ -261,7 +287,10 @@ mod tests {
                 seen += 1;
             }
         }
-        assert!(seen >= 3, "the stream delivered spectra with signal ({seen})");
+        assert!(
+            seen >= 3,
+            "the stream delivered spectra with signal ({seen})"
+        );
     }
 
     #[test]

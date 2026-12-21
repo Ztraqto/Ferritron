@@ -30,19 +30,31 @@ pub struct Dash {
 impl Dash {
     /// `on` pixels drawn, `off` pixels skipped, repeated.
     pub fn new(on: f32, off: f32) -> Dash {
-        Dash { pattern: [on, off, 0.0, 0.0, 0.0, 0.0], len: 2, phase: 0.0 }
+        Dash {
+            pattern: [on, off, 0.0, 0.0, 0.0, 0.0],
+            len: 2,
+            phase: 0.0,
+        }
     }
     /// A longer pattern (`on, off, on, off, ...`); an odd count is repeated to make it even. Extra
     /// entries beyond 6 are ignored.
     pub fn from_pattern(p: &[f32]) -> Dash {
         let mut pattern = [0.0; 6];
         let mut len = 0usize;
-        let n = if p.len() % 2 == 1 && p.len() * 2 <= 6 { p.len() * 2 } else { p.len().min(6) & !1 };
+        let n = if p.len() % 2 == 1 && p.len() * 2 <= 6 {
+            p.len() * 2
+        } else {
+            p.len().min(6) & !1
+        };
         for i in 0..n {
             pattern[i] = p[i % p.len()];
             len += 1;
         }
-        Dash { pattern, len: len as u8, phase: 0.0 }
+        Dash {
+            pattern,
+            len: len as u8,
+            phase: 0.0,
+        }
     }
     pub fn with_phase(mut self, phase: f32) -> Dash {
         self.phase = phase;
@@ -67,7 +79,13 @@ pub struct Stroke {
 impl Stroke {
     /// A solid stroke of the given width: miter joins, butt caps.
     pub fn width(width: f32) -> Stroke {
-        Stroke { width, join: Join::Miter, cap: Cap::Butt, miter_limit: 4.0, dash: None }
+        Stroke {
+            width,
+            join: Join::Miter,
+            cap: Cap::Butt,
+            miter_limit: 4.0,
+            dash: None,
+        }
     }
     pub fn with_join(mut self, join: Join) -> Stroke {
         self.join = join;
@@ -187,7 +205,14 @@ pub(crate) struct StrokeScratch {
 }
 
 /// [`stroke_polys`] with the caller's buffers (see [`StrokeScratch`]).
-pub(crate) fn stroke_polys_with(local: &Flat, stroke: &Stroke, xf: &Affine, tol: f32, out: &mut Flat, scratch: &mut StrokeScratch) {
+pub(crate) fn stroke_polys_with(
+    local: &Flat,
+    stroke: &Stroke,
+    xf: &Affine,
+    tol: f32,
+    out: &mut Flat,
+    scratch: &mut StrokeScratch,
+) {
     out.clear();
     let hw = stroke.width * 0.5;
     if !(hw > 0.0) {
@@ -242,7 +267,15 @@ pub(crate) fn stroke_polys_with(local: &Flat, stroke: &Stroke, xf: &Affine, tol:
                     emit(poly.as_slice(), out);
                 }
                 Cap::Square => {
-                    emit(&[Point::new(p.x - hw, p.y - hw), Point::new(p.x + hw, p.y - hw), Point::new(p.x + hw, p.y + hw), Point::new(p.x - hw, p.y + hw)], out);
+                    emit(
+                        &[
+                            Point::new(p.x - hw, p.y - hw),
+                            Point::new(p.x + hw, p.y - hw),
+                            Point::new(p.x + hw, p.y + hw),
+                            Point::new(p.x - hw, p.y + hw),
+                        ],
+                        out,
+                    );
                 }
                 Cap::Butt => {}
             }
@@ -283,7 +316,11 @@ pub(crate) fn stroke_polys_with(local: &Flat, stroke: &Stroke, xf: &Affine, tol:
                 Join::Bevel => emit(&[v, a, b], out),
                 Join::Miter => {
                     let denom = 1.0 + dot;
-                    let ratio = if denom > 1e-6 { (2.0 / denom).sqrt() } else { f32::INFINITY };
+                    let ratio = if denom > 1e-6 {
+                        (2.0 / denom).sqrt()
+                    } else {
+                        f32::INFINITY
+                    };
                     if ratio <= stroke.miter_limit && denom > 1e-6 {
                         let tip = v + (n0 + n1) * (1.0 / denom);
                         emit(&[v, a, tip, b], out);
@@ -294,7 +331,11 @@ pub(crate) fn stroke_polys_with(local: &Flat, stroke: &Stroke, xf: &Affine, tol:
                 Join::Round => {
                     let a0 = n0.y.atan2(n0.x);
                     let sweep = n0.cross(n1).atan2(n0.dot(n1));
-                    let sweep = if cross.abs() < 1e-6 && dot < 0.0 { std::f32::consts::PI } else { sweep };
+                    let sweep = if cross.abs() < 1e-6 && dot < 0.0 {
+                        std::f32::consts::PI
+                    } else {
+                        sweep
+                    };
                     let steps = ((sweep.abs() / step).ceil() as usize).max(1);
                     poly.clear();
                     poly.push(v);
@@ -311,16 +352,27 @@ pub(crate) fn stroke_polys_with(local: &Flat, stroke: &Stroke, xf: &Affine, tol:
         // caps
         if !closed {
             for end in 0..2 {
-                let (p, d) = if end == 0 { (tmp[0], (tmp[1] - tmp[0]).normalized()) } else { (tmp[n - 1], (tmp[n - 1] - tmp[n - 2]).normalized()) };
+                let (p, d) = if end == 0 {
+                    (tmp[0], (tmp[1] - tmp[0]).normalized())
+                } else {
+                    (tmp[n - 1], (tmp[n - 1] - tmp[n - 2]).normalized())
+                };
                 let nn = d.perp() * hw;
                 // outward direction
                 let out_dir = if end == 0 { -d } else { d };
                 match stroke.cap {
                     Cap::Butt => {}
-                    Cap::Square => emit(&[p + nn, p + nn + out_dir * hw, p - nn + out_dir * hw, p - nn], out),
+                    Cap::Square => emit(
+                        &[p + nn, p + nn + out_dir * hw, p - nn + out_dir * hw, p - nn],
+                        out,
+                    ),
                     Cap::Round => {
                         let a0 = nn.y.atan2(nn.x);
-                        let sweep = if end == 0 { std::f32::consts::PI } else { -std::f32::consts::PI };
+                        let sweep = if end == 0 {
+                            std::f32::consts::PI
+                        } else {
+                            -std::f32::consts::PI
+                        };
                         let steps = ((sweep.abs() / step).ceil() as usize).max(2);
                         poly.clear();
                         for k in 0..=steps {
@@ -341,7 +393,14 @@ mod tests {
     use crate::path::SubPath;
 
     fn flat_line(a: Point, b: Point) -> Flat {
-        Flat { pts: vec![a, b], subs: vec![SubPath { start: 0, end: 2, closed: false }] }
+        Flat {
+            pts: vec![a, b],
+            subs: vec![SubPath {
+                start: 0,
+                end: 2,
+                closed: false,
+            }],
+        }
     }
 
     #[test]
@@ -362,7 +421,10 @@ mod tests {
         let mut out = Flat::new();
         dash_flat(&src, &Dash::new(2.0, 2.0).with_phase(1.0), &mut out);
         let first = out.sub_points(&out.subs[0]);
-        assert!((first[1].x - 1.0).abs() < 1e-5, "first dash is the last pixel of an on-span");
+        assert!(
+            (first[1].x - 1.0).abs() < 1e-5,
+            "first dash is the last pixel of an on-span"
+        );
     }
 
     #[test]
@@ -379,7 +441,13 @@ mod tests {
     fn square_caps_extend_by_half_width() {
         let src = flat_line(Point::new(0.0, 0.0), Point::new(10.0, 0.0));
         let mut out = Flat::new();
-        stroke_polys(&src, &Stroke::width(4.0).with_cap(Cap::Square), &Affine::IDENTITY, 0.1, &mut out);
+        stroke_polys(
+            &src,
+            &Stroke::width(4.0).with_cap(Cap::Square),
+            &Affine::IDENTITY,
+            0.1,
+            &mut out,
+        );
         let b = out.bounds();
         assert!((b.x + 2.0).abs() < 1e-5 && (b.w - 14.0).abs() < 1e-5);
     }

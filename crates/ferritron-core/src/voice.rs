@@ -29,7 +29,10 @@
 //! for e in ctx.voice_events() { self.mods.feed_voice(e); }
 //! ```
 
-use crate::{Context, ExpressionKind, MidiEvent, MidiKind, NoteEvent, NoteKind, ParamKind, ParamSet, VoiceEvent, VoiceEventKind};
+use crate::{
+    Context, ExpressionKind, MidiEvent, MidiKind, NoteEvent, NoteKind, ParamKind, ParamSet,
+    VoiceEvent, VoiceEventKind,
+};
 
 /// Voices tracked at once.
 pub const MAX_VOICES: usize = 64;
@@ -73,7 +76,16 @@ pub struct Expression {
     pub expression: f32,
 }
 
-const NEUTRAL: Expression = Expression { bend: 0.0, pressure: 0.0, slide: 0.0, tuning: 0.0, volume: 1.0, pan: 0.5, vibrato: 0.0, expression: 0.0 };
+const NEUTRAL: Expression = Expression {
+    bend: 0.0,
+    pressure: 0.0,
+    slide: 0.0,
+    tuning: 0.0,
+    volume: 1.0,
+    pan: 0.5,
+    vibrato: 0.0,
+    expression: 0.0,
+};
 
 impl Default for Expression {
     fn default() -> Self {
@@ -116,7 +128,10 @@ const EMPTY: Slot = Slot {
     note_id: -1,
     host_mods: [(0, 0.0); MAX_MODS_PER_VOICE],
     n_host: 0,
-    host_expr: HostExpr { values: [0.0; 7], set: 0 },
+    host_expr: HostExpr {
+        values: [0.0; 7],
+        set: 0,
+    },
 };
 
 /// Sets `(key, amount)` in a small table; false when it is full.
@@ -155,7 +170,12 @@ impl Default for VoiceMods {
 
 impl VoiceMods {
     pub fn new() -> VoiceMods {
-        VoiceMods { slots: [EMPTY; MAX_VOICES], channels: [NEUTRAL; 16], global: [(0, 0.0); MAX_MODS_PER_VOICE], n_global: 0 }
+        VoiceMods {
+            slots: [EMPTY; MAX_VOICES],
+            channels: [NEUTRAL; 16],
+            global: [(0, 0.0); MAX_MODS_PER_VOICE],
+            n_global: 0,
+        }
     }
 
     /// Forgets every voice and the channels' expression.
@@ -175,13 +195,25 @@ impl VoiceMods {
     /// slot, else a released one. Returns `false` when all [`MAX_VOICES`] are in use and held.
     pub fn note_on(&mut self, id: VoiceId) -> bool {
         if let Some(s) = self.slot_mut(id) {
-            *s = Slot { used: true, id, ..EMPTY };
+            *s = Slot {
+                used: true,
+                id,
+                ..EMPTY
+            };
             return true;
         }
-        let free = self.slots.iter().position(|s| !s.used).or_else(|| self.slots.iter().position(|s| s.released));
+        let free = self
+            .slots
+            .iter()
+            .position(|s| !s.used)
+            .or_else(|| self.slots.iter().position(|s| s.released));
         match free {
             Some(i) => {
-                self.slots[i] = Slot { used: true, id, ..EMPTY };
+                self.slots[i] = Slot {
+                    used: true,
+                    id,
+                    ..EMPTY
+                };
                 true
             }
             None => false,
@@ -220,7 +252,9 @@ impl VoiceMods {
     /// in plain units. Returns `false` if the voice is unknown or has no room for another
     /// parameter.
     pub fn set(&mut self, id: VoiceId, param_index: usize, amount: f64) -> bool {
-        let Some(s) = self.slot_mut(id) else { return false };
+        let Some(s) = self.slot_mut(id) else {
+            return false;
+        };
         put(&mut s.mods, &mut s.n_mods, param_index as u32, amount)
     }
 
@@ -229,7 +263,11 @@ impl VoiceMods {
     pub fn amount(&self, id: VoiceId, param_index: usize) -> f64 {
         let key = param_index as u32;
         let global = get(&self.global[..self.n_global as usize], key);
-        self.slot(id).map_or(global, |s| get(&s.mods[..s.n_mods as usize], key) + get(&s.host_mods[..s.n_host as usize], key) + global)
+        self.slot(id).map_or(global, |s| {
+            get(&s.mods[..s.n_mods as usize], key)
+                + get(&s.host_mods[..s.n_host as usize], key)
+                + global
+        })
     }
 
     /// The voice's expression: its channel's bend, slide and pressure, the note's own
@@ -302,7 +340,8 @@ impl VoiceMods {
                 // A note ID with no key or channel names one note: a voice without that ID is not it.
                 false
             } else {
-                (event.key < 0 || event.key as u8 == s.id.key) && (event.channel < 0 || event.channel as u8 == s.id.channel)
+                (event.key < 0 || event.key as u8 == s.id.key)
+                    && (event.channel < 0 || event.channel as u8 == s.id.channel)
             };
             if !matches {
                 continue;
@@ -329,7 +368,9 @@ impl VoiceMods {
             MidiKind::NoteOff { key, .. } => self.note_off(VoiceId::new(event.channel, key)),
             MidiKind::PitchBend(v) => self.channels[ch].bend = v,
             MidiKind::ChannelPressure(p) => self.channels[ch].pressure = p,
-            MidiKind::Cc { number: 74, value } => self.channels[ch].slide = f32::from(value) / 127.0,
+            MidiKind::Cc { number: 74, value } => {
+                self.channels[ch].slide = f32::from(value) / 127.0
+            }
             MidiKind::PolyPressure { key, pressure } => {
                 if let Some(s) = self.slot_mut(VoiceId::new(event.channel, key)) {
                     s.poly_pressure = Some(pressure);
@@ -344,9 +385,16 @@ impl<P: ParamSet> Context<'_, P> {
     /// The value of float parameter `p` for one voice: its value now (smoothed, as
     /// [`SmoothedFloatParam::value`](crate::SmoothedFloatParam::value)) plus the voice's offset from `mods`, kept inside the parameter's
     /// range. A voice without an offset gets the plain value. Never allocates.
-    pub fn value_for(&self, p: &impl crate::plugin::AnyFloatParam, mods: &VoiceMods, voice: VoiceId) -> f32 {
+    pub fn value_for(
+        &self,
+        p: &impl crate::plugin::AnyFloatParam,
+        mods: &VoiceMods,
+        voice: VoiceId,
+    ) -> f32 {
         let base = p.value();
-        let Some(index) = self.params.index_of_cell(p.param_cell()) else { return base };
+        let Some(index) = self.params.index_of_cell(p.param_cell()) else {
+            return base;
+        };
         let amount = mods.amount(voice, index);
         if amount == 0.0 {
             return base;
@@ -363,17 +411,43 @@ mod tests {
     use super::*;
 
     fn ev(channel: u8, kind: MidiKind) -> MidiEvent {
-        MidiEvent { offset: 0, channel, kind }
+        MidiEvent {
+            offset: 0,
+            channel,
+            kind,
+        }
     }
 
     #[test]
     fn notes_start_and_stop_voices() {
         let mut m = VoiceMods::new();
-        m.feed(&ev(1, MidiKind::NoteOn { key: 60, velocity: 1.0 }));
-        m.feed(&ev(2, MidiKind::NoteOn { key: 60, velocity: 1.0 }));
-        assert_eq!(m.active_voices(), 2, "the same key on two channels (MPE) is two voices");
+        m.feed(&ev(
+            1,
+            MidiKind::NoteOn {
+                key: 60,
+                velocity: 1.0,
+            },
+        ));
+        m.feed(&ev(
+            2,
+            MidiKind::NoteOn {
+                key: 60,
+                velocity: 1.0,
+            },
+        ));
+        assert_eq!(
+            m.active_voices(),
+            2,
+            "the same key on two channels (MPE) is two voices"
+        );
         assert!(m.is_active(VoiceId::new(1, 60)));
-        m.feed(&ev(1, MidiKind::NoteOff { key: 60, velocity: 0.0 }));
+        m.feed(&ev(
+            1,
+            MidiKind::NoteOff {
+                key: 60,
+                velocity: 0.0,
+            },
+        ));
         assert!(!m.is_active(VoiceId::new(1, 60)));
         assert_eq!(m.active_voices(), 1);
     }
@@ -387,7 +461,10 @@ mod tests {
         assert!(m.set(a, 3, 100.0));
         assert!(m.set(a, 3, 250.0), "setting again replaces");
         assert!(m.set(b, 3, -40.0));
-        assert_eq!((m.amount(a, 3), m.amount(b, 3), m.amount(a, 4)), (250.0, -40.0, 0.0));
+        assert_eq!(
+            (m.amount(a, 3), m.amount(b, 3), m.amount(a, 4)),
+            (250.0, -40.0, 0.0)
+        );
         assert!(!m.set(VoiceId::new(0, 99), 3, 1.0), "unknown voice");
         m.note_off(a);
         assert_eq!(m.amount(a, 3), 250.0, "a released voice keeps its offsets");
@@ -405,28 +482,56 @@ mod tests {
         for i in 0..MAX_MODS_PER_VOICE {
             assert!(m.set(v, i, 1.0));
         }
-        assert!(!m.set(v, MAX_MODS_PER_VOICE, 1.0), "no room for another parameter");
+        assert!(
+            !m.set(v, MAX_MODS_PER_VOICE, 1.0),
+            "no room for another parameter"
+        );
         let mut m = VoiceMods::new();
         for k in 0..MAX_VOICES as u8 {
             assert!(m.note_on(VoiceId::new(0, k)));
         }
         assert!(!m.note_on(VoiceId::new(0, 100)), "all voices in use");
-        assert!(m.note_on(VoiceId::new(0, 3)), "restarting a running voice needs no free slot");
+        assert!(
+            m.note_on(VoiceId::new(0, 3)),
+            "restarting a running voice needs no free slot"
+        );
     }
 
     #[test]
     fn mpe_expression_follows_the_channel_and_the_note() {
         let mut m = VoiceMods::new();
         let v = VoiceId::new(3, 62);
-        m.feed(&ev(3, MidiKind::NoteOn { key: 62, velocity: 0.5 }));
+        m.feed(&ev(
+            3,
+            MidiKind::NoteOn {
+                key: 62,
+                velocity: 0.5,
+            },
+        ));
         m.feed(&ev(3, MidiKind::PitchBend(0.25)));
-        m.feed(&ev(3, MidiKind::Cc { number: 74, value: 127 }));
+        m.feed(&ev(
+            3,
+            MidiKind::Cc {
+                number: 74,
+                value: 127,
+            },
+        ));
         m.feed(&ev(3, MidiKind::ChannelPressure(0.5)));
         m.feed(&ev(4, MidiKind::PitchBend(-1.0)));
         let e = m.expression(v);
         assert_eq!((e.bend, e.slide, e.pressure), (0.25, 1.0, 0.5));
-        m.feed(&ev(3, MidiKind::PolyPressure { key: 62, pressure: 0.9 }));
-        assert_eq!(m.expression(v).pressure, 0.9, "the note's own pressure wins");
+        m.feed(&ev(
+            3,
+            MidiKind::PolyPressure {
+                key: 62,
+                pressure: 0.9,
+            },
+        ));
+        assert_eq!(
+            m.expression(v).pressure,
+            0.9,
+            "the note's own pressure wins"
+        );
         assert_eq!(m.expression(VoiceId::new(4, 10)).bend, -1.0);
         m.reset();
         assert_eq!(m.expression(v), Expression::default());

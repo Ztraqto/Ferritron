@@ -49,7 +49,10 @@
 //! for unit tests of an editor's logic.
 
 // Linux has no GPU view yet: the shared code is unused there.
-#![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code, clippy::extra_unused_type_parameters))]
+#![cfg_attr(
+    not(any(windows, target_os = "macos")),
+    allow(dead_code, clippy::extra_unused_type_parameters)
+)]
 
 use ferritron_core::__private::PluginMeta;
 use ferritron_core::abi::{ViewApi, ViewHost, ViewLimits, ViewLimitsApi};
@@ -57,14 +60,21 @@ use ferritron_core::{InstanceHandle, InstanceId, ParamInfo, ParamSet, Process, T
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use wgpu;
 
-mod pacing;
 mod dialog;
+mod dock;
+mod external;
+mod pacing;
 pub use dialog::{FileDialog, FileRequest};
+pub use external::{
+    Decorations, DockOptions, DockTargets, Edge, HitTest, Placement, WindowError, WindowEvent,
+    WindowId, WindowOptions,
+};
 pub use pacing::{Clock, ManualClock, SystemClock};
 
 /// With `FERRITRON_TRACE` set, prints how long a step of opening an editor took (S12 of the
@@ -72,7 +82,10 @@ pub use pacing::{Clock, ManualClock, SystemClock};
 /// With `FERRITRON_TRACE` set, prints the parts of a frame's time (performance guide D-4).
 pub(crate) fn trace_frame(index: u64, parts: &[(&str, std::time::Duration)]) {
     if ferritron_core::util::dev_env("FERRITRON_TRACE").is_some() {
-        let text: Vec<String> = parts.iter().map(|(n, d)| format!("{n} {:.3} ms", d.as_secs_f64() * 1e3)).collect();
+        let text: Vec<String> = parts
+            .iter()
+            .map(|(n, d)| format!("{n} {:.3} ms", d.as_secs_f64() * 1e3))
+            .collect();
         eprintln!("ferritron-gpu-view: frame {index}: {}", text.join(", "));
     }
 }
@@ -80,7 +93,10 @@ pub(crate) fn trace_frame(index: u64, parts: &[(&str, std::time::Duration)]) {
 pub(crate) fn trace(step: &str, since: std::time::Instant) {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *ON.get_or_init(|| ferritron_core::util::dev_env("FERRITRON_TRACE").is_some()) {
-        eprintln!("ferritron-gpu-view: {step}: {:.1} ms", since.elapsed().as_secs_f64() * 1e3);
+        eprintln!(
+            "ferritron-gpu-view: {step}: {:.1} ms",
+            since.elapsed().as_secs_f64() * 1e3
+        );
     }
 }
 
@@ -118,24 +134,40 @@ pub struct RendererInfo {
 static RENDERER: std::sync::Mutex<Option<RendererInfo>> = std::sync::Mutex::new(None);
 
 pub(crate) fn note_adapter(info: &wgpu::AdapterInfo) {
-    let mut r = RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut r = RENDERER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let r = r.get_or_insert_with(RendererInfo::default);
     r.adapter = info.name.clone();
     r.backend = format!("{:?}", info.backend);
     r.device_type = format!("{:?}", info.device_type);
-    r.driver = [info.driver.as_str(), info.driver_info.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
+    r.driver = [info.driver.as_str(), info.driver_info.as_str()]
+        .iter()
+        .filter(|s| !s.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" ");
 }
 
 #[allow(dead_code)]
 pub(crate) fn note_cpu_view(forced: bool) {
-    let mut r = RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut r = RENDERER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let r = r.get_or_insert_with(RendererInfo::default);
-    if forced { r.cpu_forced = true } else { r.cpu_fallback = true }
+    if forced {
+        r.cpu_forced = true
+    } else {
+        r.cpu_fallback = true
+    }
 }
 
 /// What has drawn this process's editors so far; `None` before the first editor opened.
 pub fn renderer_info() -> Option<RendererInfo> {
-    RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    RENDERER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
 }
 
 /// The time of the frame being drawn ([`Ui::frame_dt`]).
@@ -227,6 +259,16 @@ pub trait GpuEditor: 'static {
         let _ = (ui, size, scale, out);
         false
     }
+
+    /// (2.2) In a frameless external window ([`Decorations::Frameless`]): what the point `x`, `y`
+    /// (logical pixels) is, so the window can be moved and resized without a frame. Asked often
+    /// (every pointer move over the window): answer from the layout, without drawing. The
+    /// resize border of the options is checked first. The default is [`HitTest::Client`]
+    /// everywhere: such a window cannot be moved by the user.
+    fn hit_test(&self, x: f64, y: f64, ui: &Ui) -> HitTest {
+        let _ = (x, y, ui);
+        HitTest::Client
+    }
 }
 
 /// The GPU shared by all editors of the process.
@@ -260,7 +302,15 @@ impl Frame {
     /// A frame for `target` (tests and tools that draw an editor themselves): time zero, the
     /// first frame.
     pub fn new(target: wgpu::TextureView, width: u32, height: u32, scale: f64) -> Frame {
-        Frame { target, width, height, scale, time: std::time::Duration::ZERO, delta: std::time::Duration::ZERO, index: 0 }
+        Frame {
+            target,
+            width,
+            height,
+            scale,
+            time: std::time::Duration::ZERO,
+            delta: std::time::Duration::ZERO,
+            index: 0,
+        }
     }
 }
 
@@ -276,17 +326,47 @@ pub enum Button {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Input {
-    Press { x: f64, y: f64, button: Button, modifiers: Modifiers },
-    DoubleClick { x: f64, y: f64, button: Button, modifiers: Modifiers },
-    Move { x: f64, y: f64, modifiers: Modifiers },
-    Release { x: f64, y: f64, button: Button, modifiers: Modifiers },
+    Press {
+        x: f64,
+        y: f64,
+        button: Button,
+        modifiers: Modifiers,
+    },
+    DoubleClick {
+        x: f64,
+        y: f64,
+        button: Button,
+        modifiers: Modifiers,
+    },
+    Move {
+        x: f64,
+        y: f64,
+        modifiers: Modifiers,
+    },
+    Release {
+        x: f64,
+        y: f64,
+        button: Button,
+        modifiers: Modifiers,
+    },
     /// `delta` in notches, positive away from the user; `delta_x` sideways
     /// (positive to the right; 0 where the device or platform has none).
-    Wheel { x: f64, y: f64, delta: f64, delta_x: f64, modifiers: Modifiers },
+    Wheel {
+        x: f64,
+        y: f64,
+        delta: f64,
+        delta_x: f64,
+        modifiers: Modifiers,
+    },
     /// A key went down (`pressed`, with `repeat` for auto-repeat) or up. Only
     /// keys the editor wants ([`GpuEditor::wants_key`]) arrive, and only while
     /// it has the keyboard focus (a click gives it the focus).
-    Key { key: Key, pressed: bool, repeat: bool, modifiers: Modifiers },
+    Key {
+        key: Key,
+        pressed: bool,
+        repeat: bool,
+        modifiers: Modifiers,
+    },
     /// Text typed: one character after keyboard layout and input method
     /// (so Japanese and other composed text arrive as finished characters).
     Char(char),
@@ -296,9 +376,21 @@ pub enum Input {
     Leave,
     /// While the pointer is locked ([`Ui::lock_pointer`]): how far the mouse moved, in logical
     /// pixels (positive right and down). No `Move` events arrive during the lock.
-    PointerDelta { dx: f64, dy: f64, modifiers: Modifiers },
+    PointerDelta {
+        dx: f64,
+        dy: f64,
+        modifiers: Modifiers,
+    },
     /// The system switched between a light (`false`) and a dark (`true`) theme.
     ThemeChanged(bool),
+    /// (2.2) Files were dropped on the editor at `x`, `y` (Windows; dragged from Explorer or a
+    /// host's browser, taken through the view's OLE drop target). Their paths:
+    /// [`Ui::take_dropped_files`].
+    FilesDropped { x: f64, y: f64 },
+    /// (2.2) The window moved to a screen with another scale, or the scaling changed: physical
+    /// pixels per logical pixel. Sent to the editors of external windows ([`Ui::open_window`]);
+    /// the window keeps its logical size.
+    ScaleChanged(f64),
 }
 
 /// The shape of the mouse pointer over the editor ([`Ui::set_cursor`]).
@@ -340,7 +432,10 @@ impl RedrawHandle {
     /// Redraws the editor whenever an instance event passes `filter` (another instance of the
     /// plugin moved, opened its editor, ...; see `ferritron::instances_watch`). Keep the
     /// returned watch as long as the editor wants the redraws.
-    pub fn wake_on(&self, filter: impl Fn(&ferritron_core::InstanceEvent) -> bool + Send + 'static) -> ferritron_core::Watch {
+    pub fn wake_on(
+        &self,
+        filter: impl Fn(&ferritron_core::InstanceEvent) -> bool + Send + 'static,
+    ) -> ferritron_core::Watch {
         let me = self.clone();
         ferritron_core::instances_watch(move |event| {
             if filter(event) {
@@ -422,6 +517,14 @@ pub struct Ui {
     peer: Option<Box<PeerCtx>>,
     /// The limits the editor gave itself ([`set_size_limits`](Ui::set_size_limits)), logical.
     size_limits: Cell<Option<ViewLimits>>,
+    /// (2.2) The paths of the last [`Input::FilesDropped`], until the editor takes them.
+    dropped: RefCell<Vec<std::path::PathBuf>>,
+    /// (2.2) Files the editor asked to drag out ([`Ui::drag_files`]), until the view starts it.
+    drag_out: RefCell<Vec<std::path::PathBuf>>,
+    /// (2.2) The external windows of the editor, shared by its `Ui` and theirs.
+    windows: Rc<external::Windows>,
+    /// (2.2) The external window this `Ui` draws in; `None` for the editor's own.
+    window_id: Option<WindowId>,
 }
 
 /// The other instance a [`Ui::for_instance`] `Ui` works on, and its parameters by ID.
@@ -439,7 +542,10 @@ impl PeerCtx {
 
 unsafe extern "C" fn peer_get(ctx: *mut c_void, id: u32) -> f64 {
     let p = unsafe { &*(ctx as *const PeerCtx) };
-    p.by_id.get(&id).and_then(|&i| p.handle.normalized_at(i)).unwrap_or(0.0)
+    p.by_id
+        .get(&id)
+        .and_then(|&i| p.handle.normalized_at(i))
+        .unwrap_or(0.0)
 }
 
 unsafe extern "C" fn peer_begin(ctx: *mut c_void, id: u32) {
@@ -491,7 +597,12 @@ struct StreamBuf {
 struct TestValues(RefCell<HashMap<u32, f64>>, Cell<u64>);
 
 unsafe extern "C" fn test_get(ctx: *mut c_void, id: u32) -> f64 {
-    unsafe { &*(ctx as *const TestValues) }.0.borrow().get(&id).copied().unwrap_or(0.0)
+    unsafe { &*(ctx as *const TestValues) }
+        .0
+        .borrow()
+        .get(&id)
+        .copied()
+        .unwrap_or(0.0)
 }
 
 unsafe extern "C" fn test_set(ctx: *mut c_void, id: u32, normalized: f64) {
@@ -506,6 +617,7 @@ unsafe extern "C" fn test_gesture(_ctx: *mut c_void, _id: u32) {}
 impl Ui {
     pub(crate) fn new<P: Process + PluginMeta>(host: ViewHost, size: (f64, f64)) -> Self {
         let localized = P::localized();
+        let redraw = Arc::new(AtomicBool::new(false));
         Self {
             host,
             infos: P::Params::infos(),
@@ -523,7 +635,9 @@ impl Ui {
                 instance
             },
             cursor: Cell::new(Cursor::Arrow),
-            redraw: Arc::new(AtomicBool::new(false)),
+            windows: Rc::new(external::Windows::new(redraw.clone())),
+            window_id: None,
+            redraw,
             test_values: None,
             streams: Vec::new(),
             clock: Arc::new(SystemClock),
@@ -538,6 +652,8 @@ impl Ui {
             last_screen: Cell::new(None),
             test_screen: Cell::new(None),
             size_limits: Cell::new(None),
+            dropped: RefCell::new(Vec::new()),
+            drag_out: RefCell::new(Vec::new()),
             peer: None,
         }
         .with_streams()
@@ -555,7 +671,12 @@ impl Ui {
                 .into_iter()
                 .filter(|(_, _, kind)| *kind == ferritron_core::StreamKind::Data)
                 .filter_map(|(name, _, _)| {
-                    Some(StreamBuf { name: name.to_string(), reader: RefCell::new(Some(i.stream(name)?)), data: Default::default(), has: Cell::new(false) })
+                    Some(StreamBuf {
+                        name: name.to_string(),
+                        reader: RefCell::new(Some(i.stream(name)?)),
+                        data: Default::default(),
+                        has: Cell::new(false),
+                    })
                 })
                 .collect();
         }
@@ -581,7 +702,9 @@ impl Ui {
         let mut any = false;
         for b in &self.streams {
             let mut reader = b.reader.borrow_mut();
-            let Some(reader) = reader.as_mut() else { continue };
+            let Some(reader) = reader.as_mut() else {
+                continue;
+            };
             // SAFETY: see `stream`.
             let data = unsafe { &mut *b.data.get() };
             if reader.read_new(data) {
@@ -612,7 +735,12 @@ impl Ui {
                 data.extend_from_slice(values);
                 b.has.set(true);
             }
-            None => self.streams.push(StreamBuf { name: name.to_string(), reader: RefCell::new(None), data: std::cell::UnsafeCell::new(values.to_vec()), has: Cell::new(true) }),
+            None => self.streams.push(StreamBuf {
+                name: name.to_string(),
+                reader: RefCell::new(None),
+                data: std::cell::UnsafeCell::new(values.to_vec()),
+                has: Cell::new(true),
+            }),
         }
     }
 
@@ -627,7 +755,15 @@ impl Ui {
     /// assert_eq!(ui.value("gain"), -6.0);
     /// ```
     pub fn for_tests<P: Process + PluginMeta>(width: f64, height: f64) -> Self {
-        let values = Box::new(TestValues(RefCell::new(P::Params::infos().iter().map(|i| (i.id, i.normalize(i.default))).collect()), Cell::new(0)));
+        let values = Box::new(TestValues(
+            RefCell::new(
+                P::Params::infos()
+                    .iter()
+                    .map(|i| (i.id, i.normalize(i.default)))
+                    .collect(),
+            ),
+            Cell::new(0),
+        ));
         let host = ViewHost {
             ctx: &*values as *const TestValues as *mut c_void,
             get_param: test_get,
@@ -660,7 +796,16 @@ impl Ui {
         if !handle.is_alive() || !std::ptr::eq(handle.param_infos(), self.infos) {
             return None;
         }
-        let peer = Box::new(PeerCtx { handle: handle.clone(), infos: self.infos, by_id: self.infos.iter().enumerate().map(|(i, p)| (p.id, i)).collect() });
+        let peer = Box::new(PeerCtx {
+            handle: handle.clone(),
+            infos: self.infos,
+            by_id: self
+                .infos
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (p.id, i))
+                .collect(),
+        });
         let host = ViewHost {
             ctx: &*peer as *const PeerCtx as *mut c_void,
             get_param: peer_get,
@@ -694,8 +839,54 @@ impl Ui {
             last_screen: Cell::new(None),
             test_screen: Cell::new(None),
             size_limits: Cell::new(None),
+            dropped: RefCell::new(Vec::new()),
+            drag_out: RefCell::new(Vec::new()),
             peer: Some(peer),
+            windows: self.windows.clone(),
+            window_id: self.window_id,
         })
+    }
+
+    /// The `Ui` of external window `id`: the same plugin, parameters, instance, clock and
+    /// external windows as this one; its own size, scale, redraws and native window.
+    #[cfg_attr(
+        not(any(windows, target_os = "macos")),
+        expect(dead_code, reason = "no external windows on this platform")
+    )]
+    pub(crate) fn for_window(&self, id: WindowId, size: (f64, f64), scale: f64) -> Ui {
+        let mut ui = Ui {
+            host: self.host,
+            infos: self.infos,
+            key_index: self.key_index,
+            format: self.format,
+            messages: self.messages.clone(),
+            language: self.language.clone(),
+            size: Cell::new(size),
+            instance: self.instance.clone(),
+            cursor: Cell::new(Cursor::Arrow),
+            redraw: Arc::new(AtomicBool::new(false)),
+            test_values: None,
+            streams: Vec::new(),
+            clock: self.clock.clone(),
+            test_clock: self.test_clock.clone(),
+            scale: Cell::new(scale),
+            frame: FrameClock::default(),
+            lock_request: Cell::new(None),
+            locked: Cell::new(false),
+            text_caret: Cell::new(None),
+            window: Cell::new(0),
+            track_screen: Cell::new(false),
+            last_screen: Cell::new(None),
+            test_screen: Cell::new(None),
+            size_limits: Cell::new(None),
+            dropped: RefCell::new(Vec::new()),
+            drag_out: RefCell::new(Vec::new()),
+            peer: None,
+            windows: self.windows.clone(),
+            window_id: Some(id),
+        };
+        ui.load_streams();
+        ui
     }
 
     /// Copies the size, the scale and the window of `from` (the editor's own `Ui`) into this
@@ -787,6 +978,112 @@ impl Ui {
 
     pub(crate) fn set_window(&self, raw: usize) {
         self.window.set(raw);
+        if self.window_id.is_none() && self.peer.is_none() {
+            self.windows.editor.set(raw);
+        }
+    }
+
+    /// The external windows this `Ui` shares with its editor.
+    #[cfg_attr(
+        not(any(windows, target_os = "macos")),
+        expect(dead_code, reason = "no external windows on this platform")
+    )]
+    pub(crate) fn windows(&self) -> &Rc<external::Windows> {
+        &self.windows
+    }
+
+    /// (2.2) Opens external window `id`: a top-level window of its own beside the editor, drawn
+    /// by editor `E` (made like the editor itself, with its own [`Ui`] on the same parameters,
+    /// instance and GPU device). Call it on the UI thread, from the editor's code (`new`,
+    /// `input`, `render`) or an external window's. Any number of windows may be open at once.
+    ///
+    /// The window closes with [`close_window`](Self::close_window), when the user closes it (the
+    /// editor then gets [`WindowEvent::Closed`]) and when the editor closes. Keys its editor
+    /// does not want ([`GpuEditor::wants_key`]) go to the host, as from the editor window.
+    ///
+    /// Windows: everything in [`WindowOptions`]. macOS (type-checked only, untested): no docking
+    /// and no taskbar option. Elsewhere, and in an app extension (AUv3): [`WindowError::Unsupported`].
+    pub fn open_window<E: GpuEditor>(
+        &self,
+        id: WindowId,
+        options: WindowOptions,
+    ) -> Result<(), WindowError> {
+        options.validate()?;
+        self.windows.registry.borrow().check_id(id)?;
+        #[cfg(windows)]
+        {
+            imp::top::open::<E>(self, id, &options)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            mac::top::open::<E>(self, id, &options)
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            Err(WindowError::Unsupported)
+        }
+    }
+
+    /// (2.2) Closes external window `id`: it disappears at once and is destroyed after the
+    /// current message (so a window may close itself from its own editor). False when no such
+    /// window is open.
+    pub fn close_window(&self, id: WindowId) -> bool {
+        self.windows.close(id)
+    }
+
+    /// (2.2) Whether external window `id` is open.
+    pub fn is_window_open(&self, id: WindowId) -> bool {
+        self.windows.registry.borrow().is_open(id)
+    }
+
+    /// (2.2) The open external windows, in the order they opened.
+    pub fn window_ids(&self) -> Vec<WindowId> {
+        self.windows
+            .registry
+            .borrow()
+            .open()
+            .filter_map(|e| e.id)
+            .collect()
+    }
+
+    /// (2.2) What happened to the external windows since the last call ([`WindowEvent`]). The
+    /// editor is redrawn when something happens, so it can look here when it draws.
+    pub fn take_window_events(&self) -> Vec<WindowEvent> {
+        self.windows.registry.borrow_mut().take_events()
+    }
+
+    /// (2.2) The external window this `Ui` draws in; `None` for the editor's own window.
+    pub fn window_id(&self) -> Option<WindowId> {
+        self.window_id
+    }
+
+    /// (2.2) Window `id` on the screen (its visible bounds, without the system's invisible resize
+    /// border), physical pixels: left, top, right, bottom. [`WindowId::EDITOR`] is the editor
+    /// window. `None` when it is not open, and where there are no external windows.
+    pub fn window_rect(&self, id: WindowId) -> Option<[f64; 4]> {
+        self.windows.rect(id).map(dock::Rect::to_array)
+    }
+
+    /// (2.2) Moves external window `id` so that its visible top left corner is at `x`, `y` on the
+    /// screen (physical pixels), without snapping. False when it is not open (or on a platform
+    /// without external windows).
+    pub fn move_window(&self, id: WindowId, x: f64, y: f64) -> bool {
+        self.windows.move_to(id, x, y)
+    }
+
+    /// (2.2) The windows docked to window `id`, directly or through others, `id` included, in the
+    /// order they opened ([`WindowId::EDITOR`] first when the editor window is among them). Only
+    /// windows with docking on count. Empty when `id` is not open or takes no part in docking.
+    pub fn window_group(&self, id: WindowId) -> Vec<WindowId> {
+        self.windows.group(id)
+    }
+
+    /// (2.2) The view's native window: a `HWND` on Windows, the `NSView` on macOS; 0 before the
+    /// window exists and in tests. For editors that place a native window of their own inside
+    /// the view (a child window, a plugin hosted by the plugin). It belongs to the UI thread:
+    /// call into it from there, and keep a child window above the view's drawing yourself.
+    pub fn window(&self) -> usize {
+        self.window.get()
     }
 
     /// The current time by the view's clock. Use it instead of `Instant::now()` for anything an
@@ -807,7 +1104,11 @@ impl Ui {
     /// driver calls it; an editor's own tests may call it before `draw` to step time.
     pub fn begin_frame(&self) {
         let now = self.clock.now();
-        let dt = self.frame.at.get().map_or(0.0, |at| now.saturating_sub(at).as_secs_f32().min(0.25));
+        let dt = self
+            .frame
+            .at
+            .get()
+            .map_or(0.0, |at| now.saturating_sub(at).as_secs_f32().min(0.25));
         self.frame.at.set(Some(now));
         self.frame.dt.set(dt);
     }
@@ -874,7 +1175,10 @@ impl Ui {
 
     /// The track the instance sits on, as far as the host says.
     pub fn track(&self) -> TrackInfo {
-        self.instance.as_ref().map(InstanceHandle::track).unwrap_or_default()
+        self.instance
+            .as_ref()
+            .map(InstanceHandle::track)
+            .unwrap_or_default()
     }
 
     /// The track's name, if the host says it.
@@ -919,6 +1223,37 @@ impl Ui {
         self.text_caret.set(caret);
     }
 
+    /// (2.2) The files of the [`Input::FilesDropped`] being handled (empty after the first call).
+    pub fn take_dropped_files(&self) -> Vec<std::path::PathBuf> {
+        std::mem::take(&mut *self.dropped.borrow_mut())
+    }
+
+    /// (2.2) Sets the files the next [`Input::FilesDropped`] carries: the view calls it before it
+    /// sends the event; tests call it to drop files on an editor.
+    pub fn set_dropped_files(&self, paths: Vec<std::path::PathBuf>) {
+        *self.dropped.borrow_mut() = paths;
+    }
+
+    /// (2.2) Drags these files out of the editor, as Explorer does: onto a host's track or
+    /// browser, onto the desktop. Call it from `input` while the left button is held (a press or a
+    /// move); the drag starts after the event and follows the pointer until the button goes up,
+    /// and the editor then gets [`Input::Release`] (and [`Input::Leave`]). The files must exist
+    /// and lie in one folder; the host copies or links them. Windows only (elsewhere nothing
+    /// happens). A drop back on the editor itself is not an [`Input::FilesDropped`].
+    pub fn drag_files(&self, paths: Vec<std::path::PathBuf>) {
+        *self.drag_out.borrow_mut() = paths;
+    }
+
+    /// (2.2) The files of [`drag_files`](Ui::drag_files) not started yet (empty after the first
+    /// call): the view takes them to start the drag; tests read what an editor asked to drag.
+    pub fn take_drag_files(&self) -> Vec<std::path::PathBuf> {
+        std::mem::take(&mut *self.drag_out.borrow_mut())
+    }
+
+    pub(crate) fn drag_pending(&self) -> bool {
+        !self.drag_out.borrow().is_empty()
+    }
+
     /// The caret set by [`set_text_input`](Ui::set_text_input), if the editor takes text.
     pub(crate) fn text_input(&self) -> Option<(f64, f64)> {
         self.text_caret.get()
@@ -943,12 +1278,16 @@ impl Ui {
 
     /// The value of the parameter at `index`, 0..1 (0 out of range).
     pub fn normalized_at(&self, index: usize) -> f64 {
-        self.infos.get(index).map_or(0.0, |i| unsafe { (self.host.get_param)(self.host.ctx, i.id) })
+        self.infos.get(index).map_or(0.0, |i| unsafe {
+            (self.host.get_param)(self.host.ctx, i.id)
+        })
     }
 
     /// The plain value of the parameter at `index` (0 out of range).
     pub fn value_at(&self, index: usize) -> f64 {
-        self.infos.get(index).map_or(0.0, |i| i.denormalize(self.normalized_at(index)))
+        self.infos
+            .get(index)
+            .map_or(0.0, |i| i.denormalize(self.normalized_at(index)))
     }
 
     /// A one-shot change of the parameter at `index` to a plain value (begin, set, end).
@@ -970,17 +1309,21 @@ impl Ui {
     /// The value of parameter `key` (from the project file), 0..1.
     /// Unknown keys read as 0.
     pub fn normalized(&self, key: &str) -> f64 {
-        self.info(key).map_or(0.0, |(_, i)| unsafe { (self.host.get_param)(self.host.ctx, i.id) })
+        self.info(key).map_or(0.0, |(_, i)| unsafe {
+            (self.host.get_param)(self.host.ctx, i.id)
+        })
     }
 
     /// The plain value (e.g. dB) of parameter `key`.
     pub fn value(&self, key: &str) -> f64 {
-        self.info(key).map_or(0.0, |(n, i)| i.denormalize(self.normalized_at(n)))
+        self.info(key)
+            .map_or(0.0, |(n, i)| i.denormalize(self.normalized_at(n)))
     }
 
     /// The display text of parameter `key` in the user's language, without the unit.
     pub fn text(&self, key: &str) -> String {
-        self.info(key).map_or_else(String::new, |(n, i)| (self.format)(n, i, self.value(key)))
+        self.info(key)
+            .map_or_else(String::new, |(n, i)| (self.format)(n, i, self.value(key)))
     }
 
     /// Starts a gesture (e.g. a drag) on parameter `key`.
@@ -1045,7 +1388,11 @@ impl Ui {
     /// A message from `locales/<language>/*.ftl` in the user's language;
     /// `{ $name }` is filled from `args`. Unknown keys return the key.
     pub fn t(&self, key: &str, args: &[(&str, &str)]) -> String {
-        let mut text = self.messages.get(key).cloned().unwrap_or_else(|| key.to_string());
+        let mut text = self
+            .messages
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| key.to_string());
         for (name, value) in args {
             text = text.replace(&format!("{{${name}}}"), value);
         }
@@ -1092,10 +1439,19 @@ impl Ui {
     /// answers with the new size (the editor is resized then). Formats that
     /// cannot resize on request (or a test `Ui`) return false.
     pub fn request_resize(&self, width: f64, height: f64) -> bool {
-        let Some(resize) = self.host.request_resize else { return false };
-        let scale = self.scale_factor();
+        let Some(resize) = self.host.request_resize else {
+            return false;
+        };
+        // Cocoa host callbacks use points. The backing scale only sizes the drawable.
+        let scale = if cfg!(target_os = "macos") { 1.0 } else { self.scale_factor() };
         // SAFETY: the shim's callback, called on the UI thread with its own context.
-        unsafe { resize(self.host.ctx, (width * scale).round().max(1.0) as u32, (height * scale).round().max(1.0) as u32) }
+        unsafe {
+            resize(
+                self.host.ctx,
+                (width * scale).round().max(1.0) as u32,
+                (height * scale).round().max(1.0) as u32,
+            )
+        }
     }
 
     /// Whether the system is set to a dark theme (light where it cannot be
@@ -1131,7 +1487,10 @@ impl Ui {
 
     /// The normalized values of all parameters, to notice changes.
     pub(crate) fn snapshot(&self) -> Vec<f64> {
-        self.infos.iter().map(|i| unsafe { (self.host.get_param)(self.host.ctx, i.id) }).collect()
+        self.infos
+            .iter()
+            .map(|i| unsafe { (self.host.get_param)(self.host.ctx, i.id) })
+            .collect()
     }
 
     /// A watch on the parameter values as they are now (see [`params_changed`](Self::params_changed)).
@@ -1145,7 +1504,11 @@ impl Ui {
     #[doc(hidden)]
     pub fn params_changed(&self, watch: &mut ferritron_core::ParamWatch) -> bool {
         let epoch = self.params_epoch();
-        watch.check(epoch, |slot| unsafe { (self.host.get_param)(self.host.ctx, self.infos[slot].id) }, |_, _| {})
+        watch.check(
+            epoch,
+            |slot| unsafe { (self.host.get_param)(self.host.ctx, self.infos[slot].id) },
+            |_, _| {},
+        )
     }
 
     /// The instance's parameter epoch, when the editor knows its instance (B-2): unchanged
@@ -1173,7 +1536,11 @@ pub static VIEW_LIMITS: ViewLimitsApi = ViewLimitsApi { get: view_limits };
 
 /// The `ferritron.view.v1` table for plugin `P` with editor `E`: default size
 /// and resize limits in logical pixels.
-pub const fn view_api<P: Process + PluginMeta, E: GpuEditor>(size: (u32, u32), min: (u32, u32), max: (u32, u32)) -> ViewApi {
+pub const fn view_api<P: Process + PluginMeta, E: GpuEditor>(
+    size: (u32, u32),
+    min: (u32, u32),
+    max: (u32, u32),
+) -> ViewApi {
     ViewApi {
         width: size.0,
         height: size.1,
@@ -1250,13 +1617,22 @@ unsafe extern "C" fn open<P: Process + PluginMeta, E: GpuEditor>(
 unsafe extern "C" fn close(_view: *mut std::ffi::c_void) {}
 
 #[cfg(not(any(windows, target_os = "macos")))]
-unsafe extern "C" fn set_size(_view: *mut std::ffi::c_void, _width: u32, _height: u32, _scale: f64) {}
+unsafe extern "C" fn set_size(
+    _view: *mut std::ffi::c_void,
+    _width: u32,
+    _height: u32,
+    _scale: f64,
+) {
+}
 
 impl Drop for Ui {
     fn drop(&mut self) {
-        if self.peer.is_none()
-            && let Some(i) = &self.instance
-        {
+        if self.peer.is_some() || self.window_id.is_some() {
+            return;
+        }
+        // The editor closes: its external windows close with it.
+        self.windows.close_all();
+        if let Some(i) = &self.instance {
             i.editor_opened(false);
         }
     }

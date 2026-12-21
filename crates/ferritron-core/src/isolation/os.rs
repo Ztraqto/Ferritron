@@ -32,7 +32,10 @@ pub fn helper_for(library: &Path) -> Option<std::path::PathBuf> {
         return Some(path.into());
     }
     let dir = library.parent()?;
-    let candidates = [dir.join("../Helpers/ferritron-host"), dir.join("ferritron-host")];
+    let candidates = [
+        dir.join("../Helpers/ferritron-host"),
+        dir.join("ferritron-host"),
+    ];
     candidates.into_iter().find(|p| p.is_file())
 }
 
@@ -139,7 +142,10 @@ mod imp {
         pub fn wait(&self, timeout: Option<u32>, process: Option<&Process>) -> bool {
             unsafe {
                 match process {
-                    Some(p) => WaitForMultipleObjects(2, [self.0, p.0].as_ptr(), 0, ms(timeout)) == WAIT_OBJECT_0,
+                    Some(p) => {
+                        WaitForMultipleObjects(2, [self.0, p.0].as_ptr(), 0, ms(timeout))
+                            == WAIT_OBJECT_0
+                    }
                     None => WaitForSingleObject(self.0, ms(timeout)) == WAIT_OBJECT_0,
                 }
             }
@@ -166,7 +172,9 @@ mod imp {
         /// Runs `library`'s `ferritron_host_main` export with `args` in a new
         /// process, through `rundll32.exe` (no executable to ship).
         pub fn spawn(library: &Path, args: &str) -> Result<Self, String> {
-            spawn_rundll(library, args).map(Self).map_err(|e| e.to_string())
+            spawn_rundll(library, args)
+                .map(Self)
+                .map_err(|e| e.to_string())
         }
 
         pub fn open(pid: u32) -> Option<Self> {
@@ -178,7 +186,10 @@ mod imp {
         pub fn wait_exit(&self, timeout: Option<u32>, wake: Option<&Signal>) -> bool {
             unsafe {
                 match wake {
-                    Some(w) => WaitForMultipleObjects(2, [self.0, w.0].as_ptr(), 0, ms(timeout)) == WAIT_OBJECT_0,
+                    Some(w) => {
+                        WaitForMultipleObjects(2, [self.0, w.0].as_ptr(), 0, ms(timeout))
+                            == WAIT_OBJECT_0
+                    }
                     None => WaitForSingleObject(self.0, ms(timeout)) == WAIT_OBJECT_0,
                 }
             }
@@ -213,7 +224,12 @@ mod imp {
 
     fn fifo_path(name: &str) -> CString {
         let dir = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into());
-        CString::new(format!("{}/{}", dir.trim_end_matches('/'), short_name(name))).unwrap()
+        CString::new(format!(
+            "{}/{}",
+            dir.trim_end_matches('/'),
+            short_name(name)
+        ))
+        .unwrap()
     }
 
     /// A named shared memory region, zero-filled when created.
@@ -233,7 +249,11 @@ mod imp {
     // Android has no POSIX shared memory: process isolation is not offered
     // there (opening fails, the plugin runs in the app's process).
     #[cfg(target_os = "android")]
-    unsafe fn shm_open(_name: *const libc::c_char, _flags: libc::c_int, _mode: libc::c_uint) -> libc::c_int {
+    unsafe fn shm_open(
+        _name: *const libc::c_char,
+        _flags: libc::c_int,
+        _mode: libc::c_uint,
+    ) -> libc::c_int {
         -1
     }
 
@@ -247,7 +267,11 @@ mod imp {
             let cname = shm_name(name);
             unsafe {
                 shm_unlink(cname.as_ptr()); // a region left by a crashed host
-                let fd = shm_open(cname.as_ptr(), libc::O_RDWR | libc::O_CREAT | libc::O_EXCL, 0o600 as libc::c_uint);
+                let fd = shm_open(
+                    cname.as_ptr(),
+                    libc::O_RDWR | libc::O_CREAT | libc::O_EXCL,
+                    0o600 as libc::c_uint,
+                );
                 if fd < 0 {
                     return None;
                 }
@@ -270,7 +294,10 @@ mod imp {
                 // The host made it: it must be this user's and large enough (mapping past the end
                 // of a smaller region faults on access; /dev/shm is shared by every user).
                 let mut st: libc::stat = std::mem::zeroed();
-                if libc::fstat(fd, &mut st) != 0 || st.st_uid != libc::geteuid() || (st.st_size as u64) < len as u64 {
+                if libc::fstat(fd, &mut st) != 0
+                    || st.st_uid != libc::geteuid()
+                    || (st.st_size as u64) < len as u64
+                {
                     libc::close(fd);
                     return None;
                 }
@@ -279,7 +306,16 @@ mod imp {
         }
 
         unsafe fn map(fd: libc::c_int, len: usize, owned: Option<CString>) -> Option<Self> {
-            let ptr = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, fd, 0) };
+            let ptr = unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    len,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_SHARED,
+                    fd,
+                    0,
+                )
+            };
             unsafe { libc::close(fd) };
             if ptr == libc::MAP_FAILED {
                 if let Some(name) = &owned {
@@ -287,7 +323,11 @@ mod imp {
                 }
                 return None;
             }
-            Some(Self { ptr: ptr as *mut u8, len, owned })
+            Some(Self {
+                ptr: ptr as *mut u8,
+                len,
+                owned,
+            })
         }
 
         pub fn ptr(&self) -> *mut u8 {
@@ -345,7 +385,11 @@ mod imp {
                     libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
                 }
             }
-            Some(Self { read: fds[0], write: fds[1], owned: None })
+            Some(Self {
+                read: fds[0],
+                write: fds[1],
+                owned: None,
+            })
         }
 
         pub fn open(name: &str) -> Option<Self> {
@@ -357,16 +401,28 @@ mod imp {
             // pipe never reports end-of-file while this side is open.
             // The folder may be shared by every user: only this user's pipe, never a link to
             // something else.
-            let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDWR | libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW) };
+            let fd = unsafe {
+                libc::open(
+                    path.as_ptr(),
+                    libc::O_RDWR | libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+                )
+            };
             if fd < 0 {
                 return None;
             }
             let mut st: libc::stat = unsafe { std::mem::zeroed() };
-            if unsafe { libc::fstat(fd, &mut st) } != 0 || (st.st_mode & libc::S_IFMT) != libc::S_IFIFO || st.st_uid != unsafe { libc::geteuid() } {
+            if unsafe { libc::fstat(fd, &mut st) } != 0
+                || (st.st_mode & libc::S_IFMT) != libc::S_IFIFO
+                || st.st_uid != unsafe { libc::geteuid() }
+            {
                 unsafe { libc::close(fd) };
                 return None;
             }
-            Some(Self { read: fd, write: fd, owned: None })
+            Some(Self {
+                read: fd,
+                write: fd,
+                owned: None,
+            })
         }
 
         pub fn set(&self) {
@@ -378,14 +434,20 @@ mod imp {
         fn drain(&self) -> bool {
             let mut buf = [0u8; 64];
             let mut any = false;
-            while unsafe { libc::read(self.read, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) } > 0 {
+            while unsafe { libc::read(self.read, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) }
+                > 0
+            {
                 any = true;
             }
             any
         }
 
         fn poll(&self, ms: u32) -> bool {
-            let mut fd = libc::pollfd { fd: self.read, events: libc::POLLIN, revents: 0 };
+            let mut fd = libc::pollfd {
+                fd: self.read,
+                events: libc::POLLIN,
+                revents: 0,
+            };
             let ready = unsafe { libc::poll(&mut fd, 1, ms as libc::c_int) };
             ready > 0 && self.drain()
         }
@@ -395,7 +457,8 @@ mod imp {
         pub fn wait(&self, timeout: Option<u32>, process: Option<&Process>) -> bool {
             let deadline = timeout.map(|ms| Instant::now() + Duration::from_millis(ms as u64));
             loop {
-                let left = deadline.map(|d| d.saturating_duration_since(Instant::now()).as_millis() as u32);
+                let left = deadline
+                    .map(|d| d.saturating_duration_since(Instant::now()).as_millis() as u32);
                 let slice = match (left, process) {
                     (Some(l), Some(_)) => l.min(WATCH_MS),
                     (Some(l), None) => l,
@@ -450,18 +513,30 @@ mod imp {
                 .stdout(std::process::Stdio::null())
                 .spawn()
                 .map_err(|e| format!("cannot run {}: {e}", helper.display()))?;
-            Ok(Self { pid: child.id() as libc::pid_t, child: Some(Mutex::new(child)) })
+            Ok(Self {
+                pid: child.id() as libc::pid_t,
+                child: Some(Mutex::new(child)),
+            })
         }
 
         pub fn open(pid: u32) -> Option<Self> {
-            let process = Self { pid: pid as libc::pid_t, child: None };
+            let process = Self {
+                pid: pid as libc::pid_t,
+                child: None,
+            };
             process.alive().then_some(process)
         }
 
         fn alive(&self) -> bool {
             match &self.child {
                 // Reaps the child once it ended.
-                Some(child) => matches!(child.lock().unwrap_or_else(std::sync::PoisonError::into_inner).try_wait(), Ok(None)),
+                Some(child) => matches!(
+                    child
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .try_wait(),
+                    Ok(None)
+                ),
                 None => unsafe { libc::kill(self.pid, 0) == 0 || *errno() == libc::EPERM },
             }
         }
@@ -473,7 +548,8 @@ mod imp {
                 if !self.alive() {
                     return true;
                 }
-                let left = deadline.map(|d| d.saturating_duration_since(Instant::now()).as_millis() as u32);
+                let left = deadline
+                    .map(|d| d.saturating_duration_since(Instant::now()).as_millis() as u32);
                 if left == Some(0) {
                     return false;
                 }

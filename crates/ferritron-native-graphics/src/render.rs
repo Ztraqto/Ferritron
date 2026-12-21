@@ -16,7 +16,11 @@ pub struct RenderOptions {
 
 impl RenderOptions {
     pub fn new(size_px: (u32, u32)) -> RenderOptions {
-        RenderOptions { size_px, scale: 1.0, clear: None }
+        RenderOptions {
+            size_px,
+            scale: 1.0,
+            clear: None,
+        }
     }
     pub fn with_scale(mut self, scale: f32) -> RenderOptions {
         self.scale = scale;

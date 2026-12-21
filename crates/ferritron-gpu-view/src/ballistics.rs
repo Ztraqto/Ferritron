@@ -33,7 +33,11 @@ impl Ballistics {
     /// Moves `current` toward `target` for `dt` seconds.
     #[inline]
     pub fn step(&self, current: &mut f32, target: f32, dt: f32) {
-        let a = if target > *current { self.up } else { self.down };
+        let a = if target > *current {
+            self.up
+        } else {
+            self.down
+        };
         *current += (target - *current) * Self::reach(a, dt);
     }
 

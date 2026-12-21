@@ -31,12 +31,12 @@ pub mod stroke;
 pub mod text;
 
 #[cfg(feature = "cpu")]
-pub use cpu::{CpuRenderer, MAX_SIDE, PixelFormat, RenderError, RgbaImage};
-#[cfg(feature = "wgpu")]
-pub use gpu::Renderer;
+pub use cpu::{Bake, BakeStats, CpuRenderer, MAX_SIDE, PixelFormat, RenderError, RgbaImage};
 pub use font::{FontChain, FontData, FontError, FontId, Fonts};
 pub use fonts::{FontQuery, Generic};
 pub use geom::{Affine, Color, IRect, Point, Rect};
+#[cfg(feature = "wgpu")]
+pub use gpu::Renderer;
 pub use image::ImageStore;
 pub use path::{FillRule, Flat, Path, Verb};
 pub use raster::{Mask, Rasterizer};
@@ -68,7 +68,9 @@ pub mod prepare_only {
 
     impl Prepare {
         pub fn new() -> Prepare {
-            Prepare { planner: crate::prepare::Planner::new() }
+            Prepare {
+                planner: crate::prepare::Planner::new(),
+            }
         }
         /// Pretend the device's largest texture side is `max` (tests of the limit).
         pub fn with_max_texture(max: u32) -> Prepare {
@@ -77,7 +79,12 @@ pub mod prepare_only {
             p
         }
         /// Plan one frame and give the passes back to the pool.
-        pub fn plan(&mut self, scene: &Scene, images: &ImageStore, opts: &RenderOptions) -> PlanStats {
+        pub fn plan(
+            &mut self,
+            scene: &Scene,
+            images: &ImageStore,
+            opts: &RenderOptions,
+        ) -> PlanStats {
             self.planner.plan(scene, images, opts);
             let stats = self.planner.stats;
             self.planner.recycle();

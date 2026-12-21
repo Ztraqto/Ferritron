@@ -86,7 +86,11 @@ pub fn resolve(detected: Isa, request: Option<&str>) -> Isa {
 
 /// `FERRITRON_ISA`, except in shipping builds (security hardening SC-3).
 fn dev_request() -> Option<String> {
-    if cfg!(feature = "shipping") { None } else { std::env::var("FERRITRON_ISA").ok() }
+    if cfg!(feature = "shipping") {
+        None
+    } else {
+        std::env::var("FERRITRON_ISA").ok()
+    }
 }
 
 /// The level in use: detected once, lowered by the environment variable `FERRITRON_ISA`

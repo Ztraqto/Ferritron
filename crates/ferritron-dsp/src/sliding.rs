@@ -17,7 +17,13 @@ impl Extremum {
     fn new(window: usize, max: bool) -> Self {
         let window = window.max(1);
         // The deque never holds more than `window` entries: no allocation in `push`.
-        Extremum { window: window as u64, cap: window as u64, index: 0, dq: VecDeque::with_capacity(window + 1), max }
+        Extremum {
+            window: window as u64,
+            cap: window as u64,
+            index: 0,
+            dq: VecDeque::with_capacity(window + 1),
+            max,
+        }
     }
 
     #[inline]
@@ -95,8 +101,17 @@ pub struct PeakHold {
 
 impl PeakHold {
     pub fn new(hold_samples: u32, release_samples: f32) -> Self {
-        let decay = if release_samples <= 0.0 { 0.0 } else { (-6.907_755_3f32 / release_samples).exp() };
-        PeakHold { hold: hold_samples, decay, level: 0.0, counter: 0 }
+        let decay = if release_samples <= 0.0 {
+            0.0
+        } else {
+            (-6.907_755_3f32 / release_samples).exp()
+        };
+        PeakHold {
+            hold: hold_samples,
+            decay,
+            level: 0.0,
+            counter: 0,
+        }
     }
 
     pub fn level(&self) -> f32 {
@@ -132,7 +147,11 @@ mod tests {
             .map(|i| {
                 let lo = (i + 1).saturating_sub(w);
                 let it = data[lo..=i].iter().copied();
-                if max { it.fold(f32::MIN, f32::max) } else { it.fold(f32::MAX, f32::min) }
+                if max {
+                    it.fold(f32::MIN, f32::max)
+                } else {
+                    it.fold(f32::MAX, f32::min)
+                }
             })
             .collect()
     }
@@ -159,10 +178,16 @@ mod tests {
     #[test]
     fn monotonic_input_and_equal_values() {
         let mut mx = SlidingMax::new(3);
-        let out: Vec<f32> = [1.0, 2.0, 3.0, 4.0, 3.0, 2.0, 1.0, 1.0, 1.0].iter().map(|&x| mx.push(x)).collect();
+        let out: Vec<f32> = [1.0, 2.0, 3.0, 4.0, 3.0, 2.0, 1.0, 1.0, 1.0]
+            .iter()
+            .map(|&x| mx.push(x))
+            .collect();
         assert_eq!(out, [1.0, 2.0, 3.0, 4.0, 4.0, 4.0, 3.0, 2.0, 1.0]);
         let mut mn = SlidingMin::new(2);
-        let out: Vec<f32> = [5.0, 5.0, 5.0, 1.0, 9.0, 9.0].iter().map(|&x| mn.push(x)).collect();
+        let out: Vec<f32> = [5.0, 5.0, 5.0, 1.0, 9.0, 9.0]
+            .iter()
+            .map(|&x| mn.push(x))
+            .collect();
         assert_eq!(out, [5.0, 5.0, 5.0, 1.0, 1.0, 9.0]);
         mn.reset();
         assert_eq!(mn.push(7.0), 7.0);
@@ -177,7 +202,10 @@ mod tests {
             assert_eq!(p.process(0.0), 0.8, "held");
         }
         let after_hold = p.process(0.0);
-        assert!((after_hold - 0.8 * (-6.907_755_3f32 / 100.0).exp()).abs() < 1e-5, "{after_hold}");
+        assert!(
+            (after_hold - 0.8 * (-6.907_755_3f32 / 100.0).exp()).abs() < 1e-5,
+            "{after_hold}"
+        );
         let mut v = after_hold;
         for _ in 0..99 {
             v = p.process(0.0);

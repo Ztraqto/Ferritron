@@ -63,7 +63,12 @@ fn elf64(d: &[u8]) -> Option<usize> {
     if *d.get(4)? != 2 || *d.get(5)? != 1 {
         return None; // 64 bit, little endian only
     }
-    let (shoff, shentsize, shnum, shstrndx) = (u64le(d, 0x28)?, u16le(d, 0x3a)?, u16le(d, 0x3c)?, u16le(d, 0x3e)?);
+    let (shoff, shentsize, shnum, shstrndx) = (
+        u64le(d, 0x28)?,
+        u16le(d, 0x3a)?,
+        u16le(d, 0x3c)?,
+        u16le(d, 0x3e)?,
+    );
     let header = |i: usize| shoff + i * shentsize;
     let strtab = u64le(d, header(shstrndx) + 24)?;
     let mut total = 0;

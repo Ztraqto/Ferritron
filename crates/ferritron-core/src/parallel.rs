@@ -75,14 +75,23 @@ fn vendor_hash(vendor: &str) -> u64 {
 /// project file). Called before the first lookup: when an instance is created, and by the hot
 /// reload proxy. The first call wins.
 pub(crate) fn set_vendor(vendor: &str) {
-    let _ = VENDOR.compare_exchange(0, vendor_hash(vendor), std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst);
+    let _ = VENDOR.compare_exchange(
+        0,
+        vendor_hash(vendor),
+        std::sync::atomic::Ordering::SeqCst,
+        std::sync::atomic::Ordering::SeqCst,
+    );
 }
 
 /// The vendor key this library looks for: its plugin's vendor, or a key of its own when the
 /// plugin is not known yet (then it shares with no one).
 fn vendor_key() -> u64 {
     let v = VENDOR.load(std::sync::atomic::Ordering::SeqCst);
-    if v != 0 { v } else { vendor_hash(&format!("ferritron-unknown-{:p}", &VENDOR)) }
+    if v != 0 {
+        v
+    } else {
+        vendor_hash(&format!("ferritron-unknown-{:p}", &VENDOR))
+    }
 }
 
 unsafe extern "C" fn local_vendor() -> u64 {
@@ -111,7 +120,9 @@ static RUNTIME: OnceLock<&'static RuntimeApi> = OnceLock::new();
 #[unsafe(no_mangle)]
 pub extern "C" fn ferritron_runtime_v2() -> *const c_void {
     const _: () = assert!(RUNTIME_VERSION == 2, "rename the export with the version");
-    RUNTIME.get().map_or(std::ptr::null(), |api| *api as *const RuntimeApi as *const c_void)
+    RUNTIME.get().map_or(std::ptr::null(), |api| {
+        *api as *const RuntimeApi as *const c_void
+    })
 }
 
 /// Finds the process's Runtime, or makes this library's the one. Main thread.
@@ -122,7 +133,10 @@ fn runtime() -> &'static RuntimeApi {
 /// Makes sure the process has a Runtime, without starting any threads. The
 /// hot reload proxy calls this so the library the host loaded (which lives
 /// as long as the plugin is in use) owns it, not a temporary copy.
-#[cfg_attr(not(all(feature = "hot-reload", any(windows, unix), debug_assertions)), allow(dead_code))]
+#[cfg_attr(
+    not(all(feature = "hot-reload", any(windows, unix), debug_assertions)),
+    allow(dead_code)
+)]
 pub(crate) fn register() {
     runtime();
 }
@@ -267,21 +281,40 @@ unsafe extern "C" fn local_acquire() {
     let mut handles = Vec::new();
     for n in 0..worker_count() {
         let s = shared.clone();
-        if let Ok(h) = std::thread::Builder::new().name(crate::util::thread_name(&format!("ferritron-worker-{n}"), &format!("fr-{n}"))).stack_size(256 * 1024).spawn(move || worker(s)) {
+        if let Ok(h) = std::thread::Builder::new()
+            .name(crate::util::thread_name(
+                &format!("ferritron-worker-{n}"),
+                &format!("fr-{n}"),
+            ))
+            .stack_size(256 * 1024)
+            .spawn(move || worker(s))
+        {
             handles.push(h);
         }
     }
     let threads: Vec<Thread> = handles.iter().map(|h| h.thread().clone()).collect();
-    *pool = Some((Pool { shared, threads, handles }, 1));
+    *pool = Some((
+        Pool {
+            shared,
+            threads,
+            handles,
+        },
+        1,
+    ));
     // Publish addresses only now that the pool sits at its final place in the static.
     let (created, _) = pool.as_ref().unwrap();
     SHARED.store(Arc::as_ptr(&created.shared) as *mut Shared, SeqCst);
-    THREADS.store(&created.threads as *const Vec<Thread> as *mut Vec<Thread>, SeqCst);
+    THREADS.store(
+        &created.threads as *const Vec<Thread> as *mut Vec<Thread>,
+        SeqCst,
+    );
 }
 
 unsafe extern "C" fn local_release() {
     let mut pool = POOL.lock().unwrap_or_else(PoisonError::into_inner);
-    let Some((_, users)) = pool.as_mut() else { return };
+    let Some((_, users)) = pool.as_mut() else {
+        return;
+    };
     *users -= 1;
     if *users > 0 {
         return;
@@ -309,7 +342,13 @@ unsafe extern "C" fn local_run(count: u32, task: Task, data: *mut c_void) -> boo
     if shared.busy.swap(true, AcqRel) {
         return false;
     }
-    let job = Job { task, data, count, next: AtomicUsize::new(0), done: AtomicUsize::new(0) };
+    let job = Job {
+        task,
+        data,
+        count,
+        next: AtomicUsize::new(0),
+        done: AtomicUsize::new(0),
+    };
     shared.job.store(&job as *const Job as *mut Job, SeqCst);
     shared.generation.fetch_add(1, SeqCst);
     for t in unsafe { &*threads }.iter().take(count - 1) {
@@ -345,8 +384,15 @@ fn dispatch(
             data.panicked.store(true, Relaxed);
         }
     }
-    let data = Data { task, panicked: AtomicBool::new(false) };
-    let ran = run(count as u32, trampoline, &data as *const Data as *mut c_void);
+    let data = Data {
+        task,
+        panicked: AtomicBool::new(false),
+    };
+    let ran = run(
+        count as u32,
+        trampoline,
+        &data as *const Data as *mut c_void,
+    );
     if ran && data.panicked.load(Relaxed) {
         panic!("a parallel task panicked");
     }
@@ -361,14 +407,18 @@ pub(crate) fn run(executor: Option<&Executor>, count: usize, task: &(dyn Fn(usiz
         return task(0);
     }
     if let Some(executor) = executor
-        && dispatch(count, task, |n, t, d| unsafe { (executor.run)(executor.ctx, n, t, d) }) {
-            return;
-        }
+        && dispatch(count, task, |n, t, d| unsafe {
+            (executor.run)(executor.ctx, n, t, d)
+        })
+    {
+        return;
+    }
     // Only an already-resolved Runtime: resolving it may block (main thread only).
     if let Some(rt) = RUNTIME.get()
-        && dispatch(count, task, |n, t, d| unsafe { (rt.run)(n, t, d) }) {
-            return;
-        }
+        && dispatch(count, task, |n, t, d| unsafe { (rt.run)(n, t, d) })
+    {
+        return;
+    }
     (0..count).for_each(task);
 }
 
@@ -386,7 +436,12 @@ mod sys {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetCurrentProcess() -> *mut c_void;
-        fn K32EnumProcessModules(process: *mut c_void, modules: *mut *mut c_void, bytes: u32, needed: *mut u32) -> i32;
+        fn K32EnumProcessModules(
+            process: *mut c_void,
+            modules: *mut *mut c_void,
+            bytes: u32,
+            needed: *mut u32,
+        ) -> i32;
         fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
         fn GetModuleHandleExW(flags: u32, address: *const u16, module: *mut *mut c_void) -> i32;
         fn VirtualQuery(address: *const c_void, buffer: *mut MemoryInfo, length: usize) -> usize;
@@ -427,14 +482,21 @@ mod sys {
 
     fn module_of(address: *const c_void) -> *mut c_void {
         let mut module = std::ptr::null_mut();
-        let flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+        let flags =
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
         unsafe { GetModuleHandleExW(flags, address as *const u16, &mut module) };
         module
     }
 
     fn pin(address: *const c_void) -> bool {
         let mut module = std::ptr::null_mut();
-        unsafe { GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, address as *const u16, &mut module) != 0 }
+        unsafe {
+            GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                address as *const u16,
+                &mut module,
+            ) != 0
+        }
     }
 
     /// Security hardening F-1 (2026-11-16): the Runtime is found among the modules LOADED IN THIS PROCESS, through
@@ -449,7 +511,9 @@ mod sys {
         loop {
             let mut needed = 0u32;
             let bytes = (modules.len() * size_of::<*mut c_void>()) as u32;
-            if unsafe { K32EnumProcessModules(process, modules.as_mut_ptr(), bytes, &mut needed) } == 0 {
+            if unsafe { K32EnumProcessModules(process, modules.as_mut_ptr(), bytes, &mut needed) }
+                == 0
+            {
                 modules.clear();
                 break;
             }
@@ -465,7 +529,8 @@ mod sys {
             if module.is_null() || module == own {
                 continue;
             }
-            let entry = unsafe { GetProcAddress(module, c"ferritron_runtime_v2".as_ptr() as *const u8) };
+            let entry =
+                unsafe { GetProcAddress(module, c"ferritron_runtime_v2".as_ptr() as *const u8) };
             if entry.is_null() || !in_image(entry) {
                 continue;
             }
@@ -475,11 +540,16 @@ mod sys {
                 continue;
             }
             let found = unsafe { &*api };
-            if found.version != RUNTIME_VERSION || (found.struct_size as usize) < size_of::<RuntimeApi>() || !in_image(found.run as *const c_void) {
+            if found.version != RUNTIME_VERSION
+                || (found.struct_size as usize) < size_of::<RuntimeApi>()
+                || !in_image(found.run as *const c_void)
+            {
                 continue;
             }
             // Another vendor's Runtime is not ours to use.
-            if !in_image(found.vendor as *const c_void) || unsafe { (found.vendor)() } != super::vendor_key() {
+            if !in_image(found.vendor as *const c_void)
+                || unsafe { (found.vendor)() } != super::vendor_key()
+            {
                 continue;
             }
             // Keep the owner's code loaded for as long as we may call into it.
@@ -545,8 +615,15 @@ mod sys {
     /// pins itself so the code others call into stays loaded.
     pub fn find_or_publish(local: &'static RuntimeApi) -> &'static RuntimeApi {
         // One slot per vendor: libraries of other vendors never see this one.
-        let key = format!("v{RUNTIME_VERSION}-{:016x}-{}", super::vendor_key(), std::process::id());
-        let Ok(map) = crate::shmem::Mapping::open(&crate::shmem::name_for("runtime", &key), size_of::<usize>()) else {
+        let key = format!(
+            "v{RUNTIME_VERSION}-{:016x}-{}",
+            super::vendor_key(),
+            std::process::id()
+        );
+        let Ok(map) = crate::shmem::Mapping::open(
+            &crate::shmem::name_for("runtime", &key),
+            size_of::<usize>(),
+        ) else {
             return local;
         };
         let slot = unsafe { &*(map.data() as *const AtomicUsize) };
@@ -560,7 +637,10 @@ mod sys {
             if !crate::os_module::pin_current_module() {
                 return local; // cannot pin: do not let others depend on us
             }
-            if slot.compare_exchange(existing, mine, SeqCst, SeqCst).is_ok() {
+            if slot
+                .compare_exchange(existing, mine, SeqCst, SeqCst)
+                .is_ok()
+            {
                 return local;
             }
         }
@@ -591,7 +671,12 @@ mod sys {
 
         unsafe extern "C" {
             fn pthread_mach_thread_np(thread: libc::pthread_t) -> u32;
-            fn thread_policy_set(thread: u32, flavor: i32, policy: *const TimeConstraint, count: u32) -> i32;
+            fn thread_policy_set(
+                thread: u32,
+                flavor: i32,
+                policy: *const TimeConstraint,
+                count: u32,
+            ) -> i32;
             fn mach_timebase_info(info: *mut Timebase) -> i32;
             fn os_retain(object: *mut c_void) -> *mut c_void;
             fn os_release(object: *mut c_void);
@@ -610,8 +695,20 @@ mod sys {
                 return;
             }
             let ticks = |ns: u64| (ns * timebase.denom as u64 / timebase.numer as u64) as u32;
-            let policy = TimeConstraint { period: ticks(2_900_000), computation: ticks(1_000_000), constraint: ticks(2_900_000), preemptible: 1 };
-            unsafe { thread_policy_set(pthread_mach_thread_np(libc::pthread_self()), THREAD_TIME_CONSTRAINT_POLICY, &policy, 4) };
+            let policy = TimeConstraint {
+                period: ticks(2_900_000),
+                computation: ticks(1_000_000),
+                constraint: ticks(2_900_000),
+                preemptible: 1,
+            };
+            unsafe {
+                thread_policy_set(
+                    pthread_mach_thread_np(libc::pthread_self()),
+                    THREAD_TIME_CONSTRAINT_POLICY,
+                    &policy,
+                    4,
+                )
+            };
         }
 
         /// The workgroup workers should be in (retained), and a version
@@ -619,7 +716,9 @@ mod sys {
         static WORKGROUP: Mutex<(usize, u64)> = Mutex::new((0, 0));
 
         pub fn set_workgroup(workgroup: *mut c_void) {
-            let mut current = WORKGROUP.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut current = WORKGROUP
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if current.0 == workgroup as usize {
                 return;
             }
@@ -641,7 +740,11 @@ mod sys {
 
         impl Default for Member {
             fn default() -> Self {
-                Self { version: 0, joined: std::ptr::null_mut(), token: Token([0; 64]) }
+                Self {
+                    version: 0,
+                    joined: std::ptr::null_mut(),
+                    token: Token([0; 64]),
+                }
             }
         }
 
@@ -649,14 +752,18 @@ mod sys {
             /// Joins the current workgroup (leaving an earlier one). Called
             /// before each job; only locks when the workgroup changed.
             pub fn follow(&mut self) {
-                let Ok(current) = WORKGROUP.try_lock() else { return };
+                let Ok(current) = WORKGROUP.try_lock() else {
+                    return;
+                };
                 if current.1 == self.version {
                     return;
                 }
                 self.leave();
                 self.version = current.1;
                 let workgroup = current.0 as *mut c_void;
-                if !workgroup.is_null() && unsafe { os_workgroup_join(workgroup, &mut self.token) } == 0 {
+                if !workgroup.is_null()
+                    && unsafe { os_workgroup_join(workgroup, &mut self.token) } == 0
+                {
                     unsafe { os_retain(workgroup) };
                     self.joined = workgroup;
                 }
@@ -752,9 +859,26 @@ mod tests {
     fn runtime_lookup_ignores_named_objects_planted_by_others() {
         use std::ffi::c_void;
         unsafe extern "system" {
-            fn CreateMutexW(attributes: *mut c_void, initial_owner: i32, name: *const u16) -> *mut c_void;
-            fn CreateFileMappingW(file: *mut c_void, attributes: *mut c_void, protect: u32, high: u32, low: u32, name: *const u16) -> *mut c_void;
-            fn MapViewOfFile(mapping: *mut c_void, access: u32, high: u32, low: u32, bytes: usize) -> *mut c_void;
+            fn CreateMutexW(
+                attributes: *mut c_void,
+                initial_owner: i32,
+                name: *const u16,
+            ) -> *mut c_void;
+            fn CreateFileMappingW(
+                file: *mut c_void,
+                attributes: *mut c_void,
+                protect: u32,
+                high: u32,
+                low: u32,
+                name: *const u16,
+            ) -> *mut c_void;
+            fn MapViewOfFile(
+                mapping: *mut c_void,
+                access: u32,
+                high: u32,
+                low: u32,
+                bytes: usize,
+            ) -> *mut c_void;
             fn GetCurrentProcessId() -> u32;
         }
         let wide = |s: String| -> Vec<u16> { s.encode_utf16().chain(Some(0)).collect() };
@@ -768,7 +892,16 @@ mod tests {
         });
         assert!(ready_rx.recv().unwrap());
         let map_name = wide(format!("Local\\ferritron-runtime-v{RUNTIME_VERSION}-{pid}"));
-        let mapping = unsafe { CreateFileMappingW(-1isize as *mut c_void, std::ptr::null_mut(), 0x04, 0, 8, map_name.as_ptr()) };
+        let mapping = unsafe {
+            CreateFileMappingW(
+                -1isize as *mut c_void,
+                std::ptr::null_mut(),
+                0x04,
+                0,
+                8,
+                map_name.as_ptr(),
+            )
+        };
         assert!(!mapping.is_null());
         let slot = unsafe { MapViewOfFile(mapping, 0xF001F, 0, 0, 8) } as *mut usize;
         unsafe { *slot = 0x4141_4141 };
@@ -790,7 +923,10 @@ mod tests {
         }
         assert!(hits.iter().all(|h| h.load(Relaxed) == 200));
         release();
-        assert!(SHARED.load(SeqCst).is_null(), "pool stopped after its last user");
+        assert!(
+            SHARED.load(SeqCst).is_null(),
+            "pool stopped after its last user"
+        );
     }
 
     #[test]
@@ -852,14 +988,27 @@ mod tests {
     fn the_host_pool_is_preferred_and_declining_falls_back() {
         let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
         for accept in [true, false] {
-            let host = FakeHost { calls: AtomicU32::new(0), accept };
-            let executor = Executor { ctx: &host as *const FakeHost as *mut c_void, run: fake_run };
+            let host = FakeHost {
+                calls: AtomicU32::new(0),
+                accept,
+            };
+            let executor = Executor {
+                ctx: &host as *const FakeHost as *mut c_void,
+                run: fake_run,
+            };
             let hits: Vec<AtomicU32> = (0..16).map(|_| AtomicU32::new(0)).collect();
             run(Some(&executor), hits.len(), &|i| {
                 hits[i].fetch_add(1, Relaxed);
             });
-            assert_eq!(host.calls.load(Relaxed), 1, "host asked once (accept = {accept})");
-            assert!(hits.iter().all(|h| h.load(Relaxed) == 1), "every task ran once (accept = {accept})");
+            assert_eq!(
+                host.calls.load(Relaxed),
+                1,
+                "host asked once (accept = {accept})"
+            );
+            assert!(
+                hits.iter().all(|h| h.load(Relaxed) == 1),
+                "every task ran once (accept = {accept})"
+            );
         }
     }
 

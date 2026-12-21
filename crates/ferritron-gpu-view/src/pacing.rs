@@ -88,7 +88,11 @@ pub(crate) struct Pacer {
 
 impl Pacer {
     pub fn new(refresh: Duration) -> Pacer {
-        Pacer { last: None, due: None, refresh: refresh.max(Duration::from_millis(1)) }
+        Pacer {
+            last: None,
+            due: None,
+            refresh: refresh.max(Duration::from_millis(1)),
+        }
     }
 
     pub fn set_refresh(&mut self, refresh: Duration) {
@@ -127,7 +131,11 @@ impl Pacer {
                 let d = interval.expect("a due time exists only while the editor asks for frames");
                 let prev = self.due.unwrap_or(now);
                 // On the grid while the timer keeps up; after a long stall start a new grid.
-                self.due = Some(if now.saturating_sub(prev) < d { prev + d } else { now + d });
+                self.due = Some(if now.saturating_sub(prev) < d {
+                    prev + d
+                } else {
+                    now + d
+                });
             }
             self.last = Some(now);
         }
@@ -145,7 +153,11 @@ impl Pacer {
             }
         }
         let one_ms = Duration::from_millis(1);
-        Tick { render, next_check: next.max(one_ms), due_in: due_in.map(|d| d.max(one_ms)) }
+        Tick {
+            render,
+            next_check: next.max(one_ms),
+            due_in: due_in.map(|d| d.max(one_ms)),
+        }
     }
 
     /// The time since the previous frame, for a frame drawn at `now` (zero for the first).
@@ -162,7 +174,14 @@ mod tests {
 
     /// Runs `pacer` for `total` on a simulated timer that fires every `step` (with the next-check
     /// request honoured as an upper bound), returning the render times.
-    fn run(pacer: &mut Pacer, clock: &ManualClock, total: Duration, step: Duration, mut dirty: impl FnMut(Duration) -> bool, want: Option<Duration>) -> Vec<Duration> {
+    fn run(
+        pacer: &mut Pacer,
+        clock: &ManualClock,
+        total: Duration,
+        step: Duration,
+        mut dirty: impl FnMut(Duration) -> bool,
+        want: Option<Duration>,
+    ) -> Vec<Duration> {
         let mut frames = Vec::new();
         let end = clock.now() + total;
         let mut pending_dirty = false;
@@ -183,8 +202,19 @@ mod tests {
     fn a_still_editor_is_never_drawn() {
         let clock = ManualClock::new();
         let mut p = Pacer::new(Duration::from_secs_f64(1.0 / 60.0));
-        let frames = run(&mut p, &clock, Duration::from_secs(60), MS(16), |_| false, None);
-        assert!(frames.is_empty(), "{} frames while nothing changed", frames.len());
+        let frames = run(
+            &mut p,
+            &clock,
+            Duration::from_secs(60),
+            MS(16),
+            |_| false,
+            None,
+        );
+        assert!(
+            frames.is_empty(),
+            "{} frames while nothing changed",
+            frames.len()
+        );
     }
 
     #[test]
@@ -213,8 +243,19 @@ mod tests {
         let clock = ManualClock::new();
         let mut p = Pacer::new(Duration::from_secs_f64(1.0 / 60.0));
         // something changes at every 1 ms check for one second
-        let frames = run(&mut p, &clock, Duration::from_secs(1), MS(1), |_| true, None);
-        assert!((55..=67).contains(&frames.len()), "{} frames in a second at 60 Hz (a change may draw a refresh early: 90% of the period)", frames.len());
+        let frames = run(
+            &mut p,
+            &clock,
+            Duration::from_secs(1),
+            MS(1),
+            |_| true,
+            None,
+        );
+        assert!(
+            (55..=67).contains(&frames.len()),
+            "{} frames in a second at 60 Hz (a change may draw a refresh early: 90% of the period)",
+            frames.len()
+        );
         let min_gap = frames.windows(2).map(|w| w[1] - w[0]).min().unwrap();
         assert!(min_gap >= MS(14), "frames {min_gap:?} apart");
     }
@@ -225,14 +266,29 @@ mod tests {
         let clock = ManualClock::new();
         let mut p = Pacer::new(Duration::from_secs_f64(1.0 / 60.0));
         let want = Some(Duration::from_secs_f64(1.0 / 30.0));
-        let frames = run(&mut p, &clock, Duration::from_secs(10), MS(16), |_| false, want);
+        let frames = run(
+            &mut p,
+            &clock,
+            Duration::from_secs(10),
+            MS(16),
+            |_| false,
+            want,
+        );
         // 30 Hz for 10 s: 300 frames, none missing and none extra
-        assert!((298..=301).contains(&frames.len()), "{} frames", frames.len());
+        assert!(
+            (298..=301).contains(&frames.len()),
+            "{} frames",
+            frames.len()
+        );
         let gaps: Vec<Duration> = frames.windows(2).map(|w| w[1] - w[0]).collect();
         // the timer ticks every 16 ms, so a frame lands on a 32 or 48 ms boundary: never
         // two frames closer than one timer tick, never a gap above three ticks
-        assert!(gaps.iter().all(|g| *g >= MS(16) && *g <= MS(48)), "{gaps:?}");
-        let mean = (frames.last().unwrap().as_secs_f64() - frames[0].as_secs_f64()) / (frames.len() - 1) as f64;
+        assert!(
+            gaps.iter().all(|g| *g >= MS(16) && *g <= MS(48)),
+            "{gaps:?}"
+        );
+        let mean = (frames.last().unwrap().as_secs_f64() - frames[0].as_secs_f64())
+            / (frames.len() - 1) as f64;
         assert!((mean - 1.0 / 30.0).abs() < 0.0005, "mean interval {mean}");
     }
 
@@ -242,9 +298,23 @@ mod tests {
         let mut p = Pacer::new(Duration::from_secs_f64(1.0 / 60.0));
         let want = Some(Duration::from_secs_f64(1.0 / 30.0));
         // an ideal timer: wakes exactly when asked
-        let frames = run(&mut p, &clock, Duration::from_secs(10), Duration::from_secs(1), |_| false, want);
-        let gaps: Vec<f64> = frames.windows(2).map(|w| (w[1] - w[0]).as_secs_f64()).collect();
-        assert!(gaps.iter().all(|g| (g - 1.0 / 30.0).abs() < 1e-6), "{:?}", &gaps[..5]);
+        let frames = run(
+            &mut p,
+            &clock,
+            Duration::from_secs(10),
+            Duration::from_secs(1),
+            |_| false,
+            want,
+        );
+        let gaps: Vec<f64> = frames
+            .windows(2)
+            .map(|w| (w[1] - w[0]).as_secs_f64())
+            .collect();
+        assert!(
+            gaps.iter().all(|g| (g - 1.0 / 30.0).abs() < 1e-6),
+            "{:?}",
+            &gaps[..5]
+        );
     }
 
     #[test]
@@ -252,7 +322,10 @@ mod tests {
         let clock = ManualClock::new();
         let mut p = Pacer::new(Duration::from_secs_f64(1.0 / 60.0));
         let want = Some(MS(100));
-        assert!(p.tick(clock.now(), false, want).render, "the first frame at once");
+        assert!(
+            p.tick(clock.now(), false, want).render,
+            "the first frame at once"
+        );
         clock.set(MS(100));
         assert!(p.tick(clock.now(), false, want).render);
         // the third frame is due at 200 ms, but the timer only fires at 230 ms
@@ -275,24 +348,64 @@ mod tests {
         for (hz, expect) in [(60.0, 600), (144.0, 1440), (30.0, 300)] {
             let clock = ManualClock::new();
             let mut p = Pacer::new(Duration::from_secs_f64(1.0 / hz));
-            let frames = run(&mut p, &clock, Duration::from_secs(10), Duration::from_secs(1), |_| false, Some(Duration::ZERO));
-            assert!((frames.len() as i64 - expect as i64).abs() <= 2, "{hz} Hz: {} frames", frames.len());
+            let frames = run(
+                &mut p,
+                &clock,
+                Duration::from_secs(10),
+                Duration::from_secs(1),
+                |_| false,
+                Some(Duration::ZERO),
+            );
+            assert!(
+                (frames.len() as i64 - expect as i64).abs() <= 2,
+                "{hz} Hz: {} frames",
+                frames.len()
+            );
         }
         // asking for 240 Hz on a 60 Hz display gives 60 Hz
         let clock = ManualClock::new();
         let mut p = Pacer::new(Duration::from_secs_f64(1.0 / 60.0));
-        let frames = run(&mut p, &clock, Duration::from_secs(10), Duration::from_secs(1), |_| false, Some(Duration::from_micros(4166)));
-        assert!((frames.len() as i64 - 600).abs() <= 2, "{} frames", frames.len());
+        let frames = run(
+            &mut p,
+            &clock,
+            Duration::from_secs(10),
+            Duration::from_secs(1),
+            |_| false,
+            Some(Duration::from_micros(4166)),
+        );
+        assert!(
+            (frames.len() as i64 - 600).abs() <= 2,
+            "{} frames",
+            frames.len()
+        );
     }
 
     #[test]
     fn stopping_the_animation_stops_the_frames() {
         let clock = ManualClock::new();
         let mut p = Pacer::new(Duration::from_secs_f64(1.0 / 60.0));
-        let a = run(&mut p, &clock, Duration::from_secs(1), MS(16), |_| false, Some(MS(33)));
+        let a = run(
+            &mut p,
+            &clock,
+            Duration::from_secs(1),
+            MS(16),
+            |_| false,
+            Some(MS(33)),
+        );
         assert!(a.len() > 20);
-        let b = run(&mut p, &clock, Duration::from_secs(5), MS(16), |_| false, None);
-        assert!(b.is_empty(), "{} frames after the editor stopped asking", b.len());
+        let b = run(
+            &mut p,
+            &clock,
+            Duration::from_secs(5),
+            MS(16),
+            |_| false,
+            None,
+        );
+        assert!(
+            b.is_empty(),
+            "{} frames after the editor stopped asking",
+            b.len()
+        );
     }
 
     #[test]
@@ -300,11 +413,19 @@ mod tests {
         let clock = ManualClock::new();
         let mut p = Pacer::new(Duration::from_secs_f64(1.0 / 60.0));
         let t = p.tick(clock.now(), false, None);
-        assert_eq!((t.render, t.next_check, t.due_in), (false, IDLE_CHECK, None), "idle: the slow poll for parameter changes, nothing due");
+        assert_eq!(
+            (t.render, t.next_check, t.due_in),
+            (false, IDLE_CHECK, None),
+            "idle: the slow poll for parameter changes, nothing due"
+        );
         let t = p.tick(clock.now(), false, Some(MS(100)));
         assert!(t.render);
         assert_eq!(t.next_check, IDLE_CHECK.min(MS(100)));
-        assert_eq!(t.due_in, Some(MS(100)), "the exact time to the next frame, for the precise timer");
+        assert_eq!(
+            t.due_in,
+            Some(MS(100)),
+            "the exact time to the next frame, for the precise timer"
+        );
         clock.advance(MS(10));
         let t = p.tick(clock.now(), false, Some(MS(100)));
         assert!(!t.render);

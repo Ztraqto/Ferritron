@@ -15,6 +15,8 @@ pub(crate) struct Mapping {
     handle: *mut std::ffi::c_void,
     #[cfg(unix)]
     name: std::ffi::CString,
+    #[cfg(target_os = "macos")]
+    lease: std::fs::File,
 }
 
 // SAFETY: the memory is shared on purpose; users access it through atomics.
@@ -40,13 +42,52 @@ pub(crate) fn name_for(kind: &str, key: &str) -> String {
     format!("ferritron-{kind}-{hash:016x}")
 }
 
+/// The longest `shm_open` name macOS accepts (`PSHMNAMLEN`, the leading `/` included); a longer
+/// one fails with `ENAMETOOLONG`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) const MACOS_NAME_MAX: usize = 31;
+
+/// The `shm_open` path of `name` on macOS: `/name` when it fits, else `/fr-` and the FNV-1a 64
+/// hash of the whole name (20 bytes). `ferritron_megalink.h` does the same.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn short_path(name: &str) -> String {
+    if name.len() < MACOS_NAME_MAX {
+        return format!("/{name}");
+    }
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for b in name.bytes() {
+        hash = (hash ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("/fr-{hash:016x}")
+}
+
+/// Initialize each zero word atomically. Any opener can complete a paused creator's work.
+pub(crate) fn compatible(
+    magic: &std::sync::atomic::AtomicU32,
+    version: &std::sync::atomic::AtomicU32,
+    expected_magic: u32,
+    expected_version: u32,
+) -> bool {
+    use std::sync::atomic::Ordering::{AcqRel, Acquire};
+    let install = |word: &std::sync::atomic::AtomicU32, value| {
+        match word.compare_exchange(0, value, AcqRel, Acquire) {
+            Ok(_) => true,
+            Err(current) => current == value,
+        }
+    };
+    install(magic, expected_magic) && install(version, expected_version)
+}
+
 impl Mapping {
     /// Maps `name` with `len` usable bytes after the header, creating it
     /// zero-filled if it does not exist yet.
     pub fn open(name: &str, len: usize) -> io::Result<Mapping> {
         let total = HEADER + len;
         let mapping = sys::open(name, total)?;
-        mapping.header().users.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        mapping
+            .header()
+            .users
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         Ok(mapping)
     }
 
@@ -62,7 +103,11 @@ impl Mapping {
 
 impl Drop for Mapping {
     fn drop(&mut self) {
-        let last = self.header().users.fetch_sub(1, std::sync::atomic::Ordering::AcqRel) == 1;
+        let last = self
+            .header()
+            .users
+            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel)
+            == 1;
         sys::close(self, last);
     }
 }
@@ -70,7 +115,10 @@ impl Drop for Mapping {
 /// A monotonic clock shared by all processes of the machine, in nanoseconds
 /// (Windows: `QueryPerformanceCounter`; Unix: `CLOCK_MONOTONIC`). DirectLink
 /// and MegaLink stamp their values with it.
-#[cfg_attr(not(any(feature = "directlink", feature = "megalink")), allow(dead_code))]
+#[cfg_attr(
+    not(any(feature = "directlink", feature = "megalink")),
+    allow(dead_code)
+)]
 pub(crate) fn clock_ns() -> u64 {
     #[cfg(windows)]
     {
@@ -88,17 +136,11 @@ pub(crate) fn clock_ns() -> u64 {
     }
     #[cfg(unix)]
     {
-        #[repr(C)]
-        struct Timespec {
-            sec: i64,
-            nsec: i64,
-        }
-        unsafe extern "C" {
-            fn clock_gettime(clock: i32, ts: *mut Timespec) -> i32;
-        }
-        let mut ts = Timespec { sec: 0, nsec: 0 };
-        unsafe { clock_gettime(1, &mut ts) }; // CLOCK_MONOTONIC
-        ts.sec as u64 * 1_000_000_000 + ts.nsec as u64
+        // The constant from libc: CLOCK_MONOTONIC is 1 on Linux but 6 on macOS, where 1 is no clock
+        // at all (EINVAL, the time stayed 0).
+        let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+        ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64
     }
 }
 
@@ -109,8 +151,21 @@ mod sys {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn CreateFileMappingW(file: *mut c_void, attrs: *mut c_void, protect: u32, high: u32, low: u32, name: *const u16) -> *mut c_void;
-        fn MapViewOfFile(mapping: *mut c_void, access: u32, high: u32, low: u32, bytes: usize) -> *mut c_void;
+        fn CreateFileMappingW(
+            file: *mut c_void,
+            attrs: *mut c_void,
+            protect: u32,
+            high: u32,
+            low: u32,
+            name: *const u16,
+        ) -> *mut c_void;
+        fn MapViewOfFile(
+            mapping: *mut c_void,
+            access: u32,
+            high: u32,
+            low: u32,
+            bytes: usize,
+        ) -> *mut c_void;
         fn UnmapViewOfFile(address: *const c_void) -> i32;
         fn CloseHandle(handle: *mut c_void) -> i32;
     }
@@ -121,9 +176,19 @@ mod sys {
 
     pub fn open(name: &str, total: usize) -> io::Result<Mapping> {
         // Pagefile-backed and named in this session: other processes find it by name.
-        let wide: Vec<u16> = format!("Local\\{name}").encode_utf16().chain(Some(0)).collect();
+        let wide: Vec<u16> = format!("Local\\{name}")
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
         let handle = unsafe {
-            CreateFileMappingW(INVALID_HANDLE_VALUE, std::ptr::null_mut(), PAGE_READWRITE, (total >> 32) as u32, total as u32, wide.as_ptr())
+            CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                std::ptr::null_mut(),
+                PAGE_READWRITE,
+                (total >> 32) as u32,
+                total as u32,
+                wide.as_ptr(),
+            )
         };
         if handle.is_null() {
             return Err(io::Error::last_os_error());
@@ -134,7 +199,11 @@ mod sys {
             unsafe { CloseHandle(handle) };
             return Err(e);
         }
-        Ok(Mapping { ptr, len: total, handle })
+        Ok(Mapping {
+            ptr,
+            len: total,
+            handle,
+        })
     }
 
     pub fn close(m: &mut Mapping, _last: bool) {
@@ -156,7 +225,14 @@ mod sys {
         fn shm_open(name: *const c_char, flags: c_int, mode: u32) -> c_int;
         fn shm_unlink(name: *const c_char) -> c_int;
         fn ftruncate(fd: c_int, len: i64) -> c_int;
-        fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, offset: i64) -> *mut c_void;
+        fn mmap(
+            addr: *mut c_void,
+            len: usize,
+            prot: c_int,
+            flags: c_int,
+            fd: c_int,
+            offset: i64,
+        ) -> *mut c_void;
         fn munmap(addr: *mut c_void, len: usize) -> c_int;
         #[link_name = "close"]
         fn close_fd(fd: c_int) -> c_int;
@@ -174,8 +250,64 @@ mod sys {
     const PROT_READ_WRITE: c_int = 1 | 2;
     const MAP_SHARED: c_int = 1;
 
+    // Darwin shm descriptors cannot be flocked. Serialize name changes and keep
+    // a shared file lock for each live mapping. The kernel drops it on a crash.
+    #[cfg(target_os = "macos")]
+    fn lock_path(name: &str) -> std::path::PathBuf {
+        std::path::Path::new("/tmp").join(format!("ferritron-{}-{name}", unsafe { libc::geteuid() }))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn lock_file(name: &str) -> io::Result<std::fs::File> {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        let path = lock_path(name);
+        let file = std::fs::OpenOptions::new()
+            .read(true).write(true).create(true).truncate(false)
+            .custom_flags(libc::O_NOFOLLOW).mode(0o600).open(path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } {
+            return Err(io::Error::other("invalid shared memory lock file"));
+        }
+        Ok(file)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn name_guard() -> io::Result<std::fs::File> {
+        let gate = lock_file("mapping.lock")?;
+        gate.lock()?;
+        Ok(gate)
+    }
+
+    fn unlink(name: &CString) -> io::Result<()> {
+        if unsafe { shm_unlink(name.as_ptr()) } == 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(error) }
+    }
+
     pub fn open(name: &str, total: usize) -> io::Result<Mapping> {
-        let cname = CString::new(format!("/{name}")).map_err(|_| io::Error::other("bad name"))?;
+        #[cfg(target_os = "macos")]
+        let path = super::short_path(name);
+        #[cfg(not(target_os = "macos"))]
+        let path = format!("/{name}");
+        let cname = CString::new(path).map_err(|_| io::Error::other("bad name"))?;
+        #[cfg(target_os = "macos")]
+        let _gate = name_guard()?;
+        #[cfg(target_os = "macos")]
+        let lease = {
+            let file = lock_file(&cname.to_string_lossy()[1..])?;
+            match file.try_lock() {
+                Ok(()) => {
+                    unlink(&cname)?;
+                    file.unlock()?;
+                }
+                Err(std::fs::TryLockError::WouldBlock) => {}
+                Err(std::fs::TryLockError::Error(error)) => return Err(error),
+            }
+            file.lock_shared()?;
+            file
+        };
         let mut created = true;
         let mut fd = unsafe { shm_open(cname.as_ptr(), O_RDWR | O_CREAT | O_EXCL, 0o600) };
         // The creator sizes the region (zero-filled); others map it as it is.
@@ -188,23 +320,41 @@ mod sys {
         }
         // A region someone else made must be this user's and large enough: /dev/shm is shared by
         // every user, and mapping past the end of a smaller region faults (SIGBUS) on access.
-        if !created
-            && let Err(e) = check_existing(fd, total)
-        {
+        if !created && let Err(e) = check_existing(fd, total) {
             unsafe { close_fd(fd) };
             return Err(e);
         }
         if created && unsafe { ftruncate(fd, total as i64) } != 0 {
-            let e = io::Error::last_os_error();
+            let error = io::Error::last_os_error();
             unsafe { close_fd(fd) };
-            return Err(e);
+            unlink(&cname)?;
+            return Err(error);
         }
-        let ptr = unsafe { mmap(std::ptr::null_mut(), total, PROT_READ_WRITE, MAP_SHARED, fd, 0) };
+        let ptr = unsafe {
+            mmap(
+                std::ptr::null_mut(),
+                total,
+                PROT_READ_WRITE,
+                MAP_SHARED,
+                fd,
+                0,
+            )
+        };
+        let error = (ptr as isize == -1).then(io::Error::last_os_error);
         unsafe { close_fd(fd) };
-        if ptr as isize == -1 {
-            return Err(io::Error::last_os_error());
+        if let Some(error) = error {
+            if created {
+                unlink(&cname)?;
+            }
+            return Err(error);
         }
-        Ok(Mapping { ptr: ptr as *mut u8, len: total, name: cname })
+        Ok(Mapping {
+            ptr: ptr as *mut u8,
+            len: total,
+            name: cname,
+            #[cfg(target_os = "macos")]
+            lease,
+        })
     }
 
     /// Checks a region another process made: it must belong to this user, and be at least
@@ -217,7 +367,10 @@ mod sys {
                 return Err(io::Error::last_os_error());
             }
             if st.st_uid != unsafe { libc::geteuid() } {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "shared memory region belongs to another user"));
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "shared memory region belongs to another user",
+                ));
             }
             if st.st_size as u64 >= total as u64 {
                 return Ok(());
@@ -227,14 +380,67 @@ mod sys {
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        Err(io::Error::new(io::ErrorKind::InvalidData, "shared memory region is smaller than expected"))
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "shared memory region is smaller than expected",
+        ))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn release(m: &Mapping) -> io::Result<()> {
+        let _gate = name_guard()?;
+        m.lease.unlock()?;
+        match m.lease.try_lock() {
+            Ok(()) => {
+                unlink(&m.name)?;
+                std::fs::remove_file(lock_path(&m.name.to_string_lossy()[1..]))
+            }
+            Err(std::fs::TryLockError::WouldBlock) => Ok(()),
+            Err(std::fs::TryLockError::Error(error)) => Err(error),
+        }
     }
 
     pub fn close(m: &mut Mapping, last: bool) {
         unsafe { munmap(m.ptr as *mut c_void, m.len) };
-        if last {
-            // The OS keeps named regions until removed: the last user removes it.
-            unsafe { shm_unlink(m.name.as_ptr()) };
+        #[cfg(target_os = "macos")]
+        let result = {
+            let _ = last;
+            release(m)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let result = if last { unlink(&m.name) } else { Ok(()) };
+        if let Err(error) = result {
+            eprintln!("Ferritron shared memory cleanup failed: {error}");
         }
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    #[test]
+    fn macos_paths_fit_and_stay_distinct() {
+        let names = [
+            name_for("link", "com.ztraqto.wipper\u{1f}control"),
+            name_for("mega", "com.ztraqto.wipper\u{1f}audio-0000000100000001"),
+            name_for(
+                "mega-ring",
+                "com.ztraqto.wipper\u{1f}audio-0000000100000001\u{1f}65536",
+            ),
+            name_for("share-meta", "x"),
+            name_for("share-data", "x"),
+            name_for("runtime", "x"),
+        ];
+        let paths: Vec<String> = names.iter().map(|n| short_path(n)).collect();
+        for p in &paths {
+            assert!(p.len() <= MACOS_NAME_MAX, "{p} is {} bytes", p.len());
+            assert!(p.starts_with('/'));
+        }
+        let mut unique = paths.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), paths.len());
+        assert_eq!(short_path("short"), "/short");
     }
 }

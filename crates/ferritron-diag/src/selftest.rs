@@ -14,7 +14,11 @@ pub struct Check {
 
 impl Check {
     pub fn new(name: impl Into<String>, ok: bool, detail: impl Into<String>) -> Self {
-        Self { name: name.into(), ok, detail: detail.into() }
+        Self {
+            name: name.into(),
+            ok,
+            detail: detail.into(),
+        }
     }
 
     pub fn pass(name: impl Into<String>, detail: impl Into<String>) -> Self {
@@ -42,7 +46,8 @@ impl SelfTest {
 
     /// Runs `check`; a panic inside it becomes a failed check (the report is still written).
     pub fn run(&mut self, name: &str, check: impl FnOnce() -> Result<String, String>) {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(check)).unwrap_or_else(|_| Err("the check panicked".into()));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(check))
+            .unwrap_or_else(|_| Err("the check panicked".into()));
         self.checks.push(match result {
             Ok(detail) => Check::pass(name, detail),
             Err(detail) => Check::fail(name, detail),
@@ -62,7 +67,9 @@ pub fn test_signal(frames: usize, channels: usize, sample_rate: f64) -> Vec<Vec<
                     seed ^= seed >> 7;
                     seed ^= seed << 17;
                     let noise = ((seed >> 40) as f64 / (1u64 << 24) as f64 - 0.5) * 0.25;
-                    let tone = 0.2 * (std::f64::consts::TAU * 220.0 * (i as f64) / sample_rate + c as f64).sin();
+                    let tone = 0.2
+                        * (std::f64::consts::TAU * 220.0 * (i as f64) / sample_rate + c as f64)
+                            .sin();
                     (noise + tone) as f32
                 })
                 .collect()
@@ -84,7 +91,10 @@ pub fn rms(channels: &[Vec<f32>], skip: usize) -> f64 {
 
 /// The highest sample magnitude, skipping the first `skip` samples of each channel.
 pub fn peak(channels: &[Vec<f32>], skip: usize) -> f32 {
-    channels.iter().flat_map(|c| c.iter().skip(skip)).fold(0.0f32, |a, v| a.max(v.abs()))
+    channels
+        .iter()
+        .flat_map(|c| c.iter().skip(skip))
+        .fold(0.0f32, |a, v| a.max(v.abs()))
 }
 
 pub fn all_finite(channels: &[Vec<f32>]) -> bool {
@@ -93,18 +103,32 @@ pub fn all_finite(channels: &[Vec<f32>]) -> bool {
 
 /// Linear gain to dB (-inf for 0).
 pub fn db(gain: f64) -> f64 {
-    if gain > 0.0 { 20.0 * gain.log10() } else { f64::NEG_INFINITY }
+    if gain > 0.0 {
+        20.0 * gain.log10()
+    } else {
+        f64::NEG_INFINITY
+    }
 }
 
 /// Runs over `channels` in blocks of the sizes in `sizes` (cycled), handing each block's channels
 /// to `process`; returns how many times faster than real time it ran.
-pub fn process_in_blocks(channels: &mut [Vec<f32>], sample_rate: f64, sizes: &[usize], mut process: impl FnMut(&mut [&mut [f32]])) -> f64 {
+pub fn process_in_blocks(
+    channels: &mut [Vec<f32>],
+    sample_rate: f64,
+    sizes: &[usize],
+    mut process: impl FnMut(&mut [&mut [f32]]),
+) -> f64 {
     let frames = channels.first().map_or(0, Vec::len);
     let started = Instant::now();
     let mut at = 0;
     let mut k = 0;
     while at < frames {
-        let n = sizes.get(k % sizes.len().max(1)).copied().unwrap_or(512).max(1).min(frames - at);
+        let n = sizes
+            .get(k % sizes.len().max(1))
+            .copied()
+            .unwrap_or(512)
+            .max(1)
+            .min(frames - at);
         let mut views: Vec<&mut [f32]> = channels.iter_mut().map(|c| &mut c[at..at + n]).collect();
         process(&mut views);
         at += n;
@@ -112,7 +136,11 @@ pub fn process_in_blocks(channels: &mut [Vec<f32>], sample_rate: f64, sizes: &[u
     }
     let cpu = started.elapsed().as_secs_f64();
     let audio = frames as f64 / sample_rate;
-    if cpu > 0.0 { audio / cpu } else { f64::INFINITY }
+    if cpu > 0.0 {
+        audio / cpu
+    } else {
+        f64::INFINITY
+    }
 }
 
 #[cfg(test)]

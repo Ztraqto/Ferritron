@@ -31,13 +31,21 @@ const OCTAVES_PER_DB: f32 = 0.166_096_4;
 #[inline]
 pub fn log2(x: f32) -> f32 {
     if !(x > 0.0) {
-        return if x == 0.0 { f32::NEG_INFINITY } else { f32::NAN };
+        return if x == 0.0 {
+            f32::NEG_INFINITY
+        } else {
+            f32::NAN
+        };
     }
     if x.is_infinite() {
         return x;
     }
     // subnormal: scale into the normal range first
-    let (x, bias) = if x < f32::MIN_POSITIVE { (x * 16_777_216.0, -24.0) } else { (x, 0.0) };
+    let (x, bias) = if x < f32::MIN_POSITIVE {
+        (x * 16_777_216.0, -24.0)
+    } else {
+        (x, 0.0)
+    };
     let bits = x.to_bits();
     let mut e = ((bits >> 23) & 0xff) as i32 - 127;
     let mut m = f32::from_bits((bits & 0x007f_ffff) | 0x3f80_0000); // [1, 2)
@@ -57,7 +65,11 @@ pub fn log2(x: f32) -> f32 {
 #[inline(always)]
 pub fn round_nearest(x: f32) -> f32 {
     const MAGIC: f32 = 12_582_912.0; // 1.5 * 2^23
-    if x.abs() < 4_194_304.0 { (x + MAGIC) - MAGIC } else { x }
+    if x.abs() < 4_194_304.0 {
+        (x + MAGIC) - MAGIC
+    } else {
+        x
+    }
 }
 
 /// Base-2 exponential. Inputs are clamped to `[-126, 127]`.
@@ -70,7 +82,8 @@ pub fn exp2(x: f32) -> f32 {
         + y * (1.0
             + y * (0.5
                 + y * (0.166_666_67
-                    + y * (0.041_666_668 + y * (0.008_333_334 + y * (0.001_388_889 + y * 0.000_198_412_7))))));
+                    + y * (0.041_666_668
+                        + y * (0.008_333_334 + y * (0.001_388_889 + y * 0.000_198_412_7))))));
     p * f32::from_bits(((n as i32 + 127) as u32) << 23)
 }
 
@@ -110,12 +123,14 @@ mod tests {
         }
         for k in 0..20_000 {
             let x = 0.5f32 + k as f32 * 1e-4;
-            worst = worst.max((log2(x) as f64 - (x as f64).log2()).abs() - 1.2e-7 * (x as f64).log2().abs());
+            worst = worst
+                .max((log2(x) as f64 - (x as f64).log2()).abs() - 1.2e-7 * (x as f64).log2().abs());
         }
         // subnormals
         for bits in [1u32, 100, 12345, 0x7f_ffff] {
             let x = f32::from_bits(bits);
-            worst = worst.max((log2(x) as f64 - (x as f64).log2()).abs() - 1.2e-7 * (x as f64).log2().abs());
+            worst = worst
+                .max((log2(x) as f64 - (x as f64).log2()).abs() - 1.2e-7 * (x as f64).log2().abs());
         }
         println!("log2 worst error beyond the f32 rounding of the result: {worst:e}");
         assert!(worst <= 1e-6, "{worst}");
@@ -222,7 +237,10 @@ pub fn log2_f64(x: f64) -> f64 {
     let s2 = s * s;
     e as f64
         + s * (2.885_390_081_777_927
-            + s2 * (0.961_796_693_925_975_6 + s2 * (0.577_078_016_355_585_3 + s2 * (0.412_198_583_111_132_4 + s2 * (0.320_598_898_0 + s2 * 0.262_308_189_0)))))
+            + s2 * (0.961_796_693_925_975_6
+                + s2 * (0.577_078_016_355_585_3
+                    + s2 * (0.412_198_583_111_132_4
+                        + s2 * (0.320_598_898_0 + s2 * 0.262_308_189_0)))))
 }
 
 /// Base-2 exponential in `f64`; inputs are clamped to `[-1022, 1023]`.
@@ -233,7 +251,21 @@ pub fn exp2_f64(x: f64) -> f64 {
     let y = (x - n) * core::f64::consts::LN_2; // |y| <= 0.3466
     // Taylor series of e^y to y^13 (the next term is below 1e-14 relative).
     let mut p = 1.0 / 6_227_020_800.0;
-    for c in [1.0 / 479_001_600.0, 1.0 / 39_916_800.0, 1.0 / 3_628_800.0, 1.0 / 362_880.0, 1.0 / 40_320.0, 1.0 / 5_040.0, 1.0 / 720.0, 1.0 / 120.0, 1.0 / 24.0, 1.0 / 6.0, 0.5, 1.0, 1.0] {
+    for c in [
+        1.0 / 479_001_600.0,
+        1.0 / 39_916_800.0,
+        1.0 / 3_628_800.0,
+        1.0 / 362_880.0,
+        1.0 / 40_320.0,
+        1.0 / 5_040.0,
+        1.0 / 720.0,
+        1.0 / 120.0,
+        1.0 / 24.0,
+        1.0 / 6.0,
+        0.5,
+        1.0,
+        1.0,
+    ] {
         p = p * y + c;
     }
     p * f64::from_bits(((n as i64 + 1023) as u64) << 52)

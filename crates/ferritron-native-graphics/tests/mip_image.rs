@@ -35,17 +35,25 @@ fn a_fine_checkerboard_drawn_small_averages_out_on_the_cpu() {
     }
     let mean = sum as f64 / (128.0 * 128.0);
     assert!((mean - 128.0).abs() < 4.0, "the mean is mid grey: {mean}");
-    assert!(worst < 40, "no pixel is far from the average (worst {worst}): aliasing");
+    assert!(
+        worst < 40,
+        "no pixel is far from the average (worst {worst}): aliasing"
+    );
 }
 
 #[test]
 fn a_fine_checkerboard_drawn_small_matches_on_the_gpu() {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+    let Ok(adapter) =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+    else {
         eprintln!("skipped: no GPU adapter");
         return;
     };
-    let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: Some("fng-mip"), ..Default::default() })) else {
+    let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("fng-mip"),
+        ..Default::default()
+    })) else {
         eprintln!("skipped: no device");
         return;
     };
@@ -59,7 +67,11 @@ fn a_fine_checkerboard_drawn_small_matches_on_the_gpu() {
     let scene = scene_with(gid, (128.0, 128.0));
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("target"),
-        size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+        size: wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -69,10 +81,21 @@ fn a_fine_checkerboard_drawn_small_matches_on_the_gpu() {
     });
     let view = tex.create_view(&Default::default());
     let mut enc = device.create_command_encoder(&Default::default());
-    r.render(&device, &queue, &mut enc, &view, &scene, RenderOptions::new(size));
+    r.render(
+        &device,
+        &queue,
+        &mut enc,
+        &view,
+        &scene,
+        RenderOptions::new(size),
+    );
     queue.submit([enc.finish()]);
     let data = fng::gpu::read_texture_rgba8(&device, &queue, &tex, size);
-    let got = RgbaImage { width: size.0, height: size.1, data };
+    let got = RgbaImage {
+        width: size.0,
+        height: size.1,
+        data,
+    };
 
     let mut max = 0u8;
     let mut sum = 0u64;
@@ -83,6 +106,9 @@ fn a_fine_checkerboard_drawn_small_matches_on_the_gpu() {
     }
     let mean = sum as f64 / (128.0 * 128.0);
     eprintln!("mip image: GPU vs CPU max diff {max}, mean {mean:.3}");
-    assert!(mean < 1.0, "GPU and CPU agree on the averaged picture (mean diff {mean})");
+    assert!(
+        mean < 1.0,
+        "GPU and CPU agree on the averaged picture (mean diff {mean})"
+    );
     assert!(max < 40, "GPU and CPU agree (max diff {max})");
 }

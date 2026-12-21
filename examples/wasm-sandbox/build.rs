@@ -25,7 +25,15 @@ fn main() {
     let target_dir = out.join("wasm-target");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let result = Command::new(cargo)
-        .args(["build", "--release", "--package", "wasm-crusher", "--target", "wasm32-wasip1", "--target-dir"])
+        .args([
+            "build",
+            "--release",
+            "--package",
+            "wasm-crusher",
+            "--target",
+            "wasm32-wasip1",
+            "--target-dir",
+        ])
         .arg(&target_dir)
         // The host calls the guest's functions through its function table.
         .env("CARGO_ENCODED_RUSTFLAGS", "-Clink-arg=--export-table")

@@ -78,7 +78,14 @@ unsafe extern "C" {
 static CALLS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 static TIME: Mutex<usize> = Mutex::new(0);
 
-unsafe extern "C" fn master(_: *mut Effect, opcode: i32, _: i32, _: isize, _: *mut c_void, _: f32) -> isize {
+unsafe extern "C" fn master(
+    _: *mut Effect,
+    opcode: i32,
+    _: i32,
+    _: isize,
+    _: *mut c_void,
+    _: f32,
+) -> isize {
     CALLS.lock().unwrap().push(opcode);
     match opcode {
         1 => 2400,
@@ -88,7 +95,10 @@ unsafe extern "C" fn master(_: *mut Effect, opcode: i32, _: i32, _: isize, _: *m
 }
 
 fn text_of(buf: &[c_char]) -> String {
-    unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str().unwrap().to_string()
+    unsafe { CStr::from_ptr(buf.as_ptr()) }
+        .to_str()
+        .unwrap()
+        .to_string()
 }
 
 #[test]
@@ -153,13 +163,22 @@ fn the_vst2_shim_runs_a_block_with_sidechain_midi_and_transport() {
         off_velocity: 0,
         reserved: [0; 2],
     };
-    let mut events = Events { num: 1, reserved: 0, events: [&mut cc, std::ptr::null_mut()] };
+    let mut events = Events {
+        num: 1,
+        reserved: 0,
+        events: [&mut cc, std::ptr::null_mut()],
+    };
     call(25, 0, 0, (&raw mut events).cast(), 0.0);
     let frames = 8usize;
     let (mut in_l, mut in_r) = (vec![1.0f32; frames], vec![1.0f32; frames]);
     let (mut sc_l, mut sc_r) = (vec![0.0f32; frames], vec![0.25f32; frames]);
     let (mut out_l, mut out_r) = (vec![0.0f32; frames], vec![0.0f32; frames]);
-    let mut inputs = [in_l.as_mut_ptr(), in_r.as_mut_ptr(), sc_l.as_mut_ptr(), sc_r.as_mut_ptr()];
+    let mut inputs = [
+        in_l.as_mut_ptr(),
+        in_r.as_mut_ptr(),
+        sc_l.as_mut_ptr(),
+        sc_r.as_mut_ptr(),
+    ];
     let mut outputs = [out_l.as_mut_ptr(), out_r.as_mut_ptr()];
     unsafe { (e.process_replacing)(ep, inputs.as_mut_ptr(), outputs.as_mut_ptr(), frames as i32) };
     // The same numbers as the LV2 test: tempo 240 (gain x2), CC 7 = 64, sidechain channel 1 added to channel 0.
@@ -177,7 +196,10 @@ fn the_vst2_shim_runs_a_block_with_sidechain_midi_and_transport() {
     CALLS.lock().unwrap().clear();
     unsafe { (e.set_parameter)(ep, 5, 1.0) };
     unsafe { (e.process_replacing)(ep, inputs.as_mut_ptr(), outputs.as_mut_ptr(), frames as i32) };
-    assert!(CALLS.lock().unwrap().contains(&14), "the plugin asked for an idle call (audioMasterNeedIdle)");
+    assert!(
+        CALLS.lock().unwrap().contains(&14),
+        "the plugin asked for an idle call (audioMasterNeedIdle)"
+    );
     call(19, 0, 0, std::ptr::null_mut(), 0.0);
     assert!(CALLS.lock().unwrap().contains(&13), "ioChanged");
     assert_eq!(e.initial_delay, 5120);

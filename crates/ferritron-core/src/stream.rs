@@ -13,7 +13,9 @@
 //!   locks or allocates); editors read the newest values ([`StreamReader`],
 //!   `ferritron.onStream` in web editors, `ui.stream` in GPU editors). While
 //!   no editor is open the writes are dropped, so an analysis nobody sees
-//!   costs nothing.
+//!   costs nothing, and the stream holds no buffers (they are made when the
+//!   first editor opens and freed when the last one closes; only the newest
+//!   values stay for readers).
 //! * A **tap** is a single-producer single-consumer ring of `f32`: the audio
 //!   thread writes samples ([`TapWriter::write`]), a [`Worker`](crate::Worker)
 //!   reads them ([`TapReader`]) and does the heavy work (an FFT) off the
@@ -30,7 +32,8 @@ use crate::util::{CachePadded, Swap, SwapReader, SwapWriter};
 pub const MAX_STREAM_LEN: usize = 1 << 22;
 
 struct ReaderState {
-    reader: SwapReader<Box<[f32]>>,
+    /// `None` while no editor is open (no buffers).
+    reader: Option<SwapReader<Box<[f32]>>>,
     /// The newest values taken from the triple buffer.
     latest: Vec<f32>,
     /// Counts new values; 0 = nothing was published yet.
@@ -44,16 +47,59 @@ pub struct DataShared {
     editors: OnceLock<Arc<AtomicU32>>,
     state: Mutex<ReaderState>,
     dropped: AtomicU64,
+    /// The audio thread's end of the triple buffer; `None` while no editor is open. Changed
+    /// only while holding `busy` (and `state`).
+    w: UnsafeCell<Option<SwapWriter<Box<[f32]>>>>,
+    /// Set while a `write` runs, or while the buffers are made or freed.
+    busy: AtomicBool,
 }
+
+// SAFETY: `w` is touched only while holding `busy` (see `StreamWriter::write` and `sync_buffers`).
+unsafe impl Sync for DataShared {}
+unsafe impl Send for DataShared {}
 
 impl DataShared {
     fn editor_open(&self) -> bool {
-        self.editors.get().is_some_and(|e| e.load(Ordering::Acquire) > 0)
+        self.editors
+            .get()
+            .is_some_and(|e| e.load(Ordering::Acquire) > 0)
+    }
+
+    /// Makes the buffers when an editor is open and frees them when none is (never on the audio
+    /// thread: when an editor opens or closes). Decided from the count under the lock, so the
+    /// last of several opens and closes at once decides.
+    fn sync_buffers(&self) {
+        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let open = self.editor_open();
+        if open == st.reader.is_some() {
+            return;
+        }
+        let made = if open {
+            let (w, r) = Swap::new(|| vec![0.0f32; self.len].into_boxed_slice());
+            st.reader = Some(r);
+            Some(w)
+        } else {
+            // keep the newest values for readers
+            self.refresh(&mut st);
+            st.reader = None;
+            None
+        };
+        // A write that comes meanwhile is dropped (as with two writes at once).
+        while self.busy.swap(true, Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        // SAFETY: `busy` is held, so no write uses `w`.
+        let old = std::mem::replace(unsafe { &mut *self.w.get() }, made);
+        self.busy.store(false, Ordering::Release);
+        drop(old);
     }
 
     fn refresh(&self, st: &mut ReaderState) {
-        if st.reader.has_new() {
-            let v = st.reader.read();
+        let Some(reader) = st.reader.as_mut() else {
+            return;
+        };
+        if reader.has_new() {
+            let v = reader.read();
             st.latest.clear();
             st.latest.extend_from_slice(v);
             st.seq += 1;
@@ -64,9 +110,6 @@ impl DataShared {
 /// The audio thread's end of a data stream (`ctx.streams().<key>`).
 pub struct StreamWriter {
     shared: Arc<DataShared>,
-    w: UnsafeCell<SwapWriter<Box<[f32]>>>,
-    /// Set while a `write` runs (see there).
-    busy: AtomicBool,
 }
 
 /// Clears a writer's `busy` flag when the write ends, however it ends.
@@ -78,24 +121,25 @@ impl Drop for Busy<'_> {
     }
 }
 
-// SAFETY: writes go through `busy`, one at a time: a write that comes while another one runs is
-// dropped. Everything else is atomics and a mutex.
-unsafe impl Sync for StreamWriter {}
-unsafe impl Send for StreamWriter {}
-
 impl StreamWriter {
-    /// A stream of `len` values (allocates; the generated `Streams` does this at instance creation).
+    /// A stream of `len` values. Its buffers are made when an editor opens (the generated
+    /// `Streams` makes the stream at instance creation).
     pub fn new(name: &'static str, len: usize) -> StreamWriter {
         let len = len.clamp(1, MAX_STREAM_LEN);
-        let (w, r) = Swap::new(|| vec![0.0f32; len].into_boxed_slice());
         let shared = Arc::new(DataShared {
             name,
             len,
             editors: OnceLock::new(),
-            state: Mutex::new(ReaderState { reader: r, latest: Vec::with_capacity(len), seq: 0 }),
+            state: Mutex::new(ReaderState {
+                reader: None,
+                latest: Vec::new(),
+                seq: 0,
+            }),
             dropped: AtomicU64::new(0),
+            w: UnsafeCell::new(None),
+            busy: AtomicBool::new(false),
         });
-        StreamWriter { shared, w: UnsafeCell::new(w), busy: AtomicBool::new(false) }
+        StreamWriter { shared }
     }
 
     /// Publishes `data` as the newest values (at most `len` are taken; a
@@ -104,16 +148,17 @@ impl StreamWriter {
     /// Call it from the audio thread only.
     pub fn write(&self, data: &[f32]) -> bool {
         // Another thread is writing right now: this write is dropped, the buffer is not shared.
-        if self.busy.swap(true, Ordering::Acquire) {
+        let shared = &*self.shared;
+        if shared.busy.swap(true, Ordering::Acquire) {
             return false;
         }
-        let _busy = Busy(&self.busy);
-        if !self.shared.editor_open() {
-            self.shared.dropped.fetch_add(1, Ordering::Relaxed);
+        let _busy = Busy(&shared.busy);
+        // SAFETY: only one write runs at a time, and the buffers change only under `busy`.
+        let w = unsafe { &mut *shared.w.get() };
+        let Some(w) = w.as_mut().filter(|_| shared.editor_open()) else {
+            shared.dropped.fetch_add(1, Ordering::Relaxed);
             return false;
-        }
-        // SAFETY: only one write runs at a time (`busy`), and only the audio thread writes (see the type's contract).
-        let w = unsafe { &mut *self.w.get() };
+        };
         let back = w.back();
         let n = data.len().min(back.len());
         back[..n].copy_from_slice(&data[..n]);
@@ -168,7 +213,11 @@ impl StreamReader {
     /// If values were published since the last call of this reader, copies
     /// the newest into `out` (replacing its contents) and returns `true`.
     pub fn read_new(&mut self, out: &mut Vec<f32>) -> bool {
-        let mut st = self.shared.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut st = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         self.shared.refresh(&mut st);
         if st.seq == self.seen {
             return false;
@@ -181,7 +230,11 @@ impl StreamReader {
 
     /// The newest values, or an empty vector when nothing was published yet.
     pub fn latest(&mut self) -> Vec<f32> {
-        let mut st = self.shared.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut st = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         self.shared.refresh(&mut st);
         self.seen = st.seq;
         st.latest.clone()
@@ -245,7 +298,8 @@ impl TapWriter {
         let free = s.cap - (head - tail) as usize;
         let n = data.len().min(free);
         if n < data.len() {
-            s.dropped.fetch_add((data.len() - n) as u64, Ordering::Relaxed);
+            s.dropped
+                .fetch_add((data.len() - n) as u64, Ordering::Relaxed);
         }
         let start = (head % s.cap as u64) as usize;
         let first = n.min(s.cap - start);
@@ -290,7 +344,8 @@ impl TapReader {
 
     /// Samples waiting.
     pub fn available(&self) -> usize {
-        (self.shared.head.load(Ordering::Acquire) - self.shared.tail.load(Ordering::Relaxed)) as usize
+        (self.shared.head.load(Ordering::Acquire) - self.shared.tail.load(Ordering::Relaxed))
+            as usize
     }
 
     /// Moves up to `out.len()` samples (oldest first) into `out`; returns how many.
@@ -377,20 +432,35 @@ impl StreamHub {
                 let _ = d.editors.set(editors.clone());
             }
         }
+        self.editors_changed();
+    }
+
+    /// Makes or frees the data streams' buffers after the count of open editors changed.
+    pub(crate) fn editors_changed(&self) {
+        for e in &self.entries {
+            if let StreamEntry::Data(d) = e {
+                d.sync_buffers();
+            }
+        }
     }
 
     pub(crate) fn reader(&self, name: &str) -> Option<StreamReader> {
         self.entries.iter().find_map(|e| match e {
-            StreamEntry::Data(d) if d.name == name => Some(StreamReader { shared: d.clone(), seen: 0 }),
+            StreamEntry::Data(d) if d.name == name => Some(StreamReader {
+                shared: d.clone(),
+                seen: 0,
+            }),
             _ => None,
         })
     }
 
     pub(crate) fn tap(&self, name: &str) -> Option<TapReader> {
         self.entries.iter().find_map(|e| match e {
-            StreamEntry::Tap(t) if t.name == name => {
-                t.taken.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).ok().map(|_| TapReader { shared: t.clone() })
-            }
+            StreamEntry::Tap(t) if t.name == name => t
+                .taken
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .ok()
+                .map(|_| TapReader { shared: t.clone() }),
             _ => None,
         })
     }
@@ -433,6 +503,7 @@ mod tests {
         assert_eq!(w.dropped(), 1);
         assert!(r.latest().is_empty());
         editors.store(1, Ordering::Release);
+        hub.editors_changed();
         assert!(w.write(&[1.0, 2.0]));
         assert!(w.write(&[3.0, 4.0, 5.0, 6.0, 7.0]));
         let mut out = Vec::new();
@@ -453,7 +524,10 @@ mod tests {
         w.write(&[1.0, 2.0]);
         let mut out = Vec::new();
         assert!(a.read_new(&mut out));
-        assert!(b.read_new(&mut out), "the second reader is not starved by the first");
+        assert!(
+            b.read_new(&mut out),
+            "the second reader is not starved by the first"
+        );
         assert!(hub.reader("nope").is_none());
     }
 
@@ -500,7 +574,10 @@ mod tests {
         assert_eq!(all, [5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0]);
         assert_eq!(r.read(&mut all), 0);
         drop(r);
-        assert!(hub.tap("t").is_some(), "the reader can be taken again after it is dropped");
+        assert!(
+            hub.tap("t").is_some(),
+            "the reader can be taken again after it is dropped"
+        );
     }
 
     #[test]
@@ -542,6 +619,30 @@ mod tests {
             }
         }
         t.join().unwrap();
+    }
+
+    #[test]
+    fn a_data_stream_holds_buffers_only_while_an_editor_is_open() {
+        let w = StreamWriter::new("s", 1000);
+        let hub = StreamHub::new(vec![w.entry()]);
+        let editors = Arc::new(AtomicU32::new(0));
+        hub.link(&editors);
+        let has = |w: &StreamWriter| unsafe { (*w.shared.w.get()).is_some() };
+        assert!(!has(&w), "no editor: no buffers");
+        editors.store(1, Ordering::Release);
+        hub.editors_changed();
+        assert!(has(&w));
+        assert!(w.write(&[5.0; 3]));
+        editors.store(0, Ordering::Release);
+        hub.editors_changed();
+        assert!(!has(&w), "the last editor closed: freed");
+        assert!(!w.write(&[6.0]), "dropped");
+        let mut r = hub.reader("s").unwrap();
+        assert_eq!(
+            &r.latest()[..4],
+            &[5.0, 5.0, 5.0, 0.0],
+            "the newest values stay readable"
+        );
     }
 
     /// A6: two threads writing a data stream at once: a write that overlaps another is dropped,
@@ -597,7 +698,11 @@ mod tests {
         let mut buf = [0.0f32; 64];
         while !writers.iter().all(|t| t.is_finished()) {
             let n = r.read(&mut buf);
-            assert!(buf[..n].iter().all(|v| *v == 1.0 || *v == 2.0), "{:?}", &buf[..n]);
+            assert!(
+                buf[..n].iter().all(|v| *v == 1.0 || *v == 2.0),
+                "{:?}",
+                &buf[..n]
+            );
         }
         for t in writers {
             t.join().unwrap();

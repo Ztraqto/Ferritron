@@ -59,10 +59,20 @@ impl Swap {
     /// Makes the pair; `make` builds the three values (allocate here, not later).
     pub fn new<T: Send>(mut make: impl FnMut() -> T) -> (SwapWriter<T>, SwapReader<T>) {
         let inner = std::sync::Arc::new(SwapInner {
-            slots: [std::cell::UnsafeCell::new(make()), std::cell::UnsafeCell::new(make()), std::cell::UnsafeCell::new(make())],
+            slots: [
+                std::cell::UnsafeCell::new(make()),
+                std::cell::UnsafeCell::new(make()),
+                std::cell::UnsafeCell::new(make()),
+            ],
             middle: std::sync::atomic::AtomicU8::new(1),
         });
-        (SwapWriter { inner: inner.clone(), back: 0 }, SwapReader { inner, front: 2 })
+        (
+            SwapWriter {
+                inner: inner.clone(),
+                back: 0,
+            },
+            SwapReader { inner, front: 2 },
+        )
     }
 }
 
@@ -81,7 +91,10 @@ impl<T> SwapWriter<T> {
     /// Makes the back value the one the reader sees next; the writer then
     /// gets a recycled value to overwrite (it holds old contents).
     pub fn publish(&mut self) {
-        let old = self.inner.middle.swap(self.back | DIRTY, std::sync::atomic::Ordering::AcqRel);
+        let old = self
+            .inner
+            .middle
+            .swap(self.back | DIRTY, std::sync::atomic::Ordering::AcqRel);
         self.back = old & 3;
     }
 }
@@ -152,7 +165,11 @@ mod tests {
 /// A development switch from the environment (`FERRITRON_TRACE`, `FERRITRON_ISOLATION`, ...): always `None` in a
 /// build with the `shipping` feature (security hardening F-2), so a released plugin cannot be steered by them.
 pub fn dev_env(name: &str) -> Option<std::ffi::OsString> {
-    if cfg!(feature = "shipping") { None } else { std::env::var_os(name) }
+    if cfg!(feature = "shipping") {
+        None
+    } else {
+        std::env::var_os(name)
+    }
 }
 
 /// Opens (creating it) the file `name` in the system's temporary folder for writing, appending or
@@ -166,11 +183,16 @@ pub fn open_temp_file(name: &str, append: bool) -> std::io::Result<std::fs::File
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-        options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
         let file = options.open(&path)?;
         let meta = file.metadata()?;
         if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } {
-            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{} belongs to another user", path.display())));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("{} belongs to another user", path.display()),
+            ));
         }
         Ok(file)
     }
@@ -195,7 +217,10 @@ pub fn private_temp_dir(name: &str) -> std::io::Result<std::path::PathBuf> {
         }
         let meta = std::fs::symlink_metadata(&dir)?;
         if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
-            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{} is not a private folder of this user", dir.display())));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("{} is not a private folder of this user", dir.display()),
+            ));
         }
         Ok(dir)
     }
@@ -229,7 +254,13 @@ mod temp_file_tests {
         super::append_temp_log(&name, "one");
         super::append_temp_log(&name, "two");
         let path = std::env::temp_dir().join(&name);
-        assert_eq!(std::fs::read_to_string(&path).unwrap().lines().collect::<Vec<_>>(), ["one", "two"]);
+        assert_eq!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .lines()
+                .collect::<Vec<_>>(),
+            ["one", "two"]
+        );
         let _ = std::fs::remove_file(path);
     }
 
@@ -254,7 +285,10 @@ mod dev_env_tests {
     fn development_switches_follow_the_shipping_feature() {
         // SAFETY: test-only, single variable owned by this test.
         unsafe { std::env::set_var("FERRITRON_DEV_ENV_PROBE", "1") };
-        assert_eq!(super::dev_env("FERRITRON_DEV_ENV_PROBE").is_some(), !cfg!(feature = "shipping"));
+        assert_eq!(
+            super::dev_env("FERRITRON_DEV_ENV_PROBE").is_some(),
+            !cfg!(feature = "shipping")
+        );
         unsafe { std::env::remove_var("FERRITRON_DEV_ENV_PROBE") };
     }
 }
@@ -262,5 +296,9 @@ mod dev_env_tests {
 /// The name of a Ferritron thread: `name` in development builds, the short neutral `short` in
 /// shipping builds (security plan PX-9: no hint for someone reading a debugger's thread list).
 pub fn thread_name(name: &str, short: &str) -> String {
-    if cfg!(feature = "shipping") { short.to_string() } else { name.to_string() }
+    if cfg!(feature = "shipping") {
+        short.to_string()
+    } else {
+        name.to_string()
+    }
 }

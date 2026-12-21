@@ -3,7 +3,8 @@
 //! Ferritron does not ship the SDK: it is found by Ferritron's rule
 //! (`ferritron_build::sdk`: `VST3_SDK_DIR`, `sdk.toml`, the managed folder).
 
-const HINT: &str = "Or build without VST3: ferritron = { ..., default-features = false, features = [\"clap\"] }";
+const HINT: &str =
+    "Or build without VST3: ferritron = { ..., default-features = false, features = [\"clap\"] }";
 
 fn main() {
     ferritron_build::rerun_if_changed(["shim/vst3_shim.cpp"]);
@@ -13,7 +14,13 @@ fn main() {
         return;
     }
     let mut build = cc::Build::new();
-    build.cpp(true).std("c++17").flag_if_supported("/EHsc").include(&sdk).include(ferritron_build::abi_include()).file("shim/vst3_shim.cpp");
+    build
+        .cpp(true)
+        .std("c++17")
+        .flag_if_supported("/EHsc")
+        .include(&sdk)
+        .include(ferritron_build::abi_include())
+        .file("shim/vst3_shim.cpp");
     if let Some(ara) = &ara {
         build.include(ara).define("FERRITRON_HAVE_ARA", None);
     }
@@ -21,9 +28,18 @@ fn main() {
         build.flag_if_supported(flag);
     }
     // BL-7: a shim compiled before with the same inputs is taken from Ferritron's cache.
-    let mut inputs = vec![std::path::PathBuf::from("shim/vst3_shim.cpp"), ferritron_build::abi_include(), sdk.join("pluginterfaces")];
+    let mut inputs = vec![
+        std::path::PathBuf::from("shim/vst3_shim.cpp"),
+        ferritron_build::abi_include(),
+        sdk.join("pluginterfaces"),
+    ];
     inputs.extend(ara.iter().map(|a| a.join("ARA_API")));
-    let cache = ferritron_build::ShimCache::new("ferritron_vst3_shim", &inputs, build.get_compiler().path(), true);
+    let cache = ferritron_build::ShimCache::new(
+        "ferritron_vst3_shim",
+        &inputs,
+        build.get_compiler().path(),
+        true,
+    );
     if !cache.restore() {
         build.compile("ferritron_vst3_shim");
         cache.store();

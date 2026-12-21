@@ -14,7 +14,12 @@ fn record(s: &mut Scene, layout: &Layout) {
             0 => s.fill_rect(Rect::new(x, y, 16.0, 8.0), Color::hex(0x3d4455)),
             1 => s.fill_round_rect(Rect::new(x, y, 16.0, 8.0), 3.0, Color::hex(0xff9f1c)),
             2 => s.fill_circle(Point::new(x + 8.0, y + 4.0), 4.0, Color::hex(0x2ec4b6)),
-            _ => s.stroke_line(Point::new(x, y), Point::new(x + 16.0, y + 8.0), &Stroke::width(1.5), Color::WHITE),
+            _ => s.stroke_line(
+                Point::new(x, y),
+                Point::new(x + 16.0, y + 8.0),
+                &Stroke::width(1.5),
+                Color::WHITE,
+            ),
         }
     }
     s.text(layout, Point::new(10.0, 10.0), Color::WHITE);
@@ -24,7 +29,11 @@ fn record(s: &mut Scene, layout: &Layout) {
 #[ignore = "timing: run in release mode"]
 fn prepare_10k_shapes_and_5k_glyphs() {
     let mut fonts = Fonts::new();
-    let chain = fonts.query(&FontQuery { families: &["Segoe UI"], language: Some("ja"), ..Default::default() });
+    let chain = fonts.query(&FontQuery {
+        families: &["Segoe UI"],
+        language: Some("ja"),
+        ..Default::default()
+    });
     if chain.0.is_empty() {
         eprintln!("skipped: no fonts");
         return;
@@ -33,7 +42,11 @@ fn prepare_10k_shapes_and_5k_glyphs() {
     while text.chars().count() < 5000 {
         text.push_str("Volume 音量 Frequency 周波数 -6.0 dB ");
     }
-    let layout = Layout::new(&fonts, &text, &TextStyle::new(chain, 12.0).with_max_width(1900.0));
+    let layout = Layout::new(
+        &fonts,
+        &text,
+        &TextStyle::new(chain, 12.0).with_max_width(1900.0),
+    );
     println!("glyphs in the layout: {}", layout.glyphs().len());
     let images = ImageStore::new();
     let opts = RenderOptions::new((1920, 1080)).with_clear(Color::BLACK);
@@ -46,7 +59,10 @@ fn prepare_10k_shapes_and_5k_glyphs() {
     let rec_first = t.elapsed();
     let t = Instant::now();
     let st = prep.plan(&scene, &images, &opts);
-    println!("first frame: record {rec_first:?}, prepare {:?} (glyphs rasterized into the atlas) {st:?}", t.elapsed());
+    println!(
+        "first frame: record {rec_first:?}, prepare {:?} (glyphs rasterized into the atlas) {st:?}",
+        t.elapsed()
+    );
 
     let mut best_rec = std::time::Duration::MAX;
     let mut best_plan = std::time::Duration::MAX;
@@ -72,10 +88,15 @@ fn prepare_changing_spectrum_fill() {
     let opts = RenderOptions::new((1600, 600)).with_clear(Color::BLACK);
     let paint = Color::new(0.2, 0.6, 1.0, 0.5);
     let pts = |frame: usize| -> Vec<Point> {
-        (0..1024).map(|i| {
-            let x = i as f32 * 1600.0 / 1023.0;
-            Point::new(x, 300.0 + 200.0 * ((x * 0.013 + frame as f32 * 0.1).sin() * (x * 0.002).cos()))
-        }).collect()
+        (0..1024)
+            .map(|i| {
+                let x = i as f32 * 1600.0 / 1023.0;
+                Point::new(
+                    x,
+                    300.0 + 200.0 * ((x * 0.013 + frame as f32 * 0.1).sin() * (x * 0.002).cos()),
+                )
+            })
+            .collect()
     };
     for mode in ["fill_path", "fill_under_polyline"] {
         let mut scene = Scene::new();

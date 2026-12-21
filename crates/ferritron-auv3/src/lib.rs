@@ -17,6 +17,8 @@
 /// The plugin's Audio Unit v2 for `desc`, registered by the principal class.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[unsafe(no_mangle)]
-pub extern "C" fn ferritron_auv3_factory(desc: *const ferritron_au::sys::AudioComponentDescription) -> *mut std::ffi::c_void {
+pub extern "C" fn ferritron_auv3_factory(
+    desc: *const ferritron_au::sys::AudioComponentDescription,
+) -> *mut std::ffi::c_void {
     ferritron_au::factory(desc)
 }

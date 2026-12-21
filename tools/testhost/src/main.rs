@@ -47,7 +47,15 @@ unsafe extern "C" {
     ) -> i32;
     fn ferritron_testhost_shared_runtime(a: *const u16, b: *const u16) -> i32;
     #[cfg(have_clap)]
-    fn ferritron_testhost_clap_gui(binary: *const u16, shots: *const u16, x: i32, y: i32, scale: f64, resize_w: i32, resize_h: i32) -> i32;
+    fn ferritron_testhost_clap_gui(
+        binary: *const u16,
+        shots: *const u16,
+        x: i32,
+        y: i32,
+        scale: f64,
+        resize_w: i32,
+        resize_h: i32,
+    ) -> i32;
     #[cfg(have_clap)]
     fn ferritron_testhost_clap_render(binary: *const u16) -> i32;
 }
@@ -64,7 +72,11 @@ fn main() -> ExitCode {
     if all.first().map(String::as_str) == Some("--shared-runtime") && all.len() == 3 {
         let (a, b) = (wide(all[1].as_ref()), wide(all[2].as_ref()));
         let code = unsafe { ferritron_testhost_shared_runtime(a.as_ptr(), b.as_ptr()) };
-        return if code == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+        return if code == 0 {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
     }
     let mut args = std::env::args().skip(1);
     let (mut bundle, mut seconds, mut param, mut gui, mut click) = (None, 10.0, -1.0, None, (0, 0));
@@ -74,7 +86,15 @@ fn main() -> ExitCode {
     let set_env = |name: &str, value: &str| unsafe { std::env::set_var(name, value) };
     while let Some(arg) = args.next() {
         let numbers = |count: usize, args: &mut dyn Iterator<Item = String>| -> String {
-            (0..count).map(|_| args.next().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0).to_string()).collect::<Vec<_>>().join(",")
+            (0..count)
+                .map(|_| {
+                    args.next()
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .unwrap_or(0.0)
+                        .to_string()
+                })
+                .collect::<Vec<_>>()
+                .join(",")
         };
         match arg.as_str() {
             "--instances" => {
@@ -86,7 +106,10 @@ fn main() -> ExitCode {
             "--wheel" => script.push(format!("wheel:{}", numbers(3, &mut args))),
             "--leave" => script.push("leave".into()),
             "--bmp" => set_env("FERRITRON_TESTHOST_BMP", "1"),
-            "--bench" => set_env("FERRITRON_TESTHOST_BENCH", &args.next().unwrap_or_else(|| "20000".into())),
+            "--bench" => set_env(
+                "FERRITRON_TESTHOST_BENCH",
+                &args.next().unwrap_or_else(|| "20000".into()),
+            ),
             "--seconds" => seconds = args.next().and_then(|v| v.parse().ok()).unwrap_or(seconds),
             "--param" => param = args.next().and_then(|v| v.parse().ok()).unwrap_or(param),
             "--gui" => gui = args.next(),
@@ -95,7 +118,9 @@ fn main() -> ExitCode {
                 let mut n = || args.next().and_then(|v| v.parse().ok()).unwrap_or(0);
                 click = (n(), n());
             }
-            "--pulse-param-at" => pulse_at = args.next().and_then(|v| v.parse().ok()).unwrap_or(-1.0),
+            "--pulse-param-at" => {
+                pulse_at = args.next().and_then(|v| v.parse().ok()).unwrap_or(-1.0)
+            }
             "--scale" => scale = args.next().and_then(|v| v.parse().ok()).unwrap_or(0.0),
             "--resize" => {
                 let mut n = || args.next().and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -108,10 +133,17 @@ fn main() -> ExitCode {
         set_env("FERRITRON_TESTHOST_SCRIPT", &script.join(";"));
     }
     let Some(bundle) = bundle else {
-        eprintln!("usage: ferritron-testhost <bundle.vst3 | plugin.vst2.dll | plugin.clap> [--seconds N] [--param NORMALIZED]");
+        eprintln!(
+            "usage: ferritron-testhost <bundle.vst3 | plugin.vst2.dll | plugin.clap> [--seconds N] [--param NORMALIZED]"
+        );
         return ExitCode::FAILURE;
     };
-    let gui: Option<Vec<u16>> = gui.map(|d| std::ffi::OsStr::new(&d).encode_wide().chain(Some(0)).collect());
+    let gui: Option<Vec<u16>> = gui.map(|d| {
+        std::ffi::OsStr::new(&d)
+            .encode_wide()
+            .chain(Some(0))
+            .collect()
+    });
     let gui_ptr = gui.as_ref().map_or(std::ptr::null(), |g| g.as_ptr());
     // A .clap file is the binary itself; for CLAP only the editor checks exist.
     if bundle.extension().is_some_and(|e| e == "clap") {
@@ -120,14 +152,32 @@ fn main() -> ExitCode {
             let wide: Vec<u16> = bundle.as_os_str().encode_wide().chain(Some(0)).collect();
             if render {
                 let code = unsafe { ferritron_testhost_clap_render(wide.as_ptr()) };
-                return if code == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+                return if code == 0 {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                };
             }
             if gui_ptr.is_null() {
                 eprintln!("for .clap files, pass --gui SHOT_DIR or --render");
                 return ExitCode::FAILURE;
             }
-            let code = unsafe { ferritron_testhost_clap_gui(wide.as_ptr(), gui_ptr, click.0, click.1, scale, resize.0, resize.1) };
-            return if code == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+            let code = unsafe {
+                ferritron_testhost_clap_gui(
+                    wide.as_ptr(),
+                    gui_ptr,
+                    click.0,
+                    click.1,
+                    scale,
+                    resize.0,
+                    resize.1,
+                )
+            };
+            return if code == 0 {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            };
         }
         #[cfg(not(have_clap))]
         {
@@ -137,9 +187,32 @@ fn main() -> ExitCode {
     }
     let name = bundle.file_name().expect("bundle path has a file name");
     // A VST 3 bundle holds its binary; a .dll is the binary itself (a VST 2 plugin).
-    let binary = if bundle.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll")) { bundle.clone() } else { bundle.join("Contents").join("x86_64-win").join(name) };
+    let binary = if bundle
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("dll"))
+    {
+        bundle.clone()
+    } else {
+        bundle.join("Contents").join("x86_64-win").join(name)
+    };
     let wide: Vec<u16> = binary.as_os_str().encode_wide().chain(Some(0)).collect();
-    let code =
-        unsafe { ferritron_testhost_run(wide.as_ptr(), seconds, param, gui_ptr, click.0, click.1, scale, resize.0, resize.1, pulse_at) };
-    if code == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+    let code = unsafe {
+        ferritron_testhost_run(
+            wide.as_ptr(),
+            seconds,
+            param,
+            gui_ptr,
+            click.0,
+            click.1,
+            scale,
+            resize.0,
+            resize.1,
+            pulse_at,
+        )
+    };
+    if code == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }

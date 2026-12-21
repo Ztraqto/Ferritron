@@ -35,7 +35,11 @@ impl Stops {
     /// From `(offset, color)` pairs; at most 16 are used. Offsets are clamped to 0..=1 and made
     /// non-decreasing.
     pub fn new(stops: &[(f32, Color)]) -> Stops {
-        let mut s = Stops { n: 0, offsets: [0.0; MAX_STOPS], colors: [Color::TRANSPARENT; MAX_STOPS] };
+        let mut s = Stops {
+            n: 0,
+            offsets: [0.0; MAX_STOPS],
+            colors: [Color::TRANSPARENT; MAX_STOPS],
+        };
         let mut last = 0.0f32;
         for (o, c) in stops.iter().take(MAX_STOPS) {
             let o = o.clamp(0.0, 1.0).max(last);
@@ -86,11 +90,23 @@ impl Stops {
 pub enum Paint {
     Solid(Color),
     /// Gradient along `start -> end` (local coordinates at the time of drawing).
-    Linear { start: Point, end: Point, stops: Stops },
-    Radial { center: Point, radius: f32, stops: Stops },
+    Linear {
+        start: Point,
+        end: Point,
+        stops: Stops,
+    },
+    Radial {
+        center: Point,
+        radius: f32,
+        stops: Stops,
+    },
     /// An image; `transform` maps image pixels to local coordinates. Outside the image the edge
     /// pixels repeat.
-    Image { image: ImageId, transform: Affine, sampling: Sampling },
+    Image {
+        image: ImageId,
+        transform: Affine,
+        sampling: Sampling,
+    },
 }
 
 impl From<Color> for Paint {
@@ -123,27 +139,85 @@ pub struct PathRef {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Op {
-    Rect { rect: Rect, paint: u32 },
-    RoundRect { rect: Rect, radius: f32, paint: u32 },
-    Ellipse { center: Point, rx: f32, ry: f32, paint: u32 },
+    Rect {
+        rect: Rect,
+        paint: u32,
+    },
+    RoundRect {
+        rect: Rect,
+        radius: f32,
+        paint: u32,
+    },
+    Ellipse {
+        center: Point,
+        rx: f32,
+        ry: f32,
+        paint: u32,
+    },
     /// One straight segment with the same cap on both ends.
-    Line { a: Point, b: Point, width: f32, cap: Cap, paint: u32 },
+    Line {
+        a: Point,
+        b: Point,
+        width: f32,
+        cap: Cap,
+        paint: u32,
+    },
     /// A polyline with round joins: points in the arena `pts[p0..p1]`.
-    Polyline { p0: u32, p1: u32, width: f32, cap: Cap, paint: u32 },
+    Polyline {
+        p0: u32,
+        p1: u32,
+        width: f32,
+        cap: Cap,
+        paint: u32,
+    },
     /// The area between a polyline (points in `pts[p0..p1]`, increasing x) and the horizontal
     /// line `y = baseline`.
-    FillUnder { p0: u32, p1: u32, baseline: f32, paint: u32 },
-    FillPath { path: PathRef, rule: FillRule, paint: u32 },
-    StrokePath { path: PathRef, stroke: u32, paint: u32 },
-    Shadow { rect: Rect, radius: f32, style: ShadowStyle },
+    FillUnder {
+        p0: u32,
+        p1: u32,
+        baseline: f32,
+        paint: u32,
+    },
+    FillPath {
+        path: PathRef,
+        rule: FillRule,
+        paint: u32,
+    },
+    StrokePath {
+        path: PathRef,
+        stroke: u32,
+        paint: u32,
+    },
+    Shadow {
+        rect: Rect,
+        radius: f32,
+        style: ShadowStyle,
+    },
     /// Blur what is already drawn in the current target, under a rounded rectangle.
-    BackdropBlur { rect: Rect, radius: f32, blur: f32 },
-    Image { image: ImageId, dst: Rect, sampling: Sampling },
+    BackdropBlur {
+        rect: Rect,
+        radius: f32,
+        blur: f32,
+    },
+    Image {
+        image: ImageId,
+        dst: Rect,
+        sampling: Sampling,
+    },
     /// Positioned glyphs: range of `Scene::glyphs`, font in `Scene::fonts`.
-    Glyphs { run: u32, paint: u32 },
+    Glyphs {
+        run: u32,
+        paint: u32,
+    },
     PushClipRect(Rect),
-    PushClipRoundRect { rect: Rect, radius: f32 },
-    PushClipPath { path: PathRef, rule: FillRule },
+    PushClipRoundRect {
+        rect: Rect,
+        radius: f32,
+    },
+    PushClipPath {
+        path: PathRef,
+        rule: FillRule,
+    },
     PopClip,
     PushTransform(Affine),
     PopTransform,
@@ -269,7 +343,13 @@ impl Scene {
             h = fnv(h, p.x.to_bits());
             h = fnv(h, p.y.to_bits());
         }
-        PathRef { v0, v1: self.verbs.len() as u32, p0, p1: self.pts.len() as u32, hash: h }
+        PathRef {
+            v0,
+            v1: self.verbs.len() as u32,
+            p0,
+            p1: self.pts.len() as u32,
+            hash: h,
+        }
     }
 
     // ---- filling -------------------------------------------------------------------------
@@ -281,7 +361,11 @@ impl Scene {
 
     pub fn fill_round_rect(&mut self, rect: Rect, radius: f32, paint: impl Into<Paint>) {
         let paint = self.paint_id(paint.into());
-        self.ops.push(Op::RoundRect { rect, radius, paint });
+        self.ops.push(Op::RoundRect {
+            rect,
+            radius,
+            paint,
+        });
     }
 
     pub fn fill_circle(&mut self, center: Point, radius: f32, paint: impl Into<Paint>) {
@@ -290,7 +374,12 @@ impl Scene {
 
     pub fn fill_ellipse(&mut self, center: Point, rx: f32, ry: f32, paint: impl Into<Paint>) {
         let paint = self.paint_id(paint.into());
-        self.ops.push(Op::Ellipse { center, rx, ry, paint });
+        self.ops.push(Op::Ellipse {
+            center,
+            rx,
+            ry,
+            paint,
+        });
     }
 
     pub fn fill_path(&mut self, path: &Path, rule: FillRule, paint: impl Into<Paint>) {
@@ -308,18 +397,34 @@ impl Scene {
     pub fn stroke_line(&mut self, a: Point, b: Point, stroke: &Stroke, paint: impl Into<Paint>) {
         let paint = self.paint_id(paint.into());
         match stroke.dash {
-            None => self.ops.push(Op::Line { a, b, width: stroke.width, cap: stroke.cap, paint }),
+            None => self.ops.push(Op::Line {
+                a,
+                b,
+                width: stroke.width,
+                cap: stroke.cap,
+                paint,
+            }),
             Some(dash) => {
                 let mut src = std::mem::take(&mut self.scratch);
                 let mut dashed = std::mem::take(&mut self.scratch2);
                 src.clear();
                 src.pts.extend_from_slice(&[a, b]);
-                src.subs.push(SubPath { start: 0, end: 2, closed: false });
+                src.subs.push(SubPath {
+                    start: 0,
+                    end: 2,
+                    closed: false,
+                });
                 dash_flat(&src, &dash, &mut dashed);
                 for s in &dashed.subs {
                     let p = dashed.sub_points(s);
                     if p.len() >= 2 {
-                        self.ops.push(Op::Line { a: p[0], b: p[p.len() - 1], width: stroke.width, cap: stroke.cap, paint });
+                        self.ops.push(Op::Line {
+                            a: p[0],
+                            b: p[p.len() - 1],
+                            width: stroke.width,
+                            cap: stroke.cap,
+                            paint,
+                        });
                     }
                 }
                 self.scratch = src;
@@ -339,21 +444,37 @@ impl Scene {
             None => {
                 let p0 = self.pts.len() as u32;
                 self.pts.extend_from_slice(points);
-                self.ops.push(Op::Polyline { p0, p1: self.pts.len() as u32, width: stroke.width, cap: stroke.cap, paint });
+                self.ops.push(Op::Polyline {
+                    p0,
+                    p1: self.pts.len() as u32,
+                    width: stroke.width,
+                    cap: stroke.cap,
+                    paint,
+                });
             }
             Some(dash) => {
                 let mut src = std::mem::take(&mut self.scratch);
                 let mut dashed = std::mem::take(&mut self.scratch2);
                 src.clear();
                 src.pts.extend_from_slice(points);
-                src.subs.push(SubPath { start: 0, end: points.len() as u32, closed: false });
+                src.subs.push(SubPath {
+                    start: 0,
+                    end: points.len() as u32,
+                    closed: false,
+                });
                 dash_flat(&src, &dash, &mut dashed);
                 for s in &dashed.subs {
                     let p = dashed.sub_points(s);
                     if p.len() >= 2 {
                         let p0 = self.pts.len() as u32;
                         self.pts.extend_from_slice(p);
-                        self.ops.push(Op::Polyline { p0, p1: self.pts.len() as u32, width: stroke.width, cap: stroke.cap, paint });
+                        self.ops.push(Op::Polyline {
+                            p0,
+                            p1: self.pts.len() as u32,
+                            width: stroke.width,
+                            cap: stroke.cap,
+                            paint,
+                        });
                     }
                 }
                 self.scratch = src;
@@ -366,14 +487,24 @@ impl Scene {
     /// fill, guide D-6). The points must go left to right (x not decreasing). Unlike
     /// `fill_path`, this is not rasterized into the mask cache: on the GPU every segment is one
     /// analytic instance, so a shape that changes every frame costs no rasterization.
-    pub fn fill_under_polyline(&mut self, points: &[Point], baseline: f32, paint: impl Into<Paint>) {
+    pub fn fill_under_polyline(
+        &mut self,
+        points: &[Point],
+        baseline: f32,
+        paint: impl Into<Paint>,
+    ) {
         if points.len() < 2 {
             return;
         }
         let paint = self.paint_id(paint.into());
         let p0 = self.pts.len() as u32;
         self.pts.extend_from_slice(points);
-        self.ops.push(Op::FillUnder { p0, p1: self.pts.len() as u32, baseline, paint });
+        self.ops.push(Op::FillUnder {
+            p0,
+            p1: self.pts.len() as u32,
+            baseline,
+            paint,
+        });
     }
 
     /// Stroke a path (joins, caps and dashes as in `stroke`). Rendered through the mask cache.
@@ -385,7 +516,11 @@ impl Scene {
         self.strokes.push(*stroke);
         let sid = (self.strokes.len() - 1) as u32;
         let path = self.add_path(&path.verbs, &path.pts);
-        self.ops.push(Op::StrokePath { path, stroke: sid, paint });
+        self.ops.push(Op::StrokePath {
+            path,
+            stroke: sid,
+            paint,
+        });
     }
 
     pub fn stroke_rect(&mut self, rect: Rect, stroke: &Stroke, paint: impl Into<Paint>) {
@@ -396,7 +531,13 @@ impl Scene {
         self.scratch_path = p;
     }
 
-    pub fn stroke_round_rect(&mut self, rect: Rect, radius: f32, stroke: &Stroke, paint: impl Into<Paint>) {
+    pub fn stroke_round_rect(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        stroke: &Stroke,
+        paint: impl Into<Paint>,
+    ) {
         let mut p = std::mem::take(&mut self.scratch_path);
         p.clear();
         p.round_rect(rect, radius);
@@ -404,7 +545,13 @@ impl Scene {
         self.scratch_path = p;
     }
 
-    pub fn stroke_circle(&mut self, center: Point, radius: f32, stroke: &Stroke, paint: impl Into<Paint>) {
+    pub fn stroke_circle(
+        &mut self,
+        center: Point,
+        radius: f32,
+        stroke: &Stroke,
+        paint: impl Into<Paint>,
+    ) {
         let mut p = std::mem::take(&mut self.scratch_path);
         p.clear();
         p.circle(center, radius);
@@ -418,7 +565,13 @@ impl Scene {
     /// Draw the first line of `layout` with its baseline at `at.y`, anchored at `at.x` by
     /// `align` (`Start`: `at.x` is the left edge, `Center`: the middle, `End`: the right edge).
     /// Returns the left edge it was drawn at.
-    pub fn text_line(&mut self, layout: &crate::text::Layout, at: Point, align: crate::text::Align, paint: impl Into<Paint>) -> f32 {
+    pub fn text_line(
+        &mut self,
+        layout: &crate::text::Layout,
+        at: Point,
+        align: crate::text::Align,
+        paint: impl Into<Paint>,
+    ) -> f32 {
         let w = layout.width();
         let x = match align {
             crate::text::Align::Start => at.x,
@@ -438,11 +591,23 @@ impl Scene {
             let g0 = self.glyphs.len() as u32;
             let mut j = i;
             while j < gl.len() && gl[j].font == f {
-                self.glyphs.push(SceneGlyph { glyph: gl[j].glyph, x: origin.x + gl[j].x, y: origin.y + gl[j].y });
+                self.glyphs.push(SceneGlyph {
+                    glyph: gl[j].glyph,
+                    x: origin.x + gl[j].x,
+                    y: origin.y + gl[j].y,
+                });
                 j += 1;
             }
-            self.runs.push(GlyphRun { font: layout.fonts()[f as usize].clone(), size: layout.font_size(), g0, g1: self.glyphs.len() as u32 });
-            self.ops.push(Op::Glyphs { run: (self.runs.len() - 1) as u32, paint });
+            self.runs.push(GlyphRun {
+                font: layout.fonts()[f as usize].clone(),
+                size: layout.font_size(),
+                g0,
+                g1: self.glyphs.len() as u32,
+            });
+            self.ops.push(Op::Glyphs {
+                run: (self.runs.len() - 1) as u32,
+                paint,
+            });
             i = j;
         }
     }
@@ -451,7 +616,11 @@ impl Scene {
 
     /// A soft shadow of a rounded rectangle (draw it before the shape that casts it).
     pub fn shadow(&mut self, rect: Rect, radius: f32, style: ShadowStyle) {
-        self.ops.push(Op::Shadow { rect, radius, style });
+        self.ops.push(Op::Shadow {
+            rect,
+            radius,
+            style,
+        });
     }
 
     /// Blur what is already drawn under a rounded rectangle: a frosted backdrop, for example
@@ -485,10 +654,21 @@ impl Scene {
         }
         let m = style.blur * 2.0 + style.offset.x.abs().max(style.offset.y.abs()) + 2.0;
         let hole = rect.translate(style.offset);
-        let band = ShadowStyle { offset: Point::new(0.0, 0.0), ..style };
+        let band = ShadowStyle {
+            offset: Point::new(0.0, 0.0),
+            ..style
+        };
         self.push_clip_round_rect(rect, radius);
-        self.shadow(Rect::new(hole.x - m, hole.y - m, hole.w + 2.0 * m, m), 0.0, band);
-        self.shadow(Rect::new(hole.x - m, hole.bottom(), hole.w + 2.0 * m, m), 0.0, band);
+        self.shadow(
+            Rect::new(hole.x - m, hole.y - m, hole.w + 2.0 * m, m),
+            0.0,
+            band,
+        );
+        self.shadow(
+            Rect::new(hole.x - m, hole.bottom(), hole.w + 2.0 * m, m),
+            0.0,
+            band,
+        );
         self.shadow(Rect::new(hole.x - m, hole.y, m, hole.h), 0.0, band);
         self.shadow(Rect::new(hole.right(), hole.y, m, hole.h), 0.0, band);
         self.pop_clip();
@@ -496,12 +676,20 @@ impl Scene {
 
     /// Draw an image stretched over `dst` (bilinear).
     pub fn image(&mut self, image: ImageId, dst: Rect) {
-        self.ops.push(Op::Image { image, dst, sampling: Sampling::Linear });
+        self.ops.push(Op::Image {
+            image,
+            dst,
+            sampling: Sampling::Linear,
+        });
     }
 
     /// Draw an image stretched over `dst` with the given sampling.
     pub fn image_sampled(&mut self, image: ImageId, dst: Rect, sampling: Sampling) {
-        self.ops.push(Op::Image { image, dst, sampling });
+        self.ops.push(Op::Image {
+            image,
+            dst,
+            sampling,
+        });
     }
 
     // ---- state -----------------------------------------------------------------------------
@@ -576,23 +764,112 @@ impl Scene {
         let g0 = self.glyphs.len() as u32;
         self.glyphs.extend_from_slice(&o.glyphs);
         let run0 = self.runs.len() as u32;
-        self.runs.extend(o.runs.iter().map(|r| GlyphRun { font: r.font.clone(), size: r.size, g0: r.g0 + g0, g1: r.g1 + g0 }));
-        let path = |p: PathRef| PathRef { v0: p.v0 + v0, v1: p.v1 + v0, p0: p.p0 + p0, p1: p.p1 + p0, hash: p.hash };
+        self.runs.extend(o.runs.iter().map(|r| GlyphRun {
+            font: r.font.clone(),
+            size: r.size,
+            g0: r.g0 + g0,
+            g1: r.g1 + g0,
+        }));
+        let path = |p: PathRef| PathRef {
+            v0: p.v0 + v0,
+            v1: p.v1 + v0,
+            p0: p.p0 + p0,
+            p1: p.p1 + p0,
+            hash: p.hash,
+        };
         for op in &o.ops {
             let op = match *op {
-                Op::Rect { rect, paint } => Op::Rect { rect, paint: paint + paint0 },
-                Op::RoundRect { rect, radius, paint } => Op::RoundRect { rect, radius, paint: paint + paint0 },
-                Op::Ellipse { center, rx, ry, paint } => Op::Ellipse { center, rx, ry, paint: paint + paint0 },
-                Op::Line { a, b, width, cap, paint } => Op::Line { a, b, width, cap, paint: paint + paint0 },
-                Op::Polyline { p0: a, p1: b, width, cap, paint } => Op::Polyline { p0: a + p0, p1: b + p0, width, cap, paint: paint + paint0 },
-                Op::FillUnder { p0: a, p1: b, baseline, paint } => Op::FillUnder { p0: a + p0, p1: b + p0, baseline, paint: paint + paint0 },
-                Op::FillPath { path: p, rule, paint } => Op::FillPath { path: path(p), rule, paint: paint + paint0 },
-                Op::StrokePath { path: p, stroke, paint } => Op::StrokePath { path: path(p), stroke: stroke + stroke0, paint: paint + paint0 },
-                Op::Glyphs { run, paint } => Op::Glyphs { run: run + run0, paint: paint + paint0 },
-                Op::PushClipPath { path: p, rule } => Op::PushClipPath { path: path(p), rule },
+                Op::Rect { rect, paint } => Op::Rect {
+                    rect,
+                    paint: paint + paint0,
+                },
+                Op::RoundRect {
+                    rect,
+                    radius,
+                    paint,
+                } => Op::RoundRect {
+                    rect,
+                    radius,
+                    paint: paint + paint0,
+                },
+                Op::Ellipse {
+                    center,
+                    rx,
+                    ry,
+                    paint,
+                } => Op::Ellipse {
+                    center,
+                    rx,
+                    ry,
+                    paint: paint + paint0,
+                },
+                Op::Line {
+                    a,
+                    b,
+                    width,
+                    cap,
+                    paint,
+                } => Op::Line {
+                    a,
+                    b,
+                    width,
+                    cap,
+                    paint: paint + paint0,
+                },
+                Op::Polyline {
+                    p0: a,
+                    p1: b,
+                    width,
+                    cap,
+                    paint,
+                } => Op::Polyline {
+                    p0: a + p0,
+                    p1: b + p0,
+                    width,
+                    cap,
+                    paint: paint + paint0,
+                },
+                Op::FillUnder {
+                    p0: a,
+                    p1: b,
+                    baseline,
+                    paint,
+                } => Op::FillUnder {
+                    p0: a + p0,
+                    p1: b + p0,
+                    baseline,
+                    paint: paint + paint0,
+                },
+                Op::FillPath {
+                    path: p,
+                    rule,
+                    paint,
+                } => Op::FillPath {
+                    path: path(p),
+                    rule,
+                    paint: paint + paint0,
+                },
+                Op::StrokePath {
+                    path: p,
+                    stroke,
+                    paint,
+                } => Op::StrokePath {
+                    path: path(p),
+                    stroke: stroke + stroke0,
+                    paint: paint + paint0,
+                },
+                Op::Glyphs { run, paint } => Op::Glyphs {
+                    run: run + run0,
+                    paint: paint + paint0,
+                },
+                Op::PushClipPath { path: p, rule } => Op::PushClipPath {
+                    path: path(p),
+                    rule,
+                },
                 Op::Layer(i) => {
                     let l = &o.layers[i as usize];
-                    self.ops.push(Op::PushClipRect(Rect::new(0.0, 0.0, l.size.0, l.size.1)));
+                    self.ops
+                        .push(Op::PushClipRect(Rect::new(0.0, 0.0, l.size.0, l.size.1)));
                     self.append(&l.scene);
                     self.ops.push(Op::PopClip);
                     continue;
@@ -621,11 +898,23 @@ impl Scene {
     /// (so a layer under `push_transform` with a zoom is sharp), up to 4096 pixels on a side or
     /// the device scale if that is larger. A layer placed at a fractional offset is resampled
     /// with linear filtering, so its edges look soft there (the same as any texture).
-    pub fn layer(&mut self, id: LayerId, size: (f32, f32), version: u64, f: impl FnOnce(&mut Scene)) {
+    pub fn layer(
+        &mut self,
+        id: LayerId,
+        size: (f32, f32),
+        version: u64,
+        f: impl FnOnce(&mut Scene),
+    ) {
         let idx = match self.layers.iter().position(|l| l.id == id) {
             Some(i) => i,
             None => {
-                self.layers.push(LayerEntry { id, size: (-1.0, -1.0), version: 0, used: false, scene: Scene::new() });
+                self.layers.push(LayerEntry {
+                    id,
+                    size: (-1.0, -1.0),
+                    version: 0,
+                    used: false,
+                    scene: Scene::new(),
+                });
                 self.layers.len() - 1
             }
         };
@@ -683,11 +972,16 @@ mod tests {
     #[test]
     fn a_picture_is_copied_with_its_paths_paints_and_strokes() {
         let mut path = Path::new();
-        path.move_to(Point::new(0.0, 0.0)).line_to(Point::new(4.0, 0.0)).line_to(Point::new(0.0, 4.0)).close();
+        path.move_to(Point::new(0.0, 0.0))
+            .line_to(Point::new(4.0, 0.0))
+            .line_to(Point::new(0.0, 4.0))
+            .close();
         let picture = Picture::record(|s| {
             s.fill_path(&path, FillRule::NonZero, Color::BLACK);
             s.stroke_path(&path, &Stroke::width(2.0), Color::WHITE);
-            s.layer(LayerId(1), (5.0, 5.0), 1, |l| l.fill_rect(Rect::new(0.0, 0.0, 5.0, 5.0), Color::WHITE));
+            s.layer(LayerId(1), (5.0, 5.0), 1, |l| {
+                l.fill_rect(Rect::new(0.0, 0.0, 5.0, 5.0), Color::WHITE)
+            });
         });
         let mut s = Scene::new();
         s.fill_rect(Rect::new(0.0, 0.0, 1.0, 1.0), Color::WHITE);
@@ -695,12 +989,26 @@ mod tests {
         s.draw_picture(&picture);
         // 1 + 2 x (fill, stroke, clip, the layer's rect, pop)
         assert_eq!(s.len(), 11);
-        let Op::FillPath { path: first, .. } = s.ops[1] else { panic!("{:?}", s.ops[1]) };
-        let Op::FillPath { path: second, paint, .. } = s.ops[6] else { panic!("{:?}", s.ops[6]) };
+        let Op::FillPath { path: first, .. } = s.ops[1] else {
+            panic!("{:?}", s.ops[1])
+        };
+        let Op::FillPath {
+            path: second,
+            paint,
+            ..
+        } = s.ops[6]
+        else {
+            panic!("{:?}", s.ops[6])
+        };
         assert_eq!(first.hash, second.hash);
-        assert_eq!(&s.pts[second.p0 as usize..second.p1 as usize], &s.pts[first.p0 as usize..first.p1 as usize]);
+        assert_eq!(
+            &s.pts[second.p0 as usize..second.p1 as usize],
+            &s.pts[first.p0 as usize..first.p1 as usize]
+        );
         assert_eq!(s.paints[paint as usize], Paint::Solid(Color::BLACK));
-        let Op::StrokePath { stroke, .. } = s.ops[7] else { panic!("{:?}", s.ops[7]) };
+        let Op::StrokePath { stroke, .. } = s.ops[7] else {
+            panic!("{:?}", s.ops[7])
+        };
         assert_eq!(s.strokes[stroke as usize].width, 2.0);
         assert!(matches!(s.ops[8], Op::PushClipRect(r) if r.w == 5.0));
     }

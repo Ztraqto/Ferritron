@@ -22,7 +22,12 @@ impl Mask {
         self.w == 0 || self.h == 0
     }
     pub fn bounds(&self) -> IRect {
-        IRect::new(self.x, self.y, self.x + self.w as i32, self.y + self.h as i32)
+        IRect::new(
+            self.x,
+            self.y,
+            self.x + self.w as i32,
+            self.y + self.h as i32,
+        )
     }
     /// Coverage at a device pixel (0 outside).
     pub fn get(&self, px: i32, py: i32) -> u8 {
@@ -67,7 +72,12 @@ impl Rasterizer {
         out.h = 0;
         out.data.clear();
         let b = flat.bounds();
-        if flat.pts.is_empty() || !b.x.is_finite() || !b.y.is_finite() || !b.right().is_finite() || !b.bottom().is_finite() {
+        if flat.pts.is_empty()
+            || !b.x.is_finite()
+            || !b.y.is_finite()
+            || !b.right().is_finite()
+            || !b.bottom().is_finite()
+        {
             return;
         }
         let area = IRect::outset(&b).intersect(&clip);
@@ -85,7 +95,10 @@ impl Rasterizer {
             for i in 0..pts.len() {
                 let a = pts[i];
                 let c = pts[(i + 1) % pts.len()];
-                self.line(Point::new(a.x - ox, a.y - oy), Point::new(c.x - ox, c.y - oy));
+                self.line(
+                    Point::new(a.x - ox, a.y - oy),
+                    Point::new(c.x - ox, c.y - oy),
+                );
             }
         }
         out.x = area.x0;
@@ -181,7 +194,11 @@ impl Rasterizer {
         if p0.y == p1.y {
             return;
         }
-        let (dir, p0, p1) = if p0.y < p1.y { (1.0f32, p0, p1) } else { (-1.0f32, p1, p0) };
+        let (dir, p0, p1) = if p0.y < p1.y {
+            (1.0f32, p0, p1)
+        } else {
+            (-1.0f32, p1, p0)
+        };
         let dxdy = (p1.x - p0.x) / (p1.y - p0.y);
         let mut x = p0.x;
         let y0 = if p0.y < 0.0 { 0 } else { p0.y as usize };
@@ -290,6 +307,9 @@ mod tests {
         let m = fill(&p, FillRule::NonZero, IRect::new(0, 0, 40, 40));
         let sum: f32 = m.data.iter().map(|v| *v as f32 / 255.0).sum();
         let expect = std::f32::consts::PI * 100.0;
-        assert!((sum - expect).abs() / expect < 0.02, "area {sum} vs {expect}");
+        assert!(
+            (sum - expect).abs() / expect < 0.02,
+            "area {sum} vs {expect}"
+        );
     }
 }

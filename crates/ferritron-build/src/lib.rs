@@ -25,7 +25,9 @@ pub fn sdk(id: &str) -> PathBuf {
 /// [`sdk`], adding `hint` (e.g. how to build without this format) to the
 /// message when the SDK is missing.
 pub fn sdk_with_hint(id: &str, hint: &str) -> PathBuf {
-    let Some(spec) = sdk::find(id) else { fail(&format!("unknown SDK `{id}`")) };
+    let Some(spec) = sdk::find(id) else {
+        fail(&format!("unknown SDK `{id}`"))
+    };
     sdk::require(spec, hint)
 }
 
@@ -44,7 +46,10 @@ pub fn sdk_dir(var: &str, probe: &[&str], help: &str) -> PathBuf {
         fail(&format!("{var} is not set.\n{help}"));
     };
     if let Some(missing) = probe.iter().find(|p| !dir.join(p).is_file()) {
-        fail(&format!("{var} ({}) does not contain {missing}.\n{help}", dir.display()));
+        fail(&format!(
+            "{var} ({}) does not contain {missing}.\n{help}",
+            dir.display()
+        ));
     }
     dir
 }
@@ -52,7 +57,9 @@ pub fn sdk_dir(var: &str, probe: &[&str], help: &str) -> PathBuf {
 /// The SDK folder in `var` if it is set and contains `probe`; `None` otherwise.
 pub fn optional_sdk_dir(var: &str, probe: &str) -> Option<PathBuf> {
     println!("cargo::rerun-if-env-changed={var}");
-    std::env::var_os(var).map(PathBuf::from).filter(|d| d.join(probe).is_file())
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .filter(|d| d.join(probe).is_file())
 }
 
 /// The developer's ARA SDK, when configured (`ARA_SDK_DIR`): the format
@@ -72,7 +79,9 @@ pub fn skip_native() -> bool {
 /// The directory of `ferritron_abi.h` and `ferritron.hpp`, published by
 /// ferritron-core to crates that depend on it.
 pub fn abi_include() -> PathBuf {
-    std::env::var_os("DEP_FERRITRON_ABI_INCLUDE").map(PathBuf::from).expect("ferritron-core publishes its include directory")
+    std::env::var_os("DEP_FERRITRON_ABI_INCLUDE")
+        .map(PathBuf::from)
+        .expect("ferritron-core publishes its include directory")
 }
 
 /// Whether the target is Windows.
@@ -124,7 +133,17 @@ impl ShimCache {
         let dir = (!off).then(|| sdk::data_dir()).flatten().map(|data| {
             let mut hash = Fnv128::default();
             hash.write(name.as_bytes());
-            for var in ["TARGET", "OPT_LEVEL", "DEBUG", "PROFILE", "CARGO_CFG_TARGET_FEATURE", "CARGO_FEATURE_SHIPPING", "CFLAGS", "CXXFLAGS", "FERRITRON_SDK_STAMP"] {
+            for var in [
+                "TARGET",
+                "OPT_LEVEL",
+                "DEBUG",
+                "PROFILE",
+                "CARGO_CFG_TARGET_FEATURE",
+                "CARGO_FEATURE_SHIPPING",
+                "CFLAGS",
+                "CXXFLAGS",
+                "FERRITRON_SDK_STAMP",
+            ] {
                 hash.write(var.as_bytes());
                 hash.write(std::env::var(var).unwrap_or_default().as_bytes());
             }
@@ -135,19 +154,32 @@ impl ShimCache {
             for input in inputs {
                 hash_tree(&mut hash, input);
             }
-            data.join("cache").join("shim").join(format!("{:032x}", hash.0))
+            data.join("cache")
+                .join("shim")
+                .join(format!("{:032x}", hash.0))
         });
-        Self { name: name.to_string(), dir, cpp }
+        Self {
+            name: name.to_string(),
+            dir,
+            cpp,
+        }
     }
 
     fn file_name(&self) -> String {
-        if std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|e| e == "msvc") { format!("{}.lib", self.name) } else { format!("lib{}.a", self.name) }
+        if std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|e| e == "msvc") {
+            format!("{}.lib", self.name)
+        } else {
+            format!("lib{}.a", self.name)
+        }
     }
 
     /// Takes the cached library when there is one: copies it into OUT_DIR and links it, as
     /// `cc::Build::compile` would. Returns false when the shim must be compiled.
     pub fn restore(&self) -> bool {
-        let (Some(dir), Some(out)) = (&self.dir, std::env::var_os("OUT_DIR").map(PathBuf::from)) else { return false };
+        let (Some(dir), Some(out)) = (&self.dir, std::env::var_os("OUT_DIR").map(PathBuf::from))
+        else {
+            return false;
+        };
         let file = self.file_name();
         if std::fs::copy(dir.join(&file), out.join(&file)).is_err() {
             return false;
@@ -156,21 +188,29 @@ impl ShimCache {
         println!("cargo::rustc-link-lib=static={}", self.name);
         if self.cpp && std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|e| e != "msvc") {
             let apple = std::env::var("CARGO_CFG_TARGET_VENDOR").is_ok_and(|v| v == "apple");
-            println!("cargo::rustc-link-lib={}", if apple { "c++" } else { "stdc++" });
+            println!(
+                "cargo::rustc-link-lib={}",
+                if apple { "c++" } else { "stdc++" }
+            );
         }
         true
     }
 
     /// Keeps the library just compiled into OUT_DIR for the next build (best effort).
     pub fn store(&self) {
-        let (Some(dir), Some(out)) = (&self.dir, std::env::var_os("OUT_DIR").map(PathBuf::from)) else { return };
+        let (Some(dir), Some(out)) = (&self.dir, std::env::var_os("OUT_DIR").map(PathBuf::from))
+        else {
+            return;
+        };
         let file = self.file_name();
         if std::fs::create_dir_all(dir).is_err() {
             return;
         }
         // Written beside, then renamed: a parallel build never reads half a file.
         let partial = dir.join(format!("{file}.{}.partial", std::process::id()));
-        if std::fs::copy(out.join(&file), &partial).is_ok() && std::fs::rename(&partial, dir.join(&file)).is_err() {
+        if std::fs::copy(out.join(&file), &partial).is_ok()
+            && std::fs::rename(&partial, dir.join(&file)).is_err()
+        {
             let _ = std::fs::remove_file(&partial);
         }
     }
@@ -189,11 +229,15 @@ impl Fnv128 {
     fn write(&mut self, bytes: &[u8]) {
         for b in bytes {
             self.0 ^= u128::from(*b);
-            self.0 = self.0.wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013B);
+            self.0 = self
+                .0
+                .wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013B);
         }
         // Separates fields: ("ab", "c") is not ("a", "bc").
         self.0 ^= 0xff;
-        self.0 = self.0.wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013B);
+        self.0 = self
+            .0
+            .wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013B);
     }
 }
 
@@ -204,13 +248,19 @@ fn hash_tree(hash: &mut Fnv128, path: &Path) {
         hash.write(&std::fs::read(path).unwrap_or_default());
         return;
     }
-    let Ok(entries) = std::fs::read_dir(path) else { return };
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return;
+    };
     let mut entries: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
     entries.sort();
     for entry in entries {
         if entry.is_dir() {
             hash_tree(hash, &entry);
-        } else if entry.extension().is_some_and(|x| ["h", "hpp", "c", "cpp"].iter().any(|e| x.eq_ignore_ascii_case(e))) {
+        } else if entry.extension().is_some_and(|x| {
+            ["h", "hpp", "c", "cpp"]
+                .iter()
+                .any(|e| x.eq_ignore_ascii_case(e))
+        }) {
             hash_tree(hash, &entry);
         }
     }

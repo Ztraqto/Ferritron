@@ -48,7 +48,9 @@ impl NotifyQueue {
         while ready != 0 {
             let i = ready.trailing_zeros() as usize;
             ready &= ready - 1;
-            if self.codes[i].load(Ordering::Acquire) == code && self.ready.load(Ordering::Acquire) & (1 << i) != 0 {
+            if self.codes[i].load(Ordering::Acquire) == code
+                && self.ready.load(Ordering::Acquire) & (1 << i) != 0
+            {
                 return true;
             }
         }
@@ -60,11 +62,19 @@ impl NotifyQueue {
                 return false;
             }
             let i = (!reserved).trailing_zeros();
-            match self.reserved.compare_exchange_weak(reserved, reserved | (1 << i), Ordering::AcqRel, Ordering::Acquire) {
+            match self.reserved.compare_exchange_weak(
+                reserved,
+                reserved | (1 << i),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
                 Ok(_) => {
                     let i = i as usize;
                     self.codes[i].store(code, Ordering::Relaxed);
-                    self.seq[i].store(self.next_seq.fetch_add(1, Ordering::Relaxed), Ordering::Relaxed);
+                    self.seq[i].store(
+                        self.next_seq.fetch_add(1, Ordering::Relaxed),
+                        Ordering::Relaxed,
+                    );
                     self.ready.fetch_or(1 << i, Ordering::Release);
                     return true;
                 }
@@ -88,7 +98,10 @@ impl NotifyQueue {
         while bits != 0 {
             let i = bits.trailing_zeros() as usize;
             bits &= bits - 1;
-            slots[n] = (self.seq[i].load(Ordering::Relaxed), self.codes[i].load(Ordering::Relaxed));
+            slots[n] = (
+                self.seq[i].load(Ordering::Relaxed),
+                self.codes[i].load(Ordering::Relaxed),
+            );
             n += 1;
         }
         self.reserved.fetch_and(!taken, Ordering::AcqRel);
@@ -149,7 +162,9 @@ mod tests {
         let n = q.take(&mut out);
         let mut got = out[..n].to_vec();
         got.sort();
-        let mut want: Vec<u64> = (0..4).flat_map(|t| (0..8).map(move |k| t * 100 + k)).collect();
+        let mut want: Vec<u64> = (0..4)
+            .flat_map(|t| (0..8).map(move |k| t * 100 + k))
+            .collect();
         want.sort();
         assert_eq!(got, want);
     }

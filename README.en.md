@@ -15,6 +15,23 @@ A simple, fast and extensible audio plugin framework written in Rust.
 > clap-validator (0 failures). See [docs/architecture.md](docs/architecture.md)
 > (Japanese) for the design and roadmap.
 
+## New in 2.5.0 Alpha 8
+
+New since 2.1.0 Alpha 6 (2.2.0 Alpha 7 was not published on its own, so it is included here). No breaking changes.
+Details: "2.5.0 Alpha 8" and "2.2.0 Alpha 7" in [CHANGELOG.md](CHANGELOG.md).
+
+| Feature | What it does | How / details | Status |
+|---|---|---|---|
+| ZKR editors | With ZKR, FNG's successor, an editor is a screen written in a `.zkr` file: parameters, automation, DPI scale, GPU / CPU drawing, external 3D, and a Development Mode that reloads the `.zkr` while the plugin runs | `[view] editor = "ZkrAdapter<Editor>"`, [docs/zkr.md](docs/zkr.md) | 2.5.0 Alpha 8 |
+| External windows | Any number of windows beside the editor: framed or frameless, min / max size, always on top, docking (to each other, the editor and the screen's edges), per-monitor DPI | `Ui::open_window`, [docs/external-windows.md](docs/external-windows.md), `examples/gpu-windows` | 2.5.0 Alpha 8; tested on Windows, type-checked only on macOS |
+| Plugins that open their own input | The standalone host opens no default input | `Process::OWNS_INPUT` | 2.5.0 Alpha 8 |
+| Less FNG memory | For a 1800×1050 editor: CPU drawing 105 → about 16 MB, GPU drawing 397 → about 146 MB | Nothing to change | 2.2.0 Alpha 7 |
+| Baking | The part that does not move is drawn once and kept; each frame draws only what moves | `FngEditor::draw_still` | 2.2.0 Alpha 7 |
+| Less memory outside the editor | The web editor's preloaded browser ends after 5 minutes unused; ARA, AI Access, data streams and more give back memory they do not use | Nothing to change (`[view] preload = false` for no preload) | 2.2.0 Alpha 7 |
+| Files in and out | Files dropped on the editor arrive in the plugin; files can be dragged out of the editor | `Input::FilesDropped`, `Ui::drag_files` | 2.2.0 Alpha 7 (Windows) |
+| For plugins that host other plugins | A sidechain input for instruments; parameter names per instance | `[audio] sidechain`, `InstanceHandle::set_param_label` | 2.2.0 Alpha 7 |
+| Ear Safety | Silences the output within 5 ms when its short-term loudness goes over 0 LUFS or a sample is not a number | `set_ear_safety(true)` (off by default) | 2.2.0 Alpha 7 |
+
 ## Platforms and plugin formats
 
 | | Windows (x64) | macOS | Linux (x64) | iPhone / iPad | Android | Web |

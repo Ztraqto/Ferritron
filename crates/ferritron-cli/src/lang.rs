@@ -8,7 +8,9 @@ use std::sync::OnceLock;
 pub fn japanese() -> bool {
     static JA: OnceLock<bool> = OnceLock::new();
     *JA.get_or_init(|| {
-        let from_env = std::env::var("FERRITRON_LANGUAGE").ok().filter(|v| !v.is_empty());
+        let from_env = std::env::var("FERRITRON_LANGUAGE")
+            .ok()
+            .filter(|v| !v.is_empty());
         is_japanese(from_env.or_else(os_language).as_deref().unwrap_or(""))
     })
 }
@@ -35,7 +37,9 @@ fn os_language() -> Option<String> {
 
 #[cfg(not(windows))]
 fn os_language() -> Option<String> {
-    ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty() && v != "C"))
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty() && v != "C"))
 }
 
 #[cfg(test)]

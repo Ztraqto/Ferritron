@@ -16,7 +16,11 @@ struct Multiband {
 #[ferritron::plugin]
 impl Process for Multiband {
     fn activate(&mut self, setup: &Setup) {
-        self.lfe = setup.layout.speakers().iter().position(|s| *s == Speaker::Lfe);
+        self.lfe = setup
+            .layout
+            .speakers()
+            .iter()
+            .position(|s| *s == Speaker::Lfe);
     }
 
     fn latency(&self) -> u32 {
@@ -25,12 +29,17 @@ impl Process for Multiband {
 
     fn process(&mut self, ctx: &mut Context) {
         // Linear phase costs 5120 samples; switching modes tells the host (P9).
-        let want = if ctx.params().mode.index() == 1 { 5120 } else { 0 };
+        let want = if ctx.params().mode.index() == 1 {
+            5120
+        } else {
+            0
+        };
         if want != self.latency {
             self.latency = want;
             ctx.request_latency(want);
         }
-        let mut gain = db_to_gain(ctx.params().input_gain.value() + ctx.params().output_gain.value());
+        let mut gain =
+            db_to_gain(ctx.params().input_gain.value() + ctx.params().output_gain.value());
         // Test hook for the host's transport: while the host plays, the gain follows tempo / 120.
         if ctx.transport().playing {
             gain *= (ctx.transport().tempo_or(120.0) / 120.0) as f32;
@@ -61,7 +70,11 @@ impl Process for Multiband {
         if param.key != "level" {
             return false;
         }
-        let _ = if plain <= -90.0 { out.write_str("-INF dB") } else { write!(out, "{plain:+.2} dB") };
+        let _ = if plain <= -90.0 {
+            out.write_str("-INF dB")
+        } else {
+            write!(out, "{plain:+.2} dB")
+        };
         true
     }
 
@@ -74,18 +87,30 @@ impl Process for Multiband {
             return ParsedText::Value(-96.0);
         }
         // "2x" is an amplitude ratio.
-        if let Some(r) = t.strip_suffix('x').and_then(|n| n.trim().parse::<f64>().ok()).filter(|r| *r > 0.0) {
+        if let Some(r) = t
+            .strip_suffix('x')
+            .and_then(|n| n.trim().parse::<f64>().ok())
+            .filter(|r| *r > 0.0)
+        {
             return ParsedText::Value(20.0 * r.log10());
         }
         t.parse().map_or(ParsedText::Reject, ParsedText::Value)
     }
 
     fn param_normalize(_: ParamRef, plain: f64) -> f64 {
-        if plain <= -90.0 { 0.0 } else { 0.05 + 0.95 * (plain + 90.0) / 102.0 }
+        if plain <= -90.0 {
+            0.0
+        } else {
+            0.05 + 0.95 * (plain + 90.0) / 102.0
+        }
     }
 
     fn param_denormalize(_: ParamRef, n: f64) -> f64 {
-        if n < 0.05 { -96.0 } else { -90.0 + (n - 0.05) / 0.95 * 102.0 }
+        if n < 0.05 {
+            -96.0
+        } else {
+            -90.0 + (n - 0.05) / 0.95 * 102.0
+        }
     }
 }
 
@@ -111,17 +136,30 @@ mod tests {
         }
         // Custom text and mapping: "-INF dB" at the bottom, signed dB above.
         h.set_param("level", -96.0);
-        assert_eq!((h.text("level"), h.normalized("level")), ("-INF dB".to_string(), 0.0));
+        assert_eq!(
+            (h.text("level"), h.normalized("level")),
+            ("-INF dB".to_string(), 0.0)
+        );
         h.set_param("level", 12.0);
-        assert_eq!((h.text("level"), h.normalized("level")), ("+12.00 dB".to_string(), 1.0));
+        assert_eq!(
+            (h.text("level"), h.normalized("level")),
+            ("+12.00 dB".to_string(), 1.0)
+        );
         h.set_normalized("level", 0.5);
         assert!((h.param("level") - (-90.0 + 0.45 / 0.95 * 102.0)).abs() < 1e-9);
         // Typed text: accepted forms change the value, rejected ones do not.
-        let plain = |h: &Harness<Multiband>, t: &str| h.parse_text("level", t).map(|n| <Params as ferritron::ParamSet>::infos()[4].denormalize(n));
+        let plain = |h: &Harness<Multiband>, t: &str| {
+            h.parse_text("level", t)
+                .map(|n| <Params as ferritron::ParamSet>::infos()[4].denormalize(n))
+        };
         assert_eq!(plain(&h, "-inf"), Some(-96.0));
         assert!((plain(&h, "2x").unwrap() - 6.0206).abs() < 1e-3);
         assert!((plain(&h, "-6 dB").unwrap() + 6.0).abs() < 1e-6);
-        assert_eq!(h.parse_text("level", "banana"), None, "rejected: the value stays");
+        assert_eq!(
+            h.parse_text("level", "banana"),
+            None,
+            "rejected: the value stays"
+        );
         // Parameters without `text = "custom"` keep the default display and parsing.
         h.set_param("input_gain", 3.0);
         assert_eq!(h.text("input_gain"), "3.00");
@@ -146,7 +184,14 @@ mod tests {
         assert_eq!(l, [1.0; 4]);
 
         // MIDI in an effect: a CC 7 reaches the plugin and scales the block.
-        h.midi(2, 0, MidiKind::Cc { number: 7, value: 64 });
+        h.midi(
+            2,
+            0,
+            MidiKind::Cc {
+                number: 7,
+                value: 64,
+            },
+        );
         let mut l = [1.0f32; 4];
         h.process(&mut [&mut l]);
         assert!(l.iter().all(|v| (v - 64.0 / 127.0).abs() < 1e-6), "{l:?}");
@@ -174,7 +219,11 @@ mod tests {
         let mut h = Harness::<Multiband>::new(48_000.0, 64);
         let run = |h: &mut Harness<Multiband>| h.process(&mut [&mut [0.0f32; 16]]);
         run(&mut h);
-        assert_eq!((h.latency(), h.take_main_requests()), (0, 0), "nothing asked yet");
+        assert_eq!(
+            (h.latency(), h.take_main_requests()),
+            (0, 0),
+            "nothing asked yet"
+        );
         h.set_param("mode", 1.0);
         run(&mut h);
         assert_eq!(h.latency(), 5120, "the host reads the new latency");
@@ -184,7 +233,10 @@ mod tests {
         assert_eq!(h.take_main_requests(), 0, "no change, no request");
         h.set_param("mode", 0.0);
         run(&mut h);
-        assert_eq!((h.latency(), h.take_main_requests() & REQUEST_LATENCY), (0, REQUEST_LATENCY));
+        assert_eq!(
+            (h.latency(), h.take_main_requests() & REQUEST_LATENCY),
+            (0, REQUEST_LATENCY)
+        );
     }
 
     #[test]
@@ -193,21 +245,40 @@ mod tests {
         let mut h = Harness::<Multiband>::new(48_000.0, 64);
         h.take_main_requests();
         // A preset: input_gain (0), input_pan (1), output_gain (2), mode (5, after freq and level).
-        h.instance().load_values(&[(0, 6.0), (1, 0.5), (2, -3.0), (5, 1.0)]);
+        h.instance()
+            .load_values(&[(0, 6.0), (1, 0.5), (2, -3.0), (5, 1.0)]);
         // The host reads the preset at once (audit A1); the audio thread applies it at its next block.
         assert_eq!(h.param("input_gain"), 6.0);
-        assert_eq!(h.take_main_requests() & REQUEST_VALUES, REQUEST_VALUES, "the host is told the values changed");
-        h.instance().load_values(&[(0, 6.0), (1, 0.5), (2, -3.0), (5, 1.0)]);
+        assert_eq!(
+            h.take_main_requests() & REQUEST_VALUES,
+            REQUEST_VALUES,
+            "the host is told the values changed"
+        );
+        h.instance()
+            .load_values(&[(0, 6.0), (1, 0.5), (2, -3.0), (5, 1.0)]);
         let mut l = [1.0f32; 8];
         h.process(&mut [&mut l]);
-        assert_eq!((h.param("input_gain"), h.param("input_pan"), h.param("output_gain"), h.param("mode")), (6.0, 0.5, -3.0, 1.0));
-        assert!((l[0] - db_to_gain(3.0)).abs() < 1e-5, "the block ran with the new values: {}", l[0]);
+        assert_eq!(
+            (
+                h.param("input_gain"),
+                h.param("input_pan"),
+                h.param("output_gain"),
+                h.param("mode")
+            ),
+            (6.0, 0.5, -3.0, 1.0)
+        );
+        assert!(
+            (l[0] - db_to_gain(3.0)).abs() < 1e-5,
+            "the block ran with the new values: {}",
+            l[0]
+        );
         // Out of range values are clamped like any other write; unknown indexes are ignored.
         h.instance().load_values(&[(0, 1000.0), (99, 1.0)]);
         h.process(&mut [&mut l]);
         assert_eq!(h.param("input_gain"), 36.0);
         // By key.
-        h.instance().load_values_by_key(&[("input_gain", -12.0), ("nope", 1.0)]);
+        h.instance()
+            .load_values_by_key(&[("input_gain", -12.0), ("nope", 1.0)]);
         h.process(&mut [&mut l]);
         assert_eq!(h.param("input_gain"), -12.0);
     }
@@ -223,9 +294,17 @@ mod tests {
         };
         // A host that says nothing: no tempo, not playing.
         assert_eq!(run(&mut h), 1.0);
-        h.set_transport(ferritron::Transport { tempo: Some(240.0), playing: true, ..Default::default() });
+        h.set_transport(ferritron::Transport {
+            tempo: Some(240.0),
+            playing: true,
+            ..Default::default()
+        });
         assert_eq!(run(&mut h), 2.0);
-        h.set_transport(ferritron::Transport { tempo: None, playing: true, ..Default::default() });
+        h.set_transport(ferritron::Transport {
+            tempo: None,
+            playing: true,
+            ..Default::default()
+        });
         assert_eq!(run(&mut h), 1.0, "no tempo: the plugin falls back to 120");
         h.set_transport(ferritron::Transport::default());
         assert_eq!(run(&mut h), 1.0);
@@ -235,7 +314,9 @@ mod tests {
     fn explicit_ids_initial_values_and_class_id() {
         let h = Harness::<Multiband>::new(48_000.0, 64);
         // Host order: the plugin's own parameters, then Bypass (reserved ID).
-        let ids: Vec<u32> = (0..h.host_param_count()).map(|i| h.host_param(i).unwrap().id).collect();
+        let ids: Vec<u32> = (0..h.host_param_count())
+            .map(|i| h.host_param(i).unwrap().id)
+            .collect();
         assert_eq!(ids, [0, 1, 2, 3, 4, 696, 0x4000_0000]);
         // A new instance starts at `initial`; the host's default is still `default`.
         assert_eq!(h.param("output_gain"), -1.0);
@@ -252,10 +333,20 @@ mod tests {
         // The VST3 class ID is the one in the project file.
         // (2.0: on Windows the bytes are in COM order so that hosts show the GUID as written.)
         let first = <Multiband as ferritron::__private::PluginMeta>::INFO.class_id[..4].to_vec();
-        assert_eq!(first, if cfg!(windows) { vec![0x2A, 0x4C, 0x1E, 0x6F] } else { vec![0x6F, 0x1E, 0x4C, 0x2A] });
+        assert_eq!(
+            first,
+            if cfg!(windows) {
+                vec![0x2A, 0x4C, 0x1E, 0x6F]
+            } else {
+                vec![0x6F, 0x1E, 0x4C, 0x2A]
+            }
+        );
         let info = <Multiband as ferritron::__private::PluginMeta>::INFO;
         assert_eq!(info.vst3_subcategories, "Fx|Distortion|Tools");
-        assert_eq!(info.clap_features, "audio-effect,stereo,distortion,multi-effects");
+        assert_eq!(
+            info.clap_features,
+            "audio-effect,stereo,distortion,multi-effects"
+        );
     }
 }
 
@@ -275,7 +366,12 @@ mod lv2_host {
     #[repr(C)]
     struct Descriptor {
         uri: *const c_char,
-        instantiate: unsafe extern "C" fn(*const Descriptor, f64, *const c_char, *const *const Feature) -> *mut c_void,
+        instantiate: unsafe extern "C" fn(
+            *const Descriptor,
+            f64,
+            *const c_char,
+            *const *const Feature,
+        ) -> *mut c_void,
         connect_port: unsafe extern "C" fn(*mut c_void, u32, *mut c_void),
         activate: Option<unsafe extern "C" fn(*mut c_void)>,
         run: unsafe extern "C" fn(*mut c_void, u32),
@@ -294,7 +390,9 @@ mod lv2_host {
 
     static URIS: Mutex<Vec<String>> = Mutex::new(Vec::new());
     unsafe extern "C" fn map(_: *mut c_void, uri: *const c_char) -> u32 {
-        let uri = unsafe { CStr::from_ptr(uri) }.to_string_lossy().into_owned();
+        let uri = unsafe { CStr::from_ptr(uri) }
+            .to_string_lossy()
+            .into_owned();
         let mut uris = URIS.lock().unwrap();
         let at = uris.iter().position(|u| *u == uri).unwrap_or_else(|| {
             uris.push(uri);
@@ -325,7 +423,10 @@ mod lv2_host {
         bytes.extend(0u32.to_le_bytes());
         bytes.extend(0u32.to_le_bytes());
         bytes.extend(body);
-        bytes.chunks(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect()
+        bytes
+            .chunks(8)
+            .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+            .collect()
     }
 
     fn property(key: &str, float: f32) -> Vec<u8> {
@@ -344,19 +445,44 @@ mod lv2_host {
         let m = ferritron_manifest::parse(include_str!("../multiband-test.ferritroject")).unwrap();
         let plan = m.lv2_ports();
         use ferritron_manifest::Lv2Port::*;
-        assert_eq!(plan, [In(0), In(1), Sidechain(0), Sidechain(1), Out(0), Out(1), Midi, Time, Latency, Freewheel, MidiOut]);
+        assert_eq!(
+            plan,
+            [
+                In(0),
+                In(1),
+                Sidechain(0),
+                Sidechain(1),
+                Out(0),
+                Out(1),
+                Midi,
+                Time,
+                Latency,
+                Freewheel,
+                MidiOut
+            ]
+        );
         let base = <Params as ferritron::ParamSet>::infos().len() as u32 + 1; // + Bypass
 
         let desc = unsafe { &*lv2_descriptor(0) };
-        let map_feature = UridMap { handle: std::ptr::null_mut(), map };
+        let map_feature = UridMap {
+            handle: std::ptr::null_mut(),
+            map,
+        };
         let uri = std::ffi::CString::new("http://lv2plug.in/ns/ext/urid#map").unwrap();
-        let feature = Feature { uri: uri.as_ptr(), data: (&raw const map_feature).cast_mut().cast() };
+        let feature = Feature {
+            uri: uri.as_ptr(),
+            data: (&raw const map_feature).cast_mut().cast(),
+        };
         let features = [&feature as *const Feature, std::ptr::null()];
-        let handle = unsafe { (desc.instantiate)(desc, 48_000.0, std::ptr::null(), features.as_ptr()) };
+        let handle =
+            unsafe { (desc.instantiate)(desc, 48_000.0, std::ptr::null(), features.as_ptr()) };
         assert!(!handle.is_null());
 
         // Control ports: plain defaults (output gain 0 dB).
-        let mut controls: Vec<f32> = <Params as ferritron::ParamSet>::infos().iter().map(|i| i.default as f32).collect();
+        let mut controls: Vec<f32> = <Params as ferritron::ParamSet>::infos()
+            .iter()
+            .map(|i| i.default as f32)
+            .collect();
         controls.push(0.0); // Bypass
         for (i, c) in controls.iter_mut().enumerate() {
             unsafe { (desc.connect_port)(handle, i as u32, (c as *mut f32).cast()) };
@@ -365,12 +491,19 @@ mod lv2_host {
         let (mut in_l, mut in_r) = (vec![1.0f32; frames], vec![1.0f32; frames]);
         let (sc_l, sc_r) = (vec![0.0f32; frames], vec![0.25f32; frames]);
         let (mut out_l, mut out_r) = (vec![0.0f32; frames], vec![0.0f32; frames]);
-        let cc = sequence(&[(0, urid("http://lv2plug.in/ns/ext/midi#MidiEvent"), vec![0xB0, 7, 64])]);
+        let cc = sequence(&[(
+            0,
+            urid("http://lv2plug.in/ns/ext/midi#MidiEvent"),
+            vec![0xB0, 7, 64],
+        )]);
         let mut object = Vec::new();
         object.extend(0u32.to_le_bytes());
         object.extend(urid("http://lv2plug.in/ns/ext/time#Position").to_le_bytes());
         object.extend(property("http://lv2plug.in/ns/ext/time#speed", 1.0));
-        object.extend(property("http://lv2plug.in/ns/ext/time#beatsPerMinute", 240.0));
+        object.extend(property(
+            "http://lv2plug.in/ns/ext/time#beatsPerMinute",
+            240.0,
+        ));
         let time = sequence(&[(0, urid("http://lv2plug.in/ns/ext/atom#Object"), object)]);
         let (mut latency, mut freewheel) = (-1.0f32, 0.0f32);
         let ports: [*mut c_void; 10] = [
@@ -408,7 +541,10 @@ mod vst2_host;
 #[cfg(test)]
 #[test]
 fn loads_state_saved_by_1_4_0() {
-    let n = ferritron::testing::check_fixture::<Multiband>(include_str!("../../../tests/fixtures/1.4.0/multiband-test.json")).unwrap_or_else(|e| panic!("{e}"));
+    let n = ferritron::testing::check_fixture::<Multiband>(include_str!(
+        "../../../tests/fixtures/1.4.0/multiband-test.json"
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
     assert!(n > 0);
 }
 
@@ -427,7 +563,11 @@ fn bench_s4() {
             (*x, *y) = (v, v);
         }
         for i in (0..512u32).step_by(64) {
-            h.automate(i, "input_gain", ((b as u32 * 8 + i / 64) % 24) as f64 - 12.0);
+            h.automate(
+                i,
+                "input_gain",
+                ((b as u32 * 8 + i / 64) % 24) as f64 - 12.0,
+            );
         }
         assert!(h.process(&mut [&mut l, &mut r]));
     });

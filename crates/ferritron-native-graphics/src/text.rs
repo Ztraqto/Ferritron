@@ -13,9 +13,9 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+pub use crate::font::FontData;
 use crate::font::{FontChain, Fonts};
 use crate::geom::Point;
-pub use crate::font::FontData;
 
 /// Horizontal alignment of lines inside the layout width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -44,7 +44,14 @@ pub struct TextStyle {
 
 impl TextStyle {
     pub fn new(font: FontChain, size: f32) -> TextStyle {
-        TextStyle { font, size, line_height: 1.3, align: Align::Start, max_width: None, letter_spacing: 0.0 }
+        TextStyle {
+            font,
+            size,
+            line_height: 1.3,
+            align: Align::Start,
+            max_width: None,
+            letter_spacing: 0.0,
+        }
     }
     pub fn with_max_width(mut self, w: f32) -> TextStyle {
         self.max_width = Some(w);
@@ -145,9 +152,18 @@ fn script_class(c: char) -> u8 {
         0x0590..=0x05FF => 4,
         0x0E00..=0x0E7F => 5,
         0x0900..=0x0DFF => 6,
-        0x3040..=0x30FF | 0x3100..=0x312F | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0xAC00..=0xD7AF
-        | 0x1100..=0x11FF | 0xFF66..=0xFF9F | 0x20000..=0x2FFFF => 2,
-        0x0041..=0x005A | 0x0061..=0x007A | 0x00C0..=0x024F | 0x0370..=0x058F | 0x1E00..=0x1FFF => 1,
+        0x3040..=0x30FF
+        | 0x3100..=0x312F
+        | 0x3400..=0x4DBF
+        | 0x4E00..=0x9FFF
+        | 0xF900..=0xFAFF
+        | 0xAC00..=0xD7AF
+        | 0x1100..=0x11FF
+        | 0xFF66..=0xFF9F
+        | 0x20000..=0x2FFFF => 2,
+        0x0041..=0x005A | 0x0061..=0x007A | 0x00C0..=0x024F | 0x0370..=0x058F | 0x1E00..=0x1FFF => {
+            1
+        }
         _ => 0,
     }
 }
@@ -189,7 +205,11 @@ impl Layout {
     /// top-left.
     pub fn hit_test(&self, p: Point) -> Hit {
         if self.lines.is_empty() {
-            return Hit { index: 0, line: 0, inside: false };
+            return Hit {
+                index: 0,
+                line: 0,
+                inside: false,
+            };
         }
         let lh = self.lines[0].height.max(1e-3);
         let mut inside = p.y >= 0.0 && p.y < self.height;
@@ -197,20 +217,36 @@ impl Layout {
         let line = &self.lines[li];
         let cl = &self.clusters[line.c0 as usize..line.c1 as usize];
         if cl.is_empty() {
-            return Hit { index: line.start as usize, line: li, inside: false };
+            return Hit {
+                index: line.start as usize,
+                line: li,
+                inside: false,
+            };
         }
         if p.x < cl[0].x0 {
-            return Hit { index: cl[0].start as usize, line: li, inside: false };
+            return Hit {
+                index: cl[0].start as usize,
+                line: li,
+                inside: false,
+            };
         }
         for c in cl {
             if p.x < c.x0 + c.advance {
                 let mid = c.x0 + c.advance * 0.5;
                 let index = if p.x < mid { c.start } else { c.end } as usize;
-                return Hit { index, line: li, inside };
+                return Hit {
+                    index,
+                    line: li,
+                    inside,
+                };
             }
         }
         inside = false;
-        Hit { index: cl.last().unwrap().end as usize, line: li, inside }
+        Hit {
+            index: cl.last().unwrap().end as usize,
+            line: li,
+            inside,
+        }
     }
 
     /// Position of the caret before byte `index`: `(x, top, height)` relative to the layout.
@@ -223,7 +259,9 @@ impl Layout {
                 }
             }
             let last_line = li + 1 == self.lines.len();
-            if (index >= line.end as usize && last_line) || (index == line.end as usize && !cl.is_empty()) {
+            if (index >= line.end as usize && last_line)
+                || (index == line.end as usize && !cl.is_empty())
+            {
                 if let Some(c) = cl.last() {
                     return (c.x0 + c.advance, line.y, line.height);
                 }
@@ -235,7 +273,6 @@ impl Layout {
             None => (0.0, 0.0, self.size),
         }
     }
-
 }
 
 #[derive(Clone, Copy)]
@@ -261,18 +298,38 @@ struct GlyphTmp {
 fn build(fonts: &Fonts, text: &str, style: &TextStyle) -> Layout {
     let size = style.size.max(0.01);
     // faces of the chain (skipping ids that do not exist)
-    let datas: Vec<Arc<FontData>> = style.font.0.iter().filter_map(|id| fonts.get(*id).cloned()).collect();
+    let datas: Vec<Arc<FontData>> = style
+        .font
+        .0
+        .iter()
+        .filter_map(|id| fonts.get(*id).cloned())
+        .collect();
     let tfaces: Vec<ttf_parser::Face<'_>> = datas.iter().map(|d| d.face()).collect();
-    let bfaces: Vec<Option<rustybuzz::Face<'_>>> = datas.iter().map(|d| rustybuzz::Face::from_slice(d.bytes(), d.face_index())).collect();
+    let bfaces: Vec<Option<rustybuzz::Face<'_>>> = datas
+        .iter()
+        .map(|d| rustybuzz::Face::from_slice(d.bytes(), d.face_index()))
+        .collect();
 
-    let mut layout = Layout { fonts: datas.clone(), glyphs: Vec::new(), lines: Vec::new(), clusters: Vec::new(), size, width: 0.0, height: 0.0 };
+    let mut layout = Layout {
+        fonts: datas.clone(),
+        glyphs: Vec::new(),
+        lines: Vec::new(),
+        clusters: Vec::new(),
+        size,
+        width: 0.0,
+        height: 0.0,
+    };
 
     // line box metrics from the primary font
     let (asc, desc, gap) = match datas.first() {
         Some(f) => (f.ascent(size), f.descent(size), f.line_gap(size)),
         None => (size * 0.8, size * 0.2, 0.0),
     };
-    let lh = if style.line_height > 0.0 { size * style.line_height } else { asc + desc + gap };
+    let lh = if style.line_height > 0.0 {
+        size * style.line_height
+    } else {
+        asc + desc + gap
+    };
     let baseline_in_line = (lh - (asc + desc)) * 0.5 + asc;
 
     let mut buffer = Some(rustybuzz::UnicodeBuffer::new());
@@ -290,7 +347,17 @@ fn build(fonts: &Fonts, text: &str, style: &TextStyle) -> Layout {
         if para.ends_with('\r') {
             para = &para[..para.len() - 1];
         }
-        shape_paragraph(&mut layout, para, para_off, &tfaces, &bfaces, &mut buffer, size, style, &mut line_specs);
+        shape_paragraph(
+            &mut layout,
+            para,
+            para_off,
+            &tfaces,
+            &bfaces,
+            &mut buffer,
+            size,
+            style,
+            &mut line_specs,
+        );
         if next_start > bytes_len {
             break;
         }
@@ -307,7 +374,17 @@ fn build(fonts: &Fonts, text: &str, style: &TextStyle) -> Layout {
         };
         let y = i as f32 * lh;
         let baseline = y + baseline_in_line;
-        layout.lines.push(Line { y, height: lh, baseline, x: x_off, width: l.width, start: l.start, end: l.end, c0: l.c0, c1: l.c1 });
+        layout.lines.push(Line {
+            y,
+            height: lh,
+            baseline,
+            x: x_off,
+            width: l.width,
+            start: l.start,
+            end: l.end,
+            c0: l.c0,
+            c1: l.c1,
+        });
         for c in &mut layout.clusters[l.c0 as usize..l.c1 as usize] {
             c.x0 += x_off;
         }
@@ -336,7 +413,15 @@ fn shape_paragraph(
     let c0_base = layout.clusters.len() as u32;
     if para.is_empty() || tfaces.is_empty() {
         let g = layout.glyphs.len() as u32;
-        line_specs.push(LineSpec { start: para_off as u32, end: para_off as u32, c0: c0_base, c1: c0_base, g0: g, g1: g, width: 0.0 });
+        line_specs.push(LineSpec {
+            start: para_off as u32,
+            end: para_off as u32,
+            c0: c0_base,
+            c1: c0_base,
+            g0: g,
+            g1: g,
+            width: 0.0,
+        });
         return;
     }
     // 1. itemize: font index and script class per char
@@ -347,7 +432,10 @@ fn shape_paragraph(
         let font = if inherits_font(c) || (is_space(c) && prev_font.is_some()) {
             prev_font.unwrap_or(0)
         } else {
-            tfaces.iter().position(|f| f.glyph_index(c).is_some()).unwrap_or(0) as u16
+            tfaces
+                .iter()
+                .position(|f| f.glyph_index(c).is_some())
+                .unwrap_or(0) as u16
         };
         let sc = script_class(c);
         let script = if sc == 0 { prev_script } else { sc };
@@ -359,12 +447,18 @@ fn shape_paragraph(
     let mut glyphs: Vec<GlyphTmp> = Vec::new();
     let mut run_start = 0usize;
     for k in 1..=items.len() {
-        let boundary = k == items.len() || items[k].1 != items[run_start].1 || items[k].2 != items[run_start].2;
+        let boundary = k == items.len()
+            || items[k].1 != items[run_start].1
+            || items[k].2 != items[run_start].2;
         if !boundary {
             continue;
         }
         let b0 = items[run_start].0;
-        let b1 = if k == items.len() { para.len() } else { items[k].0 };
+        let b1 = if k == items.len() {
+            para.len()
+        } else {
+            items[k].0
+        };
         let font = items[run_start].1;
         let tf = &tfaces[font as usize];
         let scale = size / tf.units_per_em() as f32;
@@ -389,8 +483,16 @@ fn shape_paragraph(
             None => {
                 for (i, c) in para[b0..b1].char_indices() {
                     let g = tf.glyph_index(c).map_or(0, |g| g.0);
-                    let adv = tf.glyph_hor_advance(ttf_parser::GlyphId(g)).unwrap_or(0) as f32 * scale;
-                    glyphs.push(GlyphTmp { font, glyph: g, advance: adv, dx: 0.0, dy: 0.0, cluster: (para_off + b0 + i) as u32 });
+                    let adv =
+                        tf.glyph_hor_advance(ttf_parser::GlyphId(g)).unwrap_or(0) as f32 * scale;
+                    glyphs.push(GlyphTmp {
+                        font,
+                        glyph: g,
+                        advance: adv,
+                        dx: 0.0,
+                        dy: 0.0,
+                        cluster: (para_off + b0 + i) as u32,
+                    });
                 }
             }
         }
@@ -411,7 +513,13 @@ fn shape_paragraph(
                 c.g1 = gi + 1;
                 c.advance += g.advance;
             }
-            _ => cls.push(Cl { g0: gi, g1: gi + 1, start: g.cluster, advance: g.advance, space: false }),
+            _ => cls.push(Cl {
+                g0: gi,
+                g1: gi + 1,
+                start: g.cluster,
+                advance: g.advance,
+                space: false,
+            }),
         }
     }
     // letter spacing: after each cluster (the last glyph of the cluster carries it)
@@ -425,7 +533,11 @@ fn shape_paragraph(
     let para_end_byte = (para_off + para.len()) as u32;
     // glyph order may be non-monotonic in clusters only for RTL; we shape LTR, so clusters grow.
     for i in 0..cls.len() {
-        let end = if i + 1 < cls.len() { cls[i + 1].start } else { para_end_byte };
+        let end = if i + 1 < cls.len() {
+            cls[i + 1].start
+        } else {
+            para_end_byte
+        };
         let t = &layout_text_slice(para, para_off, cls[i].start, end);
         cls[i].space = !t.is_empty() && t.chars().all(is_space);
     }
@@ -470,10 +582,26 @@ fn shape_paragraph(
         let mut width_no_trailing = 0.0f32;
         for ci in a..b {
             let c = &cls[ci];
-            let end = if ci + 1 < n { cls[ci + 1].start } else { para_end_byte };
-            layout.clusters.push(Cluster { start: c.start, end, x0: pen, advance: c.advance });
+            let end = if ci + 1 < n {
+                cls[ci + 1].start
+            } else {
+                para_end_byte
+            };
+            layout.clusters.push(Cluster {
+                start: c.start,
+                end,
+                x0: pen,
+                advance: c.advance,
+            });
             for g in &glyphs[c.g0..c.g1] {
-                layout.glyphs.push(PlacedGlyph { font: g.font, glyph: g.glyph, x: pen + g.dx, y: g.dy, advance: g.advance, cluster: g.cluster });
+                layout.glyphs.push(PlacedGlyph {
+                    font: g.font,
+                    glyph: g.glyph,
+                    x: pen + g.dx,
+                    y: g.dy,
+                    advance: g.advance,
+                    cluster: g.cluster,
+                });
                 pen += g.advance;
             }
             if !c.space {
@@ -548,7 +676,15 @@ impl Fonts {
             let cut = stamps[stamps.len() / 2];
             self.layouts.map.retain(|_, e| e.used > cut);
         }
-        self.layouts.map.insert(key, CacheEntry { text: text.to_string(), style: style.clone(), layout: layout.clone(), used: stamp });
+        self.layouts.map.insert(
+            key,
+            CacheEntry {
+                text: text.to_string(),
+                style: style.clone(),
+                layout: layout.clone(),
+                used: stamp,
+            },
+        );
         layout
     }
 
@@ -559,9 +695,17 @@ impl Fonts {
             return text.to_string();
         }
         // the longest char prefix whose "prefix…" fits (binary search over char boundaries)
-        let ends: Vec<usize> = text.char_indices().map(|(i, _)| i).skip(1).chain(std::iter::once(text.len())).collect();
+        let ends: Vec<usize> = text
+            .char_indices()
+            .map(|(i, _)| i)
+            .skip(1)
+            .chain(std::iter::once(text.len()))
+            .collect();
         let fits = |fonts: &mut Fonts, n: usize| -> bool {
-            let candidate = format!("{}\u{2026}", text[..if n == 0 { 0 } else { ends[n - 1] }].trim_end());
+            let candidate = format!(
+                "{}\u{2026}",
+                text[..if n == 0 { 0 } else { ends[n - 1] }].trim_end()
+            );
             fonts.layout(&candidate, style).width() <= max_width
         };
         let (mut lo, mut hi) = (0usize, ends.len());

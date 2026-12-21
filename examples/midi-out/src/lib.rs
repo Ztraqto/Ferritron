@@ -1,5 +1,5 @@
-use ferritron::{InstanceHandle, MidiKind};
 use ferritron::prelude::*;
+use ferritron::{InstanceHandle, MidiKind};
 
 /// Every block: a controller message goes out, and the plugin moves its own
 /// `level` parameter (the host records that as automation). Every 16th block it
@@ -25,7 +25,14 @@ impl Process for MidiOut {
         if self.blocks % 16 == 0 {
             ctx.notify(self.blocks as u64);
         }
-        ctx.midi_out(0, 0, MidiKind::Cc { number: 74, value: (self.blocks % 128) as u8 });
+        ctx.midi_out(
+            0,
+            0,
+            MidiKind::Cc {
+                number: 74,
+                value: (self.blocks % 128) as u8,
+            },
+        );
         ctx.set_param(&ctx.params().level, (self.blocks % 100) as f64 / 100.0);
     }
 }
@@ -61,7 +68,10 @@ mod tests {
         h.assert_no_alloc();
         // The shim's poll on the main thread runs the handler; the bit never reaches the shim.
         assert_eq!(h.take_main_requests() & ferritron::abi::REQUEST_NOTIFY, 0);
-        assert_eq!(h.instance().store().get_str("blocks").as_deref(), Some("16"));
+        assert_eq!(
+            h.instance().store().get_str("blocks").as_deref(),
+            Some("16")
+        );
     }
 
     #[test]
@@ -75,9 +85,14 @@ mod tests {
         // thread runs every 20 ms, so it may deliver the block-16 notify before block 32 is
         // handled: wait for the final value, up to 3 s, not for the first one.
         let start = std::time::Instant::now();
-        while h.instance().store().get_str("blocks").as_deref() != Some("32") && start.elapsed() < std::time::Duration::from_secs(3) {
+        while h.instance().store().get_str("blocks").as_deref() != Some("32")
+            && start.elapsed() < std::time::Duration::from_secs(3)
+        {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert_eq!(h.instance().store().get_str("blocks").as_deref(), Some("32"));
+        assert_eq!(
+            h.instance().store().get_str("blocks").as_deref(),
+            Some("32")
+        );
     }
 }

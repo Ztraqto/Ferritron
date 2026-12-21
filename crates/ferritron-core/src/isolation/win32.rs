@@ -9,15 +9,38 @@ pub fn wide(s: &str) -> Vec<u16> {
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    pub fn CreateFileMappingW(file: *mut c_void, attrs: *mut c_void, protect: u32, high: u32, low: u32, name: *const u16) -> *mut c_void;
+    pub fn CreateFileMappingW(
+        file: *mut c_void,
+        attrs: *mut c_void,
+        protect: u32,
+        high: u32,
+        low: u32,
+        name: *const u16,
+    ) -> *mut c_void;
     pub fn OpenFileMappingW(access: u32, inherit: i32, name: *const u16) -> *mut c_void;
-    pub fn MapViewOfFile(mapping: *mut c_void, access: u32, high: u32, low: u32, bytes: usize) -> *mut c_void;
+    pub fn MapViewOfFile(
+        mapping: *mut c_void,
+        access: u32,
+        high: u32,
+        low: u32,
+        bytes: usize,
+    ) -> *mut c_void;
     pub fn UnmapViewOfFile(address: *const c_void) -> i32;
-    pub fn CreateEventW(attrs: *mut c_void, manual_reset: i32, initial: i32, name: *const u16) -> *mut c_void;
+    pub fn CreateEventW(
+        attrs: *mut c_void,
+        manual_reset: i32,
+        initial: i32,
+        name: *const u16,
+    ) -> *mut c_void;
     pub fn OpenEventW(access: u32, inherit: i32, name: *const u16) -> *mut c_void;
     pub fn SetEvent(event: *mut c_void) -> i32;
     pub fn WaitForSingleObject(handle: *mut c_void, ms: u32) -> u32;
-    pub fn WaitForMultipleObjects(count: u32, handles: *const *mut c_void, wait_all: i32, ms: u32) -> u32;
+    pub fn WaitForMultipleObjects(
+        count: u32,
+        handles: *const *mut c_void,
+        wait_all: i32,
+        ms: u32,
+    ) -> u32;
     pub fn CloseHandle(handle: *mut c_void) -> i32;
     pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
     pub fn TerminateProcess(process: *mut c_void, code: u32) -> i32;
@@ -81,7 +104,10 @@ pub struct ProcessInformation {
 pub fn spawn_rundll(library: &Path, args: &str) -> std::io::Result<*mut c_void> {
     let system = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
     let rundll = format!("{system}\\System32\\rundll32.exe");
-    let mut command = wide(&format!("\"{rundll}\" \"{}\",ferritron_host_main {args}", library.display()));
+    let mut command = wide(&format!(
+        "\"{rundll}\" \"{}\",ferritron_host_main {args}",
+        library.display()
+    ));
     let mut startup: StartupInfo = unsafe { std::mem::zeroed() };
     startup.cb = size_of::<StartupInfo>() as u32;
     let mut info: ProcessInformation = unsafe { std::mem::zeroed() };

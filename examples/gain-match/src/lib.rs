@@ -35,8 +35,13 @@ impl Process for GainMatch {
     fn activate(&mut self, setup: &Setup) {
         // Every group's channel is opened here, so switching groups while
         // playing needs no allocation.
-        self.ports =
-            (1..=GROUPS).map(|g| DirectLink::open(NAMESPACE, &format!("group {g}")).ok().and_then(|link| link.port("level"))).collect();
+        self.ports = (1..=GROUPS)
+            .map(|g| {
+                DirectLink::open(NAMESPACE, &format!("group {g}"))
+                    .ok()
+                    .and_then(|link| link.port("level"))
+            })
+            .collect();
         self.sample_rate = setup.sample_rate as f32;
         self.reset();
     }
@@ -61,7 +66,9 @@ impl Process for GainMatch {
         self.level += (ms - self.level) * a;
 
         let group = (ctx.params().group.value() as usize).clamp(1, GROUPS) - 1;
-        let Some(Some(port)) = self.ports.get(group) else { return };
+        let Some(Some(port)) = self.ports.get(group) else {
+            return;
+        };
         if ctx.params().mode.index() == 0 {
             // Before: tell the group.
             port.publish(&[self.level]);
@@ -70,7 +77,9 @@ impl Process for GainMatch {
         // After: match the group's level, if there is a fresh one.
         let mut reference = [0.0f32];
         let target = match port.read(&mut reference) {
-            Some(r) if r.age < STALE && r.len == 1 && self.level > 1e-12 && reference[0] > 1e-12 => {
+            Some(r)
+                if r.age < STALE && r.len == 1 && self.level > 1e-12 && reference[0] > 1e-12 =>
+            {
                 (reference[0] / self.level).sqrt().clamp(1.0 / LIMIT, LIMIT)
             }
             _ => 1.0,
@@ -91,7 +100,9 @@ mod tests {
     use ferritron::testing::Harness;
 
     fn sine(amplitude: f32, start: usize) -> Vec<f32> {
-        (start..start + 256).map(|i| amplitude * (i as f32 * 0.05).sin()).collect()
+        (start..start + 256)
+            .map(|i| amplitude * (i as f32 * 0.05).sin())
+            .collect()
     }
 
     fn rms(x: &[f32]) -> f32 {
@@ -122,7 +133,10 @@ mod tests {
         // The "effect" lost 12 dB; gain match brings it back.
         let out = pair(11.0, &mut after, 0.125);
         let target = rms(&sine(0.5, 0));
-        assert!((20.0 * (out / target).log10()).abs() < 0.2, "{out} vs {target}");
+        assert!(
+            (20.0 * (out / target).log10()).abs() < 0.2,
+            "{out} vs {target}"
+        );
     }
 
     #[test]
@@ -132,7 +146,10 @@ mod tests {
         after.set_param("group", 13.0);
         let out = pair(12.0, &mut after, 0.125);
         // Unchanged: the same block of input (the last one).
-        assert!((out - rms(&sine(0.125, 599 * 256))).abs() < 1e-4, "passes through without a partner: {out}");
+        assert!(
+            (out - rms(&sine(0.125, 599 * 256))).abs() < 1e-4,
+            "passes through without a partner: {out}"
+        );
     }
 
     #[test]
@@ -153,6 +170,9 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn loads_state_saved_by_1_4_0() {
-    let n = ferritron::testing::check_fixture::<GainMatch>(include_str!("../../../tests/fixtures/1.4.0/gain-match.json")).unwrap_or_else(|e| panic!("{e}"));
+    let n = ferritron::testing::check_fixture::<GainMatch>(include_str!(
+        "../../../tests/fixtures/1.4.0/gain-match.json"
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
     assert!(n > 0);
 }

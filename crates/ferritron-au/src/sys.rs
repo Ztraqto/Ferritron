@@ -165,7 +165,14 @@ pub struct AudioBufferListHeader {
     pub mBuffers: [AudioBuffer; 1],
 }
 
-pub type AURenderCallback = unsafe extern "C" fn(*mut c_void, *mut u32, *const c_void, u32, u32, *mut AudioBufferListHeader) -> OSStatus;
+pub type AURenderCallback = unsafe extern "C" fn(
+    *mut c_void,
+    *mut u32,
+    *const c_void,
+    u32,
+    u32,
+    *mut AudioBufferListHeader,
+) -> OSStatus;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -273,7 +280,8 @@ pub struct MIDIPacketList {
 }
 
 /// `AUMIDIOutputCallback`: the host's function that receives the plugin's MIDI.
-pub type AUMIDIOutputCallback = unsafe extern "C" fn(*mut c_void, *const c_void, u32, *const MIDIPacketList) -> OSStatus;
+pub type AUMIDIOutputCallback =
+    unsafe extern "C" fn(*mut c_void, *const c_void, u32, *const MIDIPacketList) -> OSStatus;
 
 /// `AUMIDIOutputCallbackStruct`, the value of `kAudioUnitProperty_MIDIOutputCallback`.
 #[repr(C)]
@@ -291,7 +299,8 @@ pub struct HostCallbackInfo {
     pub callbacks: [*mut c_void; 4],
 }
 
-pub type AudioUnitPropertyListenerProc = unsafe extern "C" fn(*mut c_void, AudioUnit, u32, u32, u32);
+pub type AudioUnitPropertyListenerProc =
+    unsafe extern "C" fn(*mut c_void, AudioUnit, u32, u32, u32);
 
 /// `AudioComponentPlugInInterface`: the first field of every instance.
 #[repr(C)]
@@ -316,38 +325,93 @@ unsafe extern "C" {
     pub fn CFGetTypeID(cf: CFTypeRef) -> usize;
     pub fn CFDataGetTypeID() -> usize;
     pub fn CFDictionaryGetTypeID() -> usize;
-    pub fn CFStringCreateWithBytes(alloc: *const c_void, bytes: *const u8, len: isize, encoding: u32, external: u8) -> CFStringRef;
+    pub fn CFStringCreateWithBytes(
+        alloc: *const c_void,
+        bytes: *const u8,
+        len: isize,
+        encoding: u32,
+        external: u8,
+    ) -> CFStringRef;
     pub fn CFStringGetLength(s: CFStringRef) -> isize;
     pub fn CFStringGetMaximumSizeForEncoding(len: isize, encoding: u32) -> isize;
     pub fn CFStringGetCString(s: CFStringRef, buf: *mut u8, size: isize, encoding: u32) -> u8;
     pub fn CFDataCreate(alloc: *const c_void, bytes: *const u8, len: isize) -> CFDataRef;
     pub fn CFDataGetBytePtr(data: CFDataRef) -> *const u8;
     pub fn CFDataGetLength(data: CFDataRef) -> isize;
-    pub fn CFDictionaryCreateMutable(alloc: *const c_void, capacity: isize, keys: *const c_void, values: *const c_void) -> *mut c_void;
+    pub fn CFDictionaryCreateMutable(
+        alloc: *const c_void,
+        capacity: isize,
+        keys: *const c_void,
+        values: *const c_void,
+    ) -> *mut c_void;
     pub fn CFDictionarySetValue(dict: *mut c_void, key: *const c_void, value: *const c_void);
     pub fn CFDictionaryGetValue(dict: CFDictionaryRef, key: *const c_void) -> *const c_void;
     pub fn CFNumberCreate(alloc: *const c_void, kind: isize, value: *const c_void) -> CFNumberRef;
-    pub fn CFArrayCreate(alloc: *const c_void, values: *const *const c_void, count: isize, callbacks: *const c_void) -> CFArrayRef;
-    pub fn CFURLCreateFromFileSystemRepresentation(alloc: *const c_void, path: *const u8, len: isize, directory: u8) -> CFURLRef;
+    pub fn CFArrayCreate(
+        alloc: *const c_void,
+        values: *const *const c_void,
+        count: isize,
+        callbacks: *const c_void,
+    ) -> CFArrayRef;
+    pub fn CFURLCreateFromFileSystemRepresentation(
+        alloc: *const c_void,
+        path: *const u8,
+        len: isize,
+        directory: u8,
+    ) -> CFURLRef;
 }
 
 #[link(name = "AudioToolbox", kind = "framework")]
 unsafe extern "C" {
-    pub fn AudioUnitRender(unit: AudioUnit, flags: *mut u32, time: *const c_void, bus: u32, frames: u32, data: *mut AudioBufferListHeader) -> OSStatus;
-    pub fn AudioUnitGetProperty(unit: AudioUnit, id: u32, scope: u32, element: u32, data: *mut c_void, size: *mut u32) -> OSStatus;
-    pub fn AUEventListenerNotify(listener: *mut c_void, object: *mut c_void, event: *const AudioUnitEvent) -> OSStatus;
-    pub fn AUParameterListenerNotify(listener: *mut c_void, object: *mut c_void, parameter: *const AudioUnitParameter) -> OSStatus;
+    pub fn AudioUnitRender(
+        unit: AudioUnit,
+        flags: *mut u32,
+        time: *const c_void,
+        bus: u32,
+        frames: u32,
+        data: *mut AudioBufferListHeader,
+    ) -> OSStatus;
+    pub fn AudioUnitGetProperty(
+        unit: AudioUnit,
+        id: u32,
+        scope: u32,
+        element: u32,
+        data: *mut c_void,
+        size: *mut u32,
+    ) -> OSStatus;
+    pub fn AUEventListenerNotify(
+        listener: *mut c_void,
+        object: *mut c_void,
+        event: *const AudioUnitEvent,
+    ) -> OSStatus;
+    pub fn AUParameterListenerNotify(
+        listener: *mut c_void,
+        object: *mut c_void,
+        parameter: *const AudioUnitParameter,
+    ) -> OSStatus;
 }
 
 #[link(name = "System")]
 unsafe extern "C" {
     pub static _dispatch_main_q: u8;
-    pub fn dispatch_async_f(queue: *const c_void, context: *mut c_void, work: unsafe extern "C" fn(*mut c_void));
+    pub fn dispatch_async_f(
+        queue: *const c_void,
+        context: *mut c_void,
+        work: unsafe extern "C" fn(*mut c_void),
+    );
 }
 
 /// A new CFString (+1) from UTF-8.
 pub fn cf_string(s: &str) -> CFStringRef {
-    unsafe { CFStringCreateWithBytes(std::ptr::null(), s.as_ptr(), s.len() as isize, kCFStringEncodingUTF8, 0) }
+    unsafe {
+        CFStringCreateWithBytes(
+            std::ptr::null(),
+            s.as_ptr(),
+            s.len() as isize,
+            kCFStringEncodingUTF8,
+            0,
+        )
+    }
 }
 
 /// The text of a CFString.
@@ -356,9 +420,16 @@ pub fn rust_string(s: CFStringRef) -> String {
         return String::new();
     }
     unsafe {
-        let size = CFStringGetMaximumSizeForEncoding(CFStringGetLength(s), kCFStringEncodingUTF8) + 1;
+        let size =
+            CFStringGetMaximumSizeForEncoding(CFStringGetLength(s), kCFStringEncodingUTF8) + 1;
         let mut buf = vec![0u8; size.max(1) as usize];
-        if CFStringGetCString(s, buf.as_mut_ptr(), buf.len() as isize, kCFStringEncodingUTF8) == 0 {
+        if CFStringGetCString(
+            s,
+            buf.as_mut_ptr(),
+            buf.len() as isize,
+            kCFStringEncodingUTF8,
+        ) == 0
+        {
             return String::new();
         }
         let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
@@ -367,7 +438,13 @@ pub fn rust_string(s: CFStringRef) -> String {
 }
 
 pub fn cf_number(value: i32) -> CFNumberRef {
-    unsafe { CFNumberCreate(std::ptr::null(), kCFNumberSInt32Type, &value as *const i32 as *const c_void) }
+    unsafe {
+        CFNumberCreate(
+            std::ptr::null(),
+            kCFNumberSInt32Type,
+            &value as *const i32 as *const c_void,
+        )
+    }
 }
 
 /// Runs `f` on the main thread, later.
@@ -377,12 +454,24 @@ pub fn on_main(f: Box<dyn FnOnce() + Send>) {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
     }
     let context = Box::into_raw(Box::new(f)) as *mut c_void;
-    unsafe { dispatch_async_f(&_dispatch_main_q as *const u8 as *const c_void, context, run) };
+    unsafe {
+        dispatch_async_f(
+            &_dispatch_main_q as *const u8 as *const c_void,
+            context,
+            run,
+        )
+    };
 }
 
 /// Runs `work(context)` on the main thread, later, without a Rust allocation: the
 /// caller's `context` (which must stay valid until then) is passed on. For the
 /// render thread; `on_main` boxes its closure and is for other threads.
 pub fn on_main_with(context: *mut c_void, work: unsafe extern "C" fn(*mut c_void)) {
-    unsafe { dispatch_async_f(&_dispatch_main_q as *const u8 as *const c_void, context, work) };
+    unsafe {
+        dispatch_async_f(
+            &_dispatch_main_q as *const u8 as *const c_void,
+            context,
+            work,
+        )
+    };
 }

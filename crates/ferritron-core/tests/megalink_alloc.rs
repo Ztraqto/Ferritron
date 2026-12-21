@@ -10,7 +10,12 @@ static ALLOC: AllocGuard = AllocGuard;
 
 #[test]
 fn writing_and_reading_a_block_allocate_nothing() {
-    let link = MegaLink::open(&format!("ferritron-test/{}/megalink-alloc", std::process::id()), "c", 1 << 16).unwrap();
+    let link = MegaLink::open(
+        &format!("ferritron-test/{}/megalink-alloc", std::process::id()),
+        "c",
+        1 << 16,
+    )
+    .unwrap();
     let writer = link.writer().unwrap();
     let mut reader = link.reader();
     let left = [0.25f32; 512];

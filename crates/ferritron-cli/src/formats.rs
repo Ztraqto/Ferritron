@@ -102,11 +102,22 @@ pub fn discover(metadata: &serde_json::Value) -> Result<Vec<Format>, String> {
             continue;
         }
         let crate_name = package["name"].as_str().unwrap_or("?");
-        let crate_dir = package["manifest_path"].as_str().and_then(|m| Path::new(m).parent()).map(Path::to_path_buf).unwrap_or_default();
+        let crate_dir = package["manifest_path"]
+            .as_str()
+            .and_then(|m| Path::new(m).parent())
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
         // Keys under `[...format.<os>]` replace the general ones on that OS (the target's).
         let over = &spec[platform().0];
-        let pick = |key: &str| over[key].as_str().or(spec[key].as_str()).map(str::to_string);
-        let field = |key: &str| pick(key).ok_or_else(|| format!("{crate_name}: format metadata needs `{key}`"));
+        let pick = |key: &str| {
+            over[key]
+                .as_str()
+                .or(spec[key].as_str())
+                .map(str::to_string)
+        };
+        let field = |key: &str| {
+            pick(key).ok_or_else(|| format!("{crate_name}: format metadata needs `{key}`"))
+        };
         let table = |key: &str| -> BTreeMap<String, String> {
             over[key]
                 .as_object()
@@ -125,8 +136,14 @@ pub fn discover(metadata: &serde_json::Value) -> Result<Vec<Format>, String> {
             ext: table("ext"),
             install: table("install"),
             plist: pick("info-plist").map(|p| crate_dir.join(p)),
-            files: table("files").into_iter().map(|(k, v)| (k, crate_dir.join(v))).collect(),
-            assets: table("assets").into_iter().map(|(k, v)| (k, crate_dir.join(v))).collect(),
+            files: table("files")
+                .into_iter()
+                .map(|(k, v)| (k, crate_dir.join(v)))
+                .collect(),
+            assets: table("assets")
+                .into_iter()
+                .map(|(k, v)| (k, crate_dir.join(v)))
+                .collect(),
             ui: pick("ui"),
             // An empty value under an OS turns a general key off there.
             launcher: pick("launcher").filter(|l| !l.is_empty()),
@@ -149,7 +166,8 @@ pub fn set_target(os: &str, arch: &str) {
 }
 
 fn platform() -> (&'static str, String) {
-    let (os, arch) = TARGET.get_or_init(|| (std::env::consts::OS.into(), std::env::consts::ARCH.into()));
+    let (os, arch) =
+        TARGET.get_or_init(|| (std::env::consts::OS.into(), std::env::consts::ARCH.into()));
     (os.as_str(), format!("{os}-{arch}"))
 }
 
@@ -158,12 +176,18 @@ impl Format {
         let mut out = template.replace("{name}", name);
         if out.contains("{arch}") {
             let (_, key) = platform();
-            let arch = self.arch.get(&key).ok_or_else(|| format!("{} is not supported on {key} yet", self.name))?;
+            let arch = self
+                .arch
+                .get(&key)
+                .ok_or_else(|| format!("{} is not supported on {key} yet", self.name))?;
             out = out.replace("{arch}", arch);
         }
         if out.contains("{ext}") {
             let (os, _) = platform();
-            let ext = self.ext.get(os).ok_or_else(|| format!("{} is not supported on {os} yet", self.name))?;
+            let ext = self
+                .ext
+                .get(os)
+                .ok_or_else(|| format!("{} is not supported on {os} yet", self.name))?;
             out = out.replace("{ext}", ext);
         }
         Ok(out)
@@ -176,21 +200,40 @@ impl Format {
 
     /// The launcher's path in `out_dir`, if the format has one.
     pub fn launcher(&self, out_dir: &Path, name: &str) -> Result<Option<PathBuf>, String> {
-        self.launcher.as_ref().map(|l| Ok(out_dir.join(self.expand(l, name)?))).transpose()
+        self.launcher
+            .as_ref()
+            .map(|l| Ok(out_dir.join(self.expand(l, name)?)))
+            .transpose()
     }
 
     /// Writes the package into `out_dir`; returns its root and the binary inside.
-    pub fn package(&self, library: &Path, out_dir: &Path, inputs: &Inputs) -> Result<(PathBuf, PathBuf), String> {
+    pub fn package(
+        &self,
+        library: &Path,
+        out_dir: &Path,
+        inputs: &Inputs,
+    ) -> Result<(PathBuf, PathBuf), String> {
         let name = inputs.name;
         let root = out_dir.join(self.expand(&self.root, name)?);
         let binary = out_dir.join(self.expand(&self.binary, name)?);
         if root.is_dir() && !inputs.keep_root {
-            std::fs::remove_dir_all(&root).map_err(|e| format!("cannot replace {}: {e}", root.display()))?;
+            std::fs::remove_dir_all(&root)
+                .map_err(|e| format!("cannot replace {}: {e}", root.display()))?;
         }
         let parent = binary.parent().ok_or("invalid binary path")?;
-        std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-        std::fs::copy(library, &binary).map_err(|e| format!("cannot copy {} to {}: {e}", library.display(), binary.display()))?;
-        let executable = binary.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        std::fs::copy(library, &binary).map_err(|e| {
+            format!(
+                "cannot copy {} to {}: {e}",
+                library.display(),
+                binary.display()
+            )
+        })?;
+        let executable = binary
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let mut scope = inputs.scope.clone();
         scope.text("file", name.to_string());
         for (key, prefix) in &self.symbol_values {
@@ -200,27 +243,43 @@ impl Format {
             let value = symbol.rsplit_once("$_").map_or(symbol.as_str(), |(_, v)| v);
             scope.text(key, value.to_string());
         }
-        scope.text("binary.uri", uri_path(&executable)).text("executable", executable.clone()).text("binary", executable);
-        let mut generated: Vec<(PathBuf, &PathBuf)> =
-            self.files.iter().map(|(to, from)| Ok((out_dir.join(self.expand(to, name)?), from))).collect::<Result<_, String>>()?;
+        scope
+            .text("binary.uri", uri_path(&executable))
+            .text("executable", executable.clone())
+            .text("binary", executable);
+        let mut generated: Vec<(PathBuf, &PathBuf)> = self
+            .files
+            .iter()
+            .map(|(to, from)| Ok((out_dir.join(self.expand(to, name)?), from)))
+            .collect::<Result<_, String>>()?;
         if let Some(template) = &self.plist {
             generated.push((root.join("Contents/Info.plist"), template));
         }
         for (to, template) in generated {
-            let text = std::fs::read_to_string(template).map_err(|e| format!("cannot read {}: {e}", template.display()))?;
-            let file_name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let filled = ferritron_manifest::render(&text, &scope, ferritron_manifest::Escape::for_file(&file_name))
-                .map_err(|e| format!("{}: {e}", template.display()))?;
+            let text = std::fs::read_to_string(template)
+                .map_err(|e| format!("cannot read {}: {e}", template.display()))?;
+            let file_name = to
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let filled = ferritron_manifest::render(
+                &text,
+                &scope,
+                ferritron_manifest::Escape::for_file(&file_name),
+            )
+            .map_err(|e| format!("{}: {e}", template.display()))?;
             write(&to, filled.as_bytes())?;
         }
         for (to, from) in &self.assets {
             let to = out_dir.join(self.expand(to, name)?);
-            let bytes = std::fs::read(from).map_err(|e| format!("cannot read {}: {e}", from.display()))?;
+            let bytes =
+                std::fs::read(from).map_err(|e| format!("cannot read {}: {e}", from.display()))?;
             write(&to, &bytes)?;
         }
         if let (Some(to), Some(ui)) = (&self.ui, inputs.ui) {
             let to = out_dir.join(self.expand(to, name)?);
-            copy_dir(ui, &to).map_err(|e| format!("cannot copy {} to {}: {e}", ui.display(), to.display()))?;
+            copy_dir(ui, &to)
+                .map_err(|e| format!("cannot copy {} to {}: {e}", ui.display(), to.display()))?;
         }
         Ok((root, binary))
     }
@@ -236,10 +295,18 @@ impl Format {
     /// of a single-file package (such as the hot reload marker) come along.
     pub fn install(&self, root: &Path, sibling_suffixes: &[&str]) -> Result<PathBuf, String> {
         let (os, _) = platform();
-        let template = self.install.get(os).ok_or_else(|| format!("no install folder for {} on {os}", self.name))?;
+        let template = self
+            .install
+            .get(os)
+            .ok_or_else(|| format!("no install folder for {} on {os}", self.name))?;
         let folder = expand_env(template)?;
         let dest = folder.join(root.file_name().ok_or("invalid package path")?);
-        let hint = |e: std::io::Error| format!("cannot install to {}: {e} (try an administrator shell)", dest.display());
+        let hint = |e: std::io::Error| {
+            format!(
+                "cannot install to {}: {e} (try an administrator shell)",
+                dest.display()
+            )
+        };
         if root.is_dir() {
             if dest.exists() {
                 std::fs::remove_dir_all(&dest).map_err(hint)?;
@@ -277,7 +344,8 @@ fn uri_path(name: &str) -> String {
 /// Writes a file, creating its folder.
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
     std::fs::write(path, bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
@@ -293,12 +361,17 @@ fn expand_env(template: &str) -> Result<PathBuf, String> {
     let mut out = String::new();
     let mut rest = template;
     while let Some(start) = rest.find('{') {
-        let end = rest[start..].find('}').ok_or_else(|| format!("unclosed {{ in `{template}`"))? + start;
+        let end = rest[start..]
+            .find('}')
+            .ok_or_else(|| format!("unclosed {{ in `{template}`"))?
+            + start;
         let var = &rest[start + 1..end];
         out.push_str(&rest[..start]);
         out.push_str(&match var {
             "VSTPLUGINS" => vst2_folder()?,
-            _ => std::env::var(var).map_err(|_| format!("environment variable {var} is not set"))?,
+            _ => {
+                std::env::var(var).map_err(|_| format!("environment variable {var} is not set"))?
+            }
         });
         rest = &rest[end + 1..];
     }
@@ -317,19 +390,24 @@ fn vst2_folder() -> Result<String, String> {
         return Ok(dir);
     }
     #[cfg(windows)]
-    if let Ok(out) = std::process::Command::new("reg").args(["query", r"HKLM\SOFTWARE\VST", "/v", "VSTPluginsPath"]).output()
+    if let Ok(out) = std::process::Command::new("reg")
+        .args(["query", r"HKLM\SOFTWARE\VST", "/v", "VSTPluginsPath"])
+        .output()
         && let Some(dir) = reg_value(&String::from_utf8_lossy(&out.stdout))
     {
         return Ok(dir);
     }
-    let common = std::env::var("COMMONPROGRAMFILES").map_err(|_| "environment variable COMMONPROGRAMFILES is not set".to_string())?;
+    let common = std::env::var("COMMONPROGRAMFILES")
+        .map_err(|_| "environment variable COMMONPROGRAMFILES is not set".to_string())?;
     Ok(format!(r"{common}\VST2"))
 }
 
 /// The value of a `reg query /v` line (`    VSTPluginsPath    REG_SZ    C:\...`).
 #[cfg_attr(not(windows), allow(dead_code))]
 fn reg_value(text: &str) -> Option<String> {
-    let line = text.lines().find(|l| l.trim_start().starts_with("VSTPluginsPath"))?;
+    let line = text
+        .lines()
+        .find(|l| l.trim_start().starts_with("VSTPluginsPath"))?;
     let (_, rest) = line.split_once("REG_")?;
     let value = rest.split_once(char::is_whitespace)?.1.trim();
     (!value.is_empty()).then(|| value.trim_end_matches(['\\', '/']).to_string())
@@ -356,7 +434,10 @@ mod tests {
     #[test]
     fn reads_the_vst2_folder_from_reg_output() {
         let text = "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\VST\r\n    VSTPluginsPath    REG_SZ    C:\\Program Files\\Vstplugins\\\r\n\r\n";
-        assert_eq!(reg_value(text).as_deref(), Some(r"C:\Program Files\Vstplugins"));
+        assert_eq!(
+            reg_value(text).as_deref(),
+            Some(r"C:\Program Files\Vstplugins")
+        );
         assert_eq!(reg_value("ERROR: not found"), None);
     }
 
@@ -378,7 +459,10 @@ mod tests {
         assert_eq!(formats.len(), 1);
         let f = &formats[0];
         assert_eq!(f.entry_symbol, "GetPluginFactory");
-        assert_eq!(f.expand(&f.binary, "Gain").unwrap().split('/').next_back(), Some("Gain.vst3"));
+        assert_eq!(
+            f.expand(&f.binary, "Gain").unwrap().split('/').next_back(),
+            Some("Gain.vst3")
+        );
         assert!(f.expand(&f.binary, "Gain").unwrap().contains("Contents/"));
     }
 
@@ -398,7 +482,10 @@ mod tests {
             }}}}
         ]});
         let f = &discover(&metadata).unwrap()[0];
-        assert_eq!(f.expand(&f.binary, "Gain").unwrap(), "Gain.xb/Contents/MacOS/Gain");
+        assert_eq!(
+            f.expand(&f.binary, "Gain").unwrap(),
+            "Gain.xb/Contents/MacOS/Gain"
+        );
         assert!(f.plist.as_ref().unwrap().ends_with("mac/Info.plist"));
     }
 
@@ -408,7 +495,11 @@ mod tests {
         let crate_dir = dir.join("crate");
         std::fs::create_dir_all(crate_dir.join("t")).unwrap();
         std::fs::create_dir_all(dir.join("ui/img")).unwrap();
-        std::fs::write(crate_dir.join("t/info.ttl"), "<{binary}> {#params}{symbol} {/params}").unwrap();
+        std::fs::write(
+            crate_dir.join("t/info.ttl"),
+            "<{binary}> {#params}{symbol} {/params}",
+        )
+        .unwrap();
         std::fs::write(crate_dir.join("t/run.js"), "export const x = {name};").unwrap();
         std::fs::write(dir.join("ui/img/a.svg"), "<svg/>").unwrap();
         std::fs::write(dir.join("lib.bin"), "lib").unwrap();
@@ -419,13 +510,28 @@ mod tests {
             }}}}
         ]});
         let f = &discover(&metadata).unwrap()[0];
-        let manifest = ferritron_manifest::parse("[plugin]\nid = \"a.b\"\nname = \"G\"\n[params]\ng = { type = \"bool\" }").unwrap();
+        let manifest = ferritron_manifest::parse(
+            "[plugin]\nid = \"a.b\"\nname = \"G\"\n[params]\ng = { type = \"bool\" }",
+        )
+        .unwrap();
         let scope = manifest.template_scope();
         let out = dir.join("out");
-        let inputs = Inputs { name: "G", scope: &scope, ui: Some(&dir.join("ui")), keep_root: false, exports: &[] };
+        let inputs = Inputs {
+            name: "G",
+            scope: &scope,
+            ui: Some(&dir.join("ui")),
+            keep_root: false,
+            exports: &[],
+        };
         let (root, _) = f.package(&dir.join("lib.bin"), &out, &inputs).unwrap();
-        assert_eq!(std::fs::read_to_string(root.join("info.ttl")).unwrap(), "<G.bin> g ferritron_bypass ");
-        assert_eq!(std::fs::read_to_string(root.join("run.js")).unwrap(), "export const x = {name};");
+        assert_eq!(
+            std::fs::read_to_string(root.join("info.ttl")).unwrap(),
+            "<G.bin> g ferritron_bypass "
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("run.js")).unwrap(),
+            "export const x = {name};"
+        );
         assert!(root.join("gui/img/a.svg").is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -433,7 +539,10 @@ mod tests {
     #[test]
     fn env_templates_expand() {
         unsafe { std::env::set_var("FERRITRON_TEST_DIR", "C:/x") };
-        assert_eq!(expand_env("{FERRITRON_TEST_DIR}/CLAP").unwrap(), PathBuf::from("C:/x/CLAP"));
+        assert_eq!(
+            expand_env("{FERRITRON_TEST_DIR}/CLAP").unwrap(),
+            PathBuf::from("C:/x/CLAP")
+        );
         assert!(expand_env("{NO_SUCH_VAR_FERRITRON}").is_err());
     }
 }

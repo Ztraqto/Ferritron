@@ -1,5 +1,9 @@
 //! The parts of the LV2 C API this adapter uses (LV2 1.18, ISC license),
 //! written out: LV2 is a plain C interface with no library to link.
+//!
+//! These definitions come from LV2 1.18 and keep its license (ISC, `LICENSE-LV2`):
+//! Copyright 2006-2012 Steve Harris, David Robillard.
+//! Copyright 2000-2002 Richard W.E. Furse, Paul Barton-Davis, Stefan Westerfeld.
 
 #![allow(non_camel_case_types, dead_code)]
 
@@ -17,7 +21,12 @@ pub struct LV2_Feature {
 #[repr(C)]
 pub struct LV2_Descriptor {
     pub uri: *const c_char,
-    pub instantiate: unsafe extern "C" fn(*const LV2_Descriptor, f64, *const c_char, *const *const LV2_Feature) -> LV2_Handle,
+    pub instantiate: unsafe extern "C" fn(
+        *const LV2_Descriptor,
+        f64,
+        *const c_char,
+        *const *const LV2_Feature,
+    ) -> LV2_Handle,
     pub connect_port: unsafe extern "C" fn(LV2_Handle, u32, *mut c_void),
     pub activate: Option<unsafe extern "C" fn(LV2_Handle)>,
     pub run: unsafe extern "C" fn(LV2_Handle, u32),
@@ -64,13 +73,27 @@ pub struct LV2_Atom_Event {
 }
 
 pub type LV2_State_Handle = *mut c_void;
-pub type LV2_State_Store_Function = unsafe extern "C" fn(LV2_State_Handle, u32, *const c_void, usize, u32, u32) -> u32;
-pub type LV2_State_Retrieve_Function = unsafe extern "C" fn(LV2_State_Handle, u32, *mut usize, *mut u32, *mut u32) -> *const c_void;
+pub type LV2_State_Store_Function =
+    unsafe extern "C" fn(LV2_State_Handle, u32, *const c_void, usize, u32, u32) -> u32;
+pub type LV2_State_Retrieve_Function =
+    unsafe extern "C" fn(LV2_State_Handle, u32, *mut usize, *mut u32, *mut u32) -> *const c_void;
 
 #[repr(C)]
 pub struct LV2_State_Interface {
-    pub save: unsafe extern "C" fn(LV2_Handle, LV2_State_Store_Function, LV2_State_Handle, u32, *const *const LV2_Feature) -> u32,
-    pub restore: unsafe extern "C" fn(LV2_Handle, LV2_State_Retrieve_Function, LV2_State_Handle, u32, *const *const LV2_Feature) -> u32,
+    pub save: unsafe extern "C" fn(
+        LV2_Handle,
+        LV2_State_Store_Function,
+        LV2_State_Handle,
+        u32,
+        *const *const LV2_Feature,
+    ) -> u32,
+    pub restore: unsafe extern "C" fn(
+        LV2_Handle,
+        LV2_State_Retrieve_Function,
+        LV2_State_Handle,
+        u32,
+        *const *const LV2_Feature,
+    ) -> u32,
 }
 
 pub const LV2_STATE_SUCCESS: u32 = 0;
@@ -81,7 +104,8 @@ pub const LV2_STATE_IS_PORTABLE: u32 = 2;
 
 pub type LV2UI_Handle = *mut c_void;
 pub type LV2UI_Controller = *mut c_void;
-pub type LV2UI_Write_Function = unsafe extern "C" fn(LV2UI_Controller, u32, u32, u32, *const c_void);
+pub type LV2UI_Write_Function =
+    unsafe extern "C" fn(LV2UI_Controller, u32, u32, u32, *const c_void);
 
 #[repr(C)]
 pub struct LV2UI_Descriptor {
@@ -160,7 +184,9 @@ pub unsafe fn feature(features: *const *const LV2_Feature, uri: &str) -> Option<
             return None;
         }
         let f = unsafe { &*f };
-        if !f.uri.is_null() && unsafe { std::ffi::CStr::from_ptr(f.uri) }.to_bytes() == uri.as_bytes() {
+        if !f.uri.is_null()
+            && unsafe { std::ffi::CStr::from_ptr(f.uri) }.to_bytes() == uri.as_bytes()
+        {
             return Some(f.data);
         }
         at = unsafe { at.add(1) };
@@ -170,6 +196,8 @@ pub unsafe fn feature(features: *const *const LV2_Feature, uri: &str) -> Option<
 /// Maps `uri` with the host's map (0 without one).
 pub fn map(urid: Option<&LV2_URID_Map>, uri: &str) -> LV2_URID {
     let Some(urid) = urid else { return 0 };
-    let Ok(c) = std::ffi::CString::new(uri) else { return 0 };
+    let Ok(c) = std::ffi::CString::new(uri) else {
+        return 0;
+    };
     unsafe { (urid.map)(urid.handle, c.as_ptr()) }
 }

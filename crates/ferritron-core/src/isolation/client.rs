@@ -7,7 +7,10 @@
 
 use super::os::{Memory, Process, Signal};
 use super::shm::*;
-use crate::abi::{EVENT_PARAM, Event, Executor, FerritronStr, LatencyApi, ParamInfoC, ParamPoint, ParamQueue, PluginApi, ProcessResult, RESULT_OK, RESULT_SILENT};
+use crate::abi::{
+    EVENT_PARAM, Event, Executor, FerritronStr, LatencyApi, ParamInfoC, ParamPoint, ParamQueue,
+    PluginApi, ProcessResult, RESULT_OK, RESULT_SILENT,
+};
 use std::cell::UnsafeCell;
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_void};
@@ -32,7 +35,9 @@ static MEMBERSHIP: Mutex<()> = Mutex::new(());
 unsafe extern "C" fn reset(_instance: *mut c_void) {}
 
 fn original() -> &'static PluginApi {
-    ORIGINAL.get().expect("isolation client used before install")
+    ORIGINAL
+        .get()
+        .expect("isolation client used before install")
 }
 
 /// `[isolation]` options; `FERRITRON_ISOLATION_SHARE=plugin|instance` and
@@ -82,7 +87,9 @@ pub fn install(api: &'static PluginApi) -> Option<&'static PluginApi> {
 }
 
 pub(super) fn log(message: &str) {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
     crate::util::append_temp_log("ferritron-isolation.log", &format!("[{secs}] {message}"));
 }
 
@@ -113,9 +120,12 @@ unsafe impl Sync for Group {}
 impl Group {
     fn new(id: String) -> Option<Arc<Self>> {
         let (memory, command, ready) = group_names(&id);
-        let (Some(memory), Some(command), Some(ready), Some(wake)) =
-            (Memory::create(&memory, size_of::<Control>()), Signal::create(&command), Signal::create(&ready), Signal::anonymous())
-        else {
+        let (Some(memory), Some(command), Some(ready), Some(wake)) = (
+            Memory::create(&memory, size_of::<Control>()),
+            Signal::create(&command),
+            Signal::create(&ready),
+            Signal::anonymous(),
+        ) else {
             log(&format!("group {id}: cannot set up isolation"));
             return None;
         };
@@ -132,16 +142,24 @@ impl Group {
             starting: Mutex::new(()),
         });
         if !group.spawn() {
-            log(&format!("group {}: starting without a plugin process; retrying", group.id));
+            log(&format!(
+                "group {}: starting without a plugin process; retrying",
+                group.id
+            ));
         }
         let watcher = group.clone();
-        *group.watcher.lock().unwrap_or_else(PoisonError::into_inner) =
-            std::thread::Builder::new().name(crate::util::thread_name("ferritron-isolation", "fr-i")).spawn(move || watcher.watch()).ok();
+        *group.watcher.lock().unwrap_or_else(PoisonError::into_inner) = std::thread::Builder::new()
+            .name(crate::util::thread_name("ferritron-isolation", "fr-i"))
+            .spawn(move || watcher.watch())
+            .ok();
         Some(group)
     }
 
     fn child(&self) -> Option<Arc<Process>> {
-        self.child.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn control(&self) -> &Control {
@@ -162,15 +180,24 @@ impl Group {
         control.quit.store(0, SeqCst);
         control.head.store(0, SeqCst);
         control.tail.store(0, SeqCst);
-        let child = match Process::spawn(library, &format!("group {} {}", self.id, Process::current_id())) {
+        let child = match Process::spawn(
+            library,
+            &format!("group {} {}", self.id, Process::current_id()),
+        ) {
             Ok(child) => child,
             Err(e) => {
-                log(&format!("group {}: cannot start the plugin process: {e}", self.id));
+                log(&format!(
+                    "group {}: cannot start the plugin process: {e}",
+                    self.id
+                ));
                 return false;
             }
         };
         if !self.ready.wait(Some(10_000), Some(&child)) || control.ready.load(SeqCst) == 0 {
-            log(&format!("group {}: the plugin process did not start", self.id));
+            log(&format!(
+                "group {}: the plugin process did not start",
+                self.id
+            ));
             child.kill();
             return false;
         }
@@ -201,19 +228,26 @@ impl Group {
         client.shared().quit.store(0, SeqCst);
         control.head.store(head.wrapping_add(1), SeqCst);
         self.command.set();
-        let ready = client.ready.wait(Some(10_000), Some(&child)) && client.shared().ready.load(SeqCst) != 0;
+        let ready = client.ready.wait(Some(10_000), Some(&child))
+            && client.shared().ready.load(SeqCst) != 0;
         if ready {
             client.alive.store(true, SeqCst);
             client.reactivate();
         } else {
-            log(&format!("{}: the plugin process did not take the instance", client.id));
+            log(&format!(
+                "{}: the plugin process did not take the instance",
+                client.id
+            ));
         }
         ready
     }
 
     fn add(&self, client: &Arc<Client>) {
         let _starting = self.starting.lock().unwrap_or_else(PoisonError::into_inner);
-        self.members.lock().unwrap_or_else(PoisonError::into_inner).push(Arc::downgrade(client));
+        self.members
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Arc::downgrade(client));
         self.serve(client);
     }
 
@@ -232,7 +266,10 @@ impl Group {
                         member.alive.store(false, SeqCst);
                     }
                     *self.child.lock().unwrap_or_else(PoisonError::into_inner) = None;
-                    log(&format!("group {}: the plugin process ended unexpectedly; restarting", self.id));
+                    log(&format!(
+                        "group {}: the plugin process ended unexpectedly; restarting",
+                        self.id
+                    ));
                     std::thread::sleep(backoff);
                 }
             }
@@ -244,7 +281,11 @@ impl Group {
             if self.spawn() {
                 log(&format!("group {}: plugin process restarted", self.id));
                 // A child that dies right away again backs off further.
-                backoff = if started_at.elapsed() < Duration::from_secs(2) { (backoff * 2).min(Duration::from_secs(5)) } else { Duration::from_millis(200) };
+                backoff = if started_at.elapsed() < Duration::from_secs(2) {
+                    (backoff * 2).min(Duration::from_secs(5))
+                } else {
+                    Duration::from_millis(200)
+                };
             } else {
                 backoff = (backoff * 2).min(Duration::from_secs(5));
             }
@@ -255,10 +296,19 @@ impl Group {
     fn end(&self) {
         self.stop.store(true, SeqCst);
         self.wake.set();
-        if let Some(watcher) = self.watcher.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        if let Some(watcher) = self
+            .watcher
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
             let _ = watcher.join();
         }
-        let child = self.child.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let child = self
+            .child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         if let Some(child) = child {
             self.control().quit.store(1, SeqCst);
             self.command.set();
@@ -299,13 +349,20 @@ impl Pipeline {
                 q
             })
             .collect();
-        Self { latency, fifo, in_flight: None }
+        Self {
+            latency,
+            fifo,
+            in_flight: None,
+        }
     }
 }
 
 /// Checks (in debug builds) that `count` more samples fit in the FIFO without growing it.
 fn check_fifo_room(fifo: &VecDeque<f32>, count: usize) {
-    debug_assert!(fifo.len() + count <= fifo.capacity(), "pipeline FIFO would grow on the audio thread");
+    debug_assert!(
+        fifo.len() + count <= fifo.capacity(),
+        "pipeline FIFO would grow on the audio thread"
+    );
 }
 
 /// Where a block's output events go: the host's `out_events` (null: the host gave no room); the
@@ -319,7 +376,15 @@ struct Outputs {
 impl Outputs {
     /// The host's output room for this block.
     fn of(d: &crate::abi::ProcessData) -> Self {
-        Self { events: d.out_events, capacity: if d.out_events.is_null() { 0 } else { d.out_capacity as usize }, count: 0 }
+        Self {
+            events: d.out_events,
+            capacity: if d.out_events.is_null() {
+                0
+            } else {
+                d.out_capacity as usize
+            },
+            count: 0,
+        }
     }
 
     /// Adds an event the host receives; without room it is dropped.
@@ -335,12 +400,15 @@ impl Outputs {
     fn discard(&mut self) {
         self.count = 0;
     }
-
 }
 
 /// The points of `q` (empty for a null or empty queue).
 fn points(q: &ParamQueue) -> &[ParamPoint] {
-    if q.points.is_null() || q.count == 0 { &[] } else { unsafe { std::slice::from_raw_parts(q.points, q.count as usize) } }
+    if q.points.is_null() || q.count == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(q.points, q.count as usize) }
+    }
 }
 
 /// Whether an event at `offset` belongs to the piece `first..end` of a block of `frames` samples:
@@ -353,7 +421,14 @@ fn in_piece(offset: u32, first: usize, end: usize, frames: usize) -> bool {
 /// Moves the child's output events `src` (offsets from the start of a piece of `len` samples that
 /// begins at `start`) into `out`, with offsets from the block's start, below `limit`. `mirror`
 /// sees each event as it is passed on (the parameter changes update the mirror).
-fn relay_events(src: &[Event], start: usize, len: usize, limit: usize, out: &mut Outputs, mut mirror: impl FnMut(&Event)) {
+fn relay_events(
+    src: &[Event],
+    start: usize,
+    len: usize,
+    limit: usize,
+    out: &mut Outputs,
+    mut mirror: impl FnMut(&Event),
+) {
     if len == 0 {
         return;
     }
@@ -375,8 +450,11 @@ struct Client {
     ready: Signal,
     alive: AtomicBool,
     group: Arc<Group>,
-    /// Never processes audio: serializes state and holds parameter defaults.
-    shadow: *mut c_void,
+    /// Never processes audio: serializes state (and answers the voices and editor size
+    /// extensions). Made the first time it is needed, so an instance whose state is never saved
+    /// or loaded keeps no second copy of the plugin in the host's process; null until then (and
+    /// if the plugin could not be made).
+    shadow: Mutex<*mut c_void>,
     ids: Vec<u32>,
     /// Touched by `activate` (main thread) and `process` (audio thread),
     /// which hosts never run at the same time.
@@ -435,7 +513,11 @@ impl Client {
     /// point in it.
     fn mirror_piece(&self, queues: &[ParamQueue], first: usize, end: usize, frames: usize) {
         for q in queues {
-            if let Some(p) = points(q).iter().rev().find(|p| in_piece(p.offset, first, end, frames)) {
+            if let Some(p) = points(q)
+                .iter()
+                .rev()
+                .find(|p| in_piece(p.offset, first, end, frames))
+            {
                 self.mirror_value(q.id, p.normalized);
             }
         }
@@ -448,7 +530,9 @@ impl Client {
     fn relay_outputs(&self, out: &mut Outputs, start: usize, len: usize, limit: usize) {
         let shared = self.shared();
         let n = (shared.out_count as usize).min(MAX_OUT);
-        relay_events(&shared.out[..n], start, len, limit, out, |e| self.mirror_event(e));
+        relay_events(&shared.out[..n], start, len, limit, out, |e| {
+            self.mirror_event(e)
+        });
     }
 
     /// Activates the child's instance now (it reports its latency), if this
@@ -463,7 +547,9 @@ impl Client {
             (*self.shared).num_events = 0;
         }
         self.shared().request_bell.ring(&self.request);
-        self.shared().done_bell.wait(&self.done, SPIN_DONE, Some(2000), None)
+        self.shared()
+            .done_bell
+            .wait(&self.done, SPIN_DONE, Some(2000), None)
     }
 
     /// How long to wait for the child's current block: longer offline, and for the first block
@@ -490,7 +576,15 @@ impl Client {
     /// Each piece's input parameter changes are mirrored after the piece, and the plugin's own
     /// output changes after those, so the mirror ends with the plugin's final values.
     /// Returns the child's result bits (`RESULT_OK`, `RESULT_SILENT`), all pieces together.
-    unsafe fn run_block(&self, audio: &AudioRegion, channels: &[*mut f32], frames: usize, events: &[Event], queues: &[ParamQueue], out: &mut Outputs) -> u32 {
+    unsafe fn run_block(
+        &self,
+        audio: &AudioRegion,
+        channels: &[*mut f32],
+        frames: usize,
+        events: &[Event],
+        queues: &[ParamQueue],
+        out: &mut Outputs,
+    ) -> u32 {
         if frames == 0 {
             self.mirror_queues(queues);
             return RESULT_OK;
@@ -501,7 +595,12 @@ impl Client {
             let len = (frames - start).min(audio.frames);
             unsafe {
                 self.send_block(audio, channels, start, len, frames, events, queues);
-                if !self.shared().done_bell.wait(&self.done, SPIN_DONE, Some(self.timeout_ms()), None) {
+                if !self.shared().done_bell.wait(
+                    &self.done,
+                    SPIN_DONE,
+                    Some(self.timeout_ms()),
+                    None,
+                ) {
                     self.mirror_queues(queues);
                     out.discard();
                     self.fail();
@@ -525,7 +624,16 @@ impl Client {
     /// notes first, then each queue's points as a run of `EVENT_PARAM` events of one ID (the
     /// child makes queues of them again, see `server.rs`).
     #[allow(clippy::too_many_arguments)]
-    unsafe fn send_block(&self, audio: &AudioRegion, channels: &[*mut f32], start: usize, len: usize, frames: usize, events: &[Event], queues: &[ParamQueue]) {
+    unsafe fn send_block(
+        &self,
+        audio: &AudioRegion,
+        channels: &[*mut f32],
+        start: usize,
+        len: usize,
+        frames: usize,
+        events: &[Event],
+        queues: &[ParamQueue],
+    ) {
         let shared = self.shared;
         unsafe {
             for (ch, &src) in channels.iter().enumerate() {
@@ -547,10 +655,17 @@ impl Client {
                 }
             }
             for q in queues {
-                for p in points(q).iter().filter(|p| in_piece(p.offset, start, start + len, frames)) {
+                for p in points(q)
+                    .iter()
+                    .filter(|p| in_piece(p.offset, start, start + len, frames))
+                {
                     if count < MAX_EVENTS {
                         // Past the block's end stays past the piece's end (applied after it).
-                        let offset = if p.offset as usize >= frames { len as u32 } else { p.offset - start as u32 };
+                        let offset = if p.offset as usize >= frames {
+                            len as u32
+                        } else {
+                            p.offset - start as u32
+                        };
                         (*shared).events[count] = Event::param(offset, q.id, p.normalized);
                         count += 1;
                     }
@@ -568,9 +683,21 @@ impl Client {
     /// Pipeline mode: collects the previous block, starts this one, and
     /// outputs the samples that are `latency` old.
     #[allow(clippy::too_many_arguments)]
-    unsafe fn run_pipelined(&self, audio: &AudioRegion, pipeline: &mut Pipeline, channels: &[*mut f32], frames: usize, events: &[Event], queues: &[ParamQueue], out: &mut Outputs) -> bool {
+    unsafe fn run_pipelined(
+        &self,
+        audio: &AudioRegion,
+        pipeline: &mut Pipeline,
+        channels: &[*mut f32],
+        frames: usize,
+        events: &[Event],
+        queues: &[ParamQueue],
+        out: &mut Outputs,
+    ) -> bool {
         if let Some((done_frames, done_channels)) = pipeline.in_flight.take() {
-            let finished = self.shared().done_bell.wait(&self.done, SPIN_DONE, Some(self.timeout_ms()), None);
+            let finished =
+                self.shared()
+                    .done_bell
+                    .wait(&self.done, SPIN_DONE, Some(self.timeout_ms()), None);
             let ok = finished && unsafe { (*self.shared).ok } & RESULT_OK != 0;
             if !finished {
                 self.fail();
@@ -612,7 +739,14 @@ impl Client {
 
 impl ParamInfoC {
     pub(crate) fn empty() -> Self {
-        Self { id: 0, name: FerritronStr::new(""), unit: FerritronStr::new(""), step_count: 0, default_normalized: 0.0, flags: 0 }
+        Self {
+            id: 0,
+            name: FerritronStr::new(""),
+            unit: FerritronStr::new(""),
+            step_count: 0,
+            default_normalized: 0.0,
+            flags: 0,
+        }
     }
 }
 
@@ -640,29 +774,27 @@ unsafe extern "C" fn create() -> *mut c_void {
     let api = original();
     let id = format!("{}-{}", Process::current_id(), NEXT_ID.fetch_add(1, SeqCst));
     let (memory, request, done, ready) = names(&id);
-    let (Some(memory), Some(request), Some(done), Some(ready)) =
-        (Memory::create(&memory, size_of::<Shared>()), Signal::create(&request), Signal::create(&done), Signal::create(&ready))
-    else {
+    let (Some(memory), Some(request), Some(done), Some(ready)) = (
+        Memory::create(&memory, size_of::<Shared>()),
+        Signal::create(&request),
+        Signal::create(&done),
+        Signal::create(&ready),
+    ) else {
         log(&format!("{id}: cannot set up isolation"));
         return std::ptr::null_mut();
     };
     unsafe {
-        let shadow = (api.create)();
-        if shadow.is_null() {
-            log(&format!("{id}: cannot set up isolation"));
-            return std::ptr::null_mut();
-        }
         let Some(group) = group_for(&id) else {
-            (api.destroy)(shadow);
             return std::ptr::null_mut();
         };
         let count = ((api.param_count)() as usize).min(MAX_PARAMS);
         let shared = memory.ptr() as *mut Shared;
+        // A new instance holds its parameters' defaults (the shadow is made later, when needed).
         let ids: Vec<u32> = (0..count as u32)
             .map(|i| {
                 let mut info = ParamInfoC::empty();
                 (api.param_info)(i, &mut info);
-                (*shared).params[i as usize].store((api.get_param)(shadow, info.id).to_bits(), SeqCst);
+                (*shared).params[i as usize].store(info.default_normalized.to_bits(), SeqCst);
                 info.id
             })
             .collect();
@@ -675,7 +807,7 @@ unsafe extern "C" fn create() -> *mut c_void {
             ready,
             alive: AtomicBool::new(false),
             group: group.clone(),
-            shadow,
+            shadow: Mutex::new(std::ptr::null_mut()),
             ids,
             pipeline: UnsafeCell::new(None),
             sidechain: UnsafeCell::new(([std::ptr::null(); MAX_CHANNELS], 0)),
@@ -701,15 +833,24 @@ unsafe extern "C" fn destroy(ptr: *mut c_void) {
         client.shared().quit.store(1, SeqCst);
         client.shared().request_bell.ring(&client.request);
         let child = group.child();
-        client.shared().done_bell.wait(&client.done, Duration::ZERO, Some(2000), child.as_deref());
+        client
+            .shared()
+            .done_bell
+            .wait(&client.done, Duration::ZERO, Some(2000), child.as_deref());
     }
     let last = {
-        let _starting = group.starting.lock().unwrap_or_else(PoisonError::into_inner);
+        let _starting = group
+            .starting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let mut members = group.members.lock().unwrap_or_else(PoisonError::into_inner);
         members.retain(|m| m.strong_count() > 0 && !std::ptr::eq(m.as_ptr(), Arc::as_ptr(&client)));
         members.is_empty()
     };
-    unsafe { (original().destroy)(client.shadow) };
+    let shadow = *client.shadow.lock().unwrap_or_else(PoisonError::into_inner);
+    if !shadow.is_null() {
+        unsafe { (original().destroy)(shadow) };
+    }
     drop(client);
     if last {
         let mut shared = SHARED_GROUP.lock().unwrap_or_else(PoisonError::into_inner);
@@ -723,12 +864,16 @@ unsafe extern "C" fn destroy(ptr: *mut c_void) {
 
 unsafe extern "C" fn get_param(ptr: *mut c_void, id: u32) -> f64 {
     let client = unsafe { client(ptr) };
-    client.index(id).map_or(0.0, |i| f64::from_bits(client.shared().params[i].load(SeqCst)))
+    client.index(id).map_or(0.0, |i| {
+        f64::from_bits(client.shared().params[i].load(SeqCst))
+    })
 }
 
 unsafe extern "C" fn set_param(ptr: *mut c_void, id: u32, normalized: f64) -> bool {
     let client = unsafe { client(ptr) };
-    let Some(i) = client.index(id) else { return false };
+    let Some(i) = client.index(id) else {
+        return false;
+    };
     // Store what the plugin would store (rounded for discrete parameters).
     let plain = unsafe { (original().to_plain)(id, normalized) };
     let value = unsafe { (original().to_normalized)(id, plain) };
@@ -743,17 +888,32 @@ unsafe extern "C" fn activate(ptr: *mut c_void, sample_rate: f64, max_block_size
     if let Some(pipeline) = unsafe { &mut *client.pipeline.get() }
         && pipeline.in_flight.take().is_some()
     {
-        client.shared().done_bell.wait(&client.done, SPIN_DONE, Some(client.timeout_ms()), None);
+        client
+            .shared()
+            .done_bell
+            .wait(&client.done, SPIN_DONE, Some(client.timeout_ms()), None);
     }
     // Room for the main bus's channels (and as many sidechain channels) and
     // the largest block: a new region only when the old one is too small.
     let frames = (max_block_size as usize).clamp(1, MAX_FRAMES);
-    let channels = (shared.layout_len as usize).max(client.wanted_channels.load(SeqCst) as usize).clamp(2, MAX_CHANNELS);
+    let channels = (shared.layout_len as usize)
+        .max(client.wanted_channels.load(SeqCst) as usize)
+        .clamp(2, MAX_CHANNELS);
     let audio = unsafe { &mut *client.audio.get() };
-    if audio.as_ref().is_none_or(|a| a.frames < frames || a.channels < channels) {
+    if audio
+        .as_ref()
+        .is_none_or(|a| a.frames < frames || a.channels < channels)
+    {
         let generation = shared.audio_generation.load(SeqCst).wrapping_add(1);
-        *audio = Memory::create(&audio_name(&client.id, generation), audio_len(frames, channels))
-            .map(|memory| AudioRegion { memory, frames, channels });
+        *audio = Memory::create(
+            &audio_name(&client.id, generation),
+            audio_len(frames, channels),
+        )
+        .map(|memory| AudioRegion {
+            memory,
+            frames,
+            channels,
+        });
         if let Some(a) = audio.as_ref() {
             shared.audio_frames.store(a.frames as u32, SeqCst);
             shared.audio_channels.store(a.channels as u32, SeqCst);
@@ -774,20 +934,43 @@ unsafe extern "C" fn activate(ptr: *mut c_void, sample_rate: f64, max_block_size
     true
 }
 
-unsafe extern "C" fn process(ptr: *mut c_void, data: *const crate::abi::ProcessData) -> ProcessResult {
-    let Some(d) = (unsafe { data.as_ref() }).filter(|d| d.size as usize >= size_of::<crate::abi::ProcessData>()) else { return ProcessResult::default() };
+unsafe extern "C" fn process(
+    ptr: *mut c_void,
+    data: *const crate::abi::ProcessData,
+) -> ProcessResult {
+    let Some(d) = (unsafe { data.as_ref() })
+        .filter(|d| d.size as usize >= size_of::<crate::abi::ProcessData>())
+    else {
+        return ProcessResult::default();
+    };
     let mut out = Outputs::of(d);
     let status = unsafe { process_into(ptr, d, &mut out) };
-    ProcessResult { status, out_count: out.count as u32 }
+    ProcessResult {
+        status,
+        out_count: out.count as u32,
+    }
 }
 
 /// `process`, with the block's output events collected into `out`: the result bits.
 unsafe fn process_into(ptr: *mut c_void, d: &crate::abi::ProcessData, out: &mut Outputs) -> u32 {
-    let (channels, num_channels, frames, events, num_events) = (d.channels, d.num_channels, d.frames, d.events, d.num_events);
+    let (channels, num_channels, frames, events, num_events) =
+        (d.channels, d.num_channels, d.frames, d.events, d.num_events);
     let client = unsafe { client(ptr) };
-    let events: &[Event] = if events.is_null() || num_events == 0 { &[] } else { unsafe { std::slice::from_raw_parts(events, num_events as usize) } };
-    let queues: &[ParamQueue] =
-        if d.queues.is_null() || d.num_queues == 0 { &[] } else { unsafe { std::slice::from_raw_parts(d.queues, (d.num_queues as usize).min(crate::abi::MAX_PARAM_QUEUES)) } };
+    let events: &[Event] = if events.is_null() || num_events == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(events, num_events as usize) }
+    };
+    let queues: &[ParamQueue] = if d.queues.is_null() || d.num_queues == 0 {
+        &[]
+    } else {
+        unsafe {
+            std::slice::from_raw_parts(
+                d.queues,
+                (d.num_queues as usize).min(crate::abi::MAX_PARAM_QUEUES),
+            )
+        }
+    };
     // The block's sidechain, transport and offline flag (ABI 3: in the block's data).
     unsafe {
         let slot = &mut *client.sidechain.get();
@@ -812,15 +995,30 @@ unsafe fn process_into(ptr: *mut c_void, d: &crate::abi::ProcessData, out: &mut 
     }
     let (n, frames) = (num_channels as usize, frames as usize);
     let audio = unsafe { &*client.audio.get() };
-    let Some(audio) = audio.as_ref().filter(|a| n <= a.channels && !(n > 0 && channels.is_null())) else {
+    let Some(audio) = audio
+        .as_ref()
+        .filter(|a| n <= a.channels && !(n > 0 && channels.is_null()))
+    else {
         // No room for this many channels until the next activation: the shim outputs silence.
-        client.wanted_channels.fetch_max(n.min(MAX_CHANNELS) as u32, SeqCst);
+        client
+            .wanted_channels
+            .fetch_max(n.min(MAX_CHANNELS) as u32, SeqCst);
         client.mirror_queues(queues);
         return 0;
     };
-    let channels = if n == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(channels, n) } };
+    let channels = if n == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(channels, n) }
+    };
     if let Some(pipeline) = unsafe { &mut *client.pipeline.get() } {
-        return if unsafe { client.run_pipelined(audio, pipeline, channels, frames, events, queues, out) } { RESULT_OK } else { 0 };
+        return if unsafe {
+            client.run_pipelined(audio, pipeline, channels, frames, events, queues, out)
+        } {
+            RESULT_OK
+        } else {
+            0
+        };
     }
     if !client.alive.load(SeqCst) {
         client.mirror_queues(queues);
@@ -829,35 +1027,81 @@ unsafe fn process_into(ptr: *mut c_void, d: &crate::abi::ProcessData, out: &mut 
     unsafe { client.run_block(audio, channels, frames, events, queues, out) }
 }
 
+impl Client {
+    /// Runs `f` with the shadow instance, made the first time (with the host's offline flag);
+    /// `None` when the plugin cannot be made. One caller at a time. Never on the audio thread.
+    fn with_shadow<T>(&self, f: impl FnOnce(*mut c_void) -> T) -> Option<T> {
+        let mut shadow = self.shadow.lock().unwrap_or_else(PoisonError::into_inner);
+        if shadow.is_null() {
+            let made = unsafe { (original().create)() };
+            if made.is_null() {
+                log(&format!(
+                    "{}: cannot make the instance that keeps the state",
+                    self.id
+                ));
+                return None;
+            }
+            if self.offline.load(SeqCst) {
+                if let Some(render) = render_api() {
+                    unsafe { (render.set_offline)(made, true) };
+                }
+            }
+            *shadow = made;
+        }
+        Some(f(*shadow))
+    }
+}
+
+fn render_api() -> Option<&'static crate::abi::RenderApi> {
+    let ext = unsafe { (original().get_extension)(crate::abi::EXT_RENDER.as_ptr()) };
+    unsafe { (ext as *const crate::abi::RenderApi).as_ref() }
+}
+
 /// Copies the mirrored parameters into the shadow instance.
-fn sync_shadow(client: &Client) {
+fn sync_shadow(client: &Client, shadow: *mut c_void) {
     for (i, &id) in client.ids.iter().enumerate() {
-        unsafe { (original().set_param)(client.shadow, id, f64::from_bits(client.shared().params[i].load(SeqCst))) };
+        unsafe {
+            (original().set_param)(
+                shadow,
+                id,
+                f64::from_bits(client.shared().params[i].load(SeqCst)),
+            )
+        };
     }
 }
 
 unsafe extern "C" fn save_state(ptr: *mut c_void, buf: *mut u8, cap: u32) -> u32 {
     let client = unsafe { client(ptr) };
-    sync_shadow(client);
-    unsafe { (original().save_state)(client.shadow, buf, cap) }
+    client
+        .with_shadow(|shadow| {
+            sync_shadow(client, shadow);
+            unsafe { (original().save_state)(shadow, buf, cap) }
+        })
+        .unwrap_or(0)
 }
 
 unsafe extern "C" fn load_state(ptr: *mut c_void, data: *const u8, len: u32) -> bool {
     let client = unsafe { client(ptr) };
-    sync_shadow(client);
-    let ok = unsafe { (original().load_state)(client.shadow, data, len) };
-    for (i, &id) in client.ids.iter().enumerate() {
-        let value = unsafe { (original().get_param)(client.shadow, id) };
-        client.shared().params[i].store(value.to_bits(), SeqCst);
-    }
-    ok
+    client
+        .with_shadow(|shadow| {
+            sync_shadow(client, shadow);
+            let ok = unsafe { (original().load_state)(shadow, data, len) };
+            for (i, &id) in client.ids.iter().enumerate() {
+                let value = unsafe { (original().get_param)(shadow, id) };
+                client.shared().params[i].store(value.to_bits(), SeqCst);
+            }
+            ok
+        })
+        .unwrap_or(false)
 }
 
 /// The plugin's latency as the child reports it, plus one block in
 /// pipeline mode.
 unsafe extern "C" fn latency(ptr: *mut c_void) -> u32 {
     let client = unsafe { client(ptr) };
-    let pipeline = unsafe { &*client.pipeline.get() }.as_ref().map_or(0, |p| p.latency as u32);
+    let pipeline = unsafe { &*client.pipeline.get() }
+        .as_ref()
+        .map_or(0, |p| p.latency as u32);
     client.shared().latency.load(SeqCst) + pipeline
 }
 
@@ -865,7 +1109,11 @@ static LATENCY: LatencyApi = LatencyApi { get: latency };
 
 unsafe extern "C" fn remote_set_layout(ptr: *mut c_void, speakers: *const u32, n: u32) {
     let client = unsafe { client(ptr) };
-    let n = if speakers.is_null() { 0 } else { (n as usize).min(MAX_CHANNELS) };
+    let n = if speakers.is_null() {
+        0
+    } else {
+        (n as usize).min(MAX_CHANNELS)
+    };
     unsafe {
         (*client.shared).layout_len = n as u32;
         for i in 0..n {
@@ -882,8 +1130,13 @@ unsafe extern "C" fn remote_pending(ptr: *mut c_void) -> bool {
     unsafe { client(ptr) }.shared().requests.load(SeqCst) != 0
 }
 
-static REMOTE_LAYOUT: crate::abi::LayoutApi = crate::abi::LayoutApi { set: remote_set_layout };
-static REMOTE_MAIN: crate::abi::MainApi = crate::abi::MainApi { take_requests: remote_take_requests, pending: remote_pending };
+static REMOTE_LAYOUT: crate::abi::LayoutApi = crate::abi::LayoutApi {
+    set: remote_set_layout,
+};
+static REMOTE_MAIN: crate::abi::MainApi = crate::abi::MainApi {
+    take_requests: remote_take_requests,
+    pending: remote_pending,
+};
 
 /// The plugin's editor opens in a separate process too (not the audio
 /// process: an editor crash does not interrupt the sound). Its size is kept
@@ -937,32 +1190,72 @@ pub(crate) const ISOLATION_EXTENSIONS: &[(&std::ffi::CStr, crate::abi::Coverage)
     &[
         (EXT_VIEW, Forward),
         (EXT_VIEW_ASPECT, Forward),
-        (EXT_VIEW_LIMITS, Unsupported("the editor's own limits are not sent from the child process: the [view] limits apply")),
+        (
+            EXT_VIEW_LIMITS,
+            Unsupported(
+                "the editor's own limits are not sent from the child process: the [view] limits apply",
+            ),
+        ),
         (EXT_LATENCY, Forward),
         (EXT_RENDER, Forward),
-        (EXT_HOST, Unsupported("the plugin runs in the child process: its own parameter edits are not sent back to the host")),
+        (
+            EXT_HOST,
+            Unsupported(
+                "the plugin runs in the child process: its own parameter edits are not sent back to the host",
+            ),
+        ),
         (EXT_EDITOR_SIZE, Forward),
-        (EXT_ARA, Unsupported("ARA hands the plugin pointers into the host's process")),
-        (EXT_SLEEP, Unsupported("the child sleeps by itself; the shim gets no tail and treats the plugin as deciding it")),
-        (EXT_HOST2, Unsupported("the plugin runs in the child process: InstanceHandle edits are not sent back to the host")),
-        (EXT_TRACK, Unsupported("track info is not sent to the child process")),
+        (
+            EXT_ARA,
+            Unsupported("ARA hands the plugin pointers into the host's process"),
+        ),
+        (
+            EXT_SLEEP,
+            Unsupported(
+                "the child sleeps by itself; the shim gets no tail and treats the plugin as deciding it",
+            ),
+        ),
+        (
+            EXT_HOST2,
+            Unsupported(
+                "the plugin runs in the child process: InstanceHandle edits are not sent back to the host",
+            ),
+        ),
+        (
+            EXT_TRACK,
+            Unsupported("track info is not sent to the child process"),
+        ),
         (EXT_MAIN, Forward),
         (EXT_LAYOUT, Forward),
         (EXT_VOICES, Forward),
-        (EXT_ROLE, Unsupported("the controller copy of a [vst3] controller_id plugin is not isolated")),
+        (
+            EXT_ROLE,
+            Unsupported("the controller copy of a [vst3] controller_id plugin is not isolated"),
+        ),
         (EXT_DESCRIBE, Forward),
+        (
+            EXT_PARAM_LABELS,
+            Unsupported(
+                "an instance's own parameter names stay in the child process: the project file's names apply",
+            ),
+        ),
     ]
 };
 
 unsafe extern "C" fn shadow_voices(ptr: *mut c_void) -> u32 {
-    let ext = unsafe { (original().get_extension)(crate::abi::EXT_VOICES.as_ptr()) } as *const crate::abi::VoicesApi;
+    let ext = unsafe { (original().get_extension)(crate::abi::EXT_VOICES.as_ptr()) }
+        as *const crate::abi::VoicesApi;
     match unsafe { ext.as_ref() } {
-        Some(e) => unsafe { (e.capacity)(client(ptr).shadow) },
+        Some(e) => unsafe { client(ptr) }
+            .with_shadow(|shadow| unsafe { (e.capacity)(shadow) })
+            .unwrap_or(0),
         None => 0,
     }
 }
 
-static SHADOW_VOICES: crate::abi::VoicesApi = crate::abi::VoicesApi { capacity: shadow_voices };
+static SHADOW_VOICES: crate::abi::VoicesApi = crate::abi::VoicesApi {
+    capacity: shadow_voices,
+};
 
 /// The host renders offline: the client keeps the flag (for the longer block timeout), tells the
 /// child through shared memory (the child passes it on before its next block, see `server.rs`)
@@ -971,31 +1264,44 @@ unsafe extern "C" fn remote_set_offline(ptr: *mut c_void, offline: bool) {
     let client = unsafe { client(ptr) };
     client.offline.store(offline, SeqCst);
     client.shared().offline.store(offline as u32, SeqCst);
-    let inner = unsafe { (original().get_extension)(crate::abi::EXT_RENDER.as_ptr()) } as *const crate::abi::RenderApi;
-    if let Some(inner) = unsafe { inner.as_ref() } {
-        unsafe { (inner.set_offline)(client.shadow, offline) };
+    // A shadow made later takes the flag when it is made (`with_shadow`, under the same lock).
+    let shadow = client.shadow.lock().unwrap_or_else(PoisonError::into_inner);
+    if let (Some(inner), false) = (render_api(), shadow.is_null()) {
+        unsafe { (inner.set_offline)(*shadow, offline) };
     }
 }
 
-static REMOTE_RENDER: crate::abi::RenderApi = crate::abi::RenderApi { set_offline: remote_set_offline };
+static REMOTE_RENDER: crate::abi::RenderApi = crate::abi::RenderApi {
+    set_offline: remote_set_offline,
+};
 
 fn editor_size() -> Option<&'static crate::abi::EditorSizeApi> {
     let ext = unsafe { (original().get_extension)(crate::abi::EXT_EDITOR_SIZE.as_ptr()) };
     unsafe { (ext as *const crate::abi::EditorSizeApi).as_ref() }
 }
 
-unsafe extern "C" fn shadow_get_editor_size(ptr: *mut c_void, width: *mut u32, height: *mut u32) -> bool {
-    editor_size().is_some_and(|e| unsafe { (e.get)(client(ptr).shadow, width, height) })
+unsafe extern "C" fn shadow_get_editor_size(
+    ptr: *mut c_void,
+    width: *mut u32,
+    height: *mut u32,
+) -> bool {
+    editor_size().is_some_and(|e| {
+        unsafe { client(ptr) }
+            .with_shadow(|shadow| unsafe { (e.get)(shadow, width, height) })
+            .unwrap_or(false)
+    })
 }
 
 unsafe extern "C" fn shadow_set_editor_size(ptr: *mut c_void, width: u32, height: u32) {
     if let Some(e) = editor_size() {
-        unsafe { (e.set)(client(ptr).shadow, width, height) };
+        unsafe { client(ptr) }.with_shadow(|shadow| unsafe { (e.set)(shadow, width, height) });
     }
 }
 
-static SHADOW_EDITOR_SIZE: crate::abi::EditorSizeApi =
-    crate::abi::EditorSizeApi { get: shadow_get_editor_size, set: shadow_set_editor_size };
+static SHADOW_EDITOR_SIZE: crate::abi::EditorSizeApi = crate::abi::EditorSizeApi {
+    get: shadow_get_editor_size,
+    set: shadow_set_editor_size,
+};
 
 #[cfg(test)]
 mod tests {
@@ -1003,19 +1309,29 @@ mod tests {
 
     /// A host buffer of `capacity` events and the `Outputs` that writes into it.
     fn room(buf: &mut [Event]) -> Outputs {
-        Outputs { events: buf.as_mut_ptr(), capacity: buf.len(), count: 0 }
+        Outputs {
+            events: buf.as_mut_ptr(),
+            capacity: buf.len(),
+            count: 0,
+        }
     }
 
     /// The child's output events of a piece are moved to the block: offsets from the piece's
     /// start, every parameter change reaches the mirror, and the host gets the count.
     #[test]
     fn a_pieces_outputs_reach_the_host_with_block_offsets() {
-        let src = [Event::param(3, 7, 0.5), Event::midi(10, 0x90, 1, 60, 100), Event::param(900, 8, 0.25)];
+        let src = [
+            Event::param(3, 7, 0.5),
+            Event::midi(10, 0x90, 1, 60, 100),
+            Event::param(900, 8, 0.25),
+        ];
         let mut buf = vec![Event::param(0, 0, 0.0); 8];
         let mut out = room(&mut buf);
         let mut mirrored = Vec::new();
         // The piece is 64 samples long and starts at sample 128 of a 256-sample block.
-        relay_events(&src, 128, 64, 256, &mut out, |e| mirrored.push((e.kind, e.offset)));
+        relay_events(&src, 128, 64, 256, &mut out, |e| {
+            mirrored.push((e.kind, e.offset))
+        });
         assert_eq!(out.count, 3);
         assert_eq!(buf[0].offset, 131);
         assert_eq!(buf[1].offset, 138);
@@ -1023,13 +1339,24 @@ mod tests {
         assert_eq!(buf[2].offset, 191);
         let p = unsafe { buf[0].data.param };
         assert_eq!((p.id, p.normalized), (7, 0.5));
-        assert_eq!(mirrored, vec![(EVENT_PARAM, 131), (crate::abi::EVENT_MIDI, 138), (EVENT_PARAM, 191)]);
+        assert_eq!(
+            mirrored,
+            vec![
+                (EVENT_PARAM, 131),
+                (crate::abi::EVENT_MIDI, 138),
+                (EVENT_PARAM, 191)
+            ]
+        );
     }
 
     /// The host's room is respected: events beyond the capacity are dropped.
     #[test]
     fn outputs_stop_at_the_hosts_capacity() {
-        let src = [Event::param(0, 1, 0.0), Event::param(1, 2, 0.0), Event::param(2, 3, 0.0)];
+        let src = [
+            Event::param(0, 1, 0.0),
+            Event::param(1, 2, 0.0),
+            Event::param(2, 3, 0.0),
+        ];
         let mut buf = vec![Event::param(0, 0, 0.0); 2];
         let mut out = room(&mut buf);
         relay_events(&src, 0, 16, 16, &mut out, |_| {});
@@ -1039,9 +1366,15 @@ mod tests {
     /// A host with no output buffer gets a count of 0; the mirror still follows the plugin.
     #[test]
     fn a_host_without_room_gets_no_events() {
-        let mut out = Outputs { events: std::ptr::null_mut(), capacity: 0, count: 0 };
+        let mut out = Outputs {
+            events: std::ptr::null_mut(),
+            capacity: 0,
+            count: 0,
+        };
         let mut mirrored = 0;
-        relay_events(&[Event::param(0, 1, 0.0)], 0, 8, 8, &mut out, |_| mirrored += 1);
+        relay_events(&[Event::param(0, 1, 0.0)], 0, 8, 8, &mut out, |_| {
+            mirrored += 1
+        });
         assert_eq!((out.count, mirrored), (0, 1));
     }
 
@@ -1068,7 +1401,14 @@ mod tests {
     /// A host with a capacity but no `out_events` gets no room.
     #[test]
     fn a_host_with_no_event_buffer_gets_no_room() {
-        let mut d = crate::abi::ProcessData::new(std::ptr::null(), 0, 0, std::ptr::null(), 0, std::ptr::null());
+        let mut d = crate::abi::ProcessData::new(
+            std::ptr::null(),
+            0,
+            0,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+        );
         d.out_capacity = 5;
         d.out_events = std::ptr::null_mut();
         let out = Outputs::of(&d);

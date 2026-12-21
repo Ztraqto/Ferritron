@@ -33,7 +33,11 @@ impl Process for LatencyCheck {
     fn process(&mut self, ctx: &mut Context) {
         let (reported, actual, mute) = {
             let p = ctx.params();
-            (p.reported.value() as u32, p.actual.value() as usize, p.mute.value())
+            (
+                p.reported.value() as u32,
+                p.actual.value() as usize,
+                p.mute.value(),
+            )
         };
         if reported != self.reported {
             self.reported = reported;
@@ -45,7 +49,11 @@ impl Process for LatencyCheck {
             for (i, s) in ctx.io().channel_mut(c).iter_mut().enumerate() {
                 let w = (self.pos + i) & (RING - 1);
                 ring[w] = *s;
-                *s = if mute { 0.0 } else { ring[(w + RING - actual) & (RING - 1)] };
+                *s = if mute {
+                    0.0
+                } else {
+                    ring[(w + RING - actual) & (RING - 1)]
+                };
             }
         }
         self.pos = (self.pos + frames) & (RING - 1);
@@ -97,7 +105,11 @@ mod tests {
                         continue;
                     }
                     let want = signal(start + i - 64);
-                    assert!((o - want).abs() < 1e-5, "bypass {toggle}, sample {}: {o} vs {want}", start + i);
+                    assert!(
+                        (o - want).abs() < 1e-5,
+                        "bypass {toggle}, sample {}: {o} vs {want}",
+                        start + i
+                    );
                 }
             }
         }
@@ -106,12 +118,22 @@ mod tests {
     #[test]
     fn latency_matches_when_reported_equals_the_delay() {
         // The recipe: this is the whole test a plugin needs.
-        assert_eq!(check_latency::<LatencyCheck>().unwrap(), Some(LatencyMeasurement { measured: 64, reported: 64 }));
+        assert_eq!(
+            check_latency::<LatencyCheck>().unwrap(),
+            Some(LatencyMeasurement {
+                measured: 64,
+                reported: 64
+            })
+        );
         for n in [0.0, 1.0, 511.0, 1500.0] {
             let mut h = Harness::<LatencyCheck>::new(48_000.0, 512);
             set(&mut h, n, n);
             let m = h.measure_latency().unwrap();
-            assert_eq!((m.measured, m.reported, m.matches()), (n as u32, n as u32, true), "n = {n}");
+            assert_eq!(
+                (m.measured, m.reported, m.matches()),
+                (n as u32, n as u32, true),
+                "n = {n}"
+            );
         }
     }
 
@@ -139,7 +161,10 @@ mod tests {
     /// run is the correct plugin.
     #[test]
     fn latency_check_fixture() {
-        match std::env::var("LATENCY_CHECK_SKEW").ok().and_then(|v| v.parse::<f64>().ok()) {
+        match std::env::var("LATENCY_CHECK_SKEW")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+        {
             None => {
                 check_latency::<LatencyCheck>().unwrap();
             }
@@ -147,7 +172,10 @@ mod tests {
                 let mut h = Harness::<LatencyCheck>::new(48_000.0, 512);
                 set(&mut h, 64.0, 64.0 + skew);
                 let m = h.measure_latency().unwrap();
-                println!("FERRITRON-CHECK latency measured={} reported={}", m.measured, m.reported);
+                println!(
+                    "FERRITRON-CHECK latency measured={} reported={}",
+                    m.measured, m.reported
+                );
             }
         }
     }

@@ -51,7 +51,10 @@ pub(crate) fn remember(api: &'static PluginApi) {
 
 /// The editor table to give the host for the plugin's editor `inner`: with
 /// `separate`, one that opens it in a separate process (Windows).
-pub(crate) fn editor(inner: &'static crate::abi::ViewApi, separate: bool) -> *const std::ffi::c_void {
+pub(crate) fn editor(
+    inner: &'static crate::abi::ViewApi,
+    separate: bool,
+) -> *const std::ffi::c_void {
     #[cfg(all(feature = "isolation", windows))]
     if separate {
         return view::proxy(inner) as *const _ as *const std::ffi::c_void;
@@ -83,7 +86,10 @@ pub struct ProcessOptions {
 }
 
 impl ProcessOptions {
-    pub const DEFAULT: Self = Self { per_instance: false, pipeline: false };
+    pub const DEFAULT: Self = Self {
+        per_instance: false,
+        pipeline: false,
+    };
 }
 
 /// Bits of `ferritron_plugin_info.isolation` above the mode (low byte).

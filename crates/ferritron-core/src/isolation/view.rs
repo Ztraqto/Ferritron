@@ -67,9 +67,20 @@ fn gui_names(id: &str) -> (Vec<u16>, Vec<u16>, Vec<u16>) {
 
 #[link(name = "user32")]
 unsafe extern "system" {
-    fn SetTimer(hwnd: *mut c_void, id: usize, ms: u32, proc_: Option<unsafe extern "system" fn(*mut c_void, u32, usize, u32)>) -> usize;
+    fn SetTimer(
+        hwnd: *mut c_void,
+        id: usize,
+        ms: u32,
+        proc_: Option<unsafe extern "system" fn(*mut c_void, u32, usize, u32)>,
+    ) -> usize;
     fn KillTimer(hwnd: *mut c_void, id: usize) -> i32;
-    fn MsgWaitForMultipleObjects(count: u32, handles: *const *mut c_void, wait_all: i32, ms: u32, wake_mask: u32) -> u32;
+    fn MsgWaitForMultipleObjects(
+        count: u32,
+        handles: *const *mut c_void,
+        wait_all: i32,
+        ms: u32,
+        wake_mask: u32,
+    ) -> u32;
     fn PeekMessageW(msg: *mut Msg, hwnd: *mut c_void, min: u32, max: u32, remove: u32) -> i32;
     fn TranslateMessage(msg: *const Msg) -> i32;
     fn DispatchMessageW(msg: *const Msg) -> isize;
@@ -109,7 +120,15 @@ fn wait_answering(handle: *mut c_void, timeout: Duration) -> bool {
             _ => {
                 let mut msg: Msg = unsafe { std::mem::zeroed() };
                 // Peeking delivers pending sent messages without taking posted ones.
-                unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE) };
+                unsafe {
+                    PeekMessageW(
+                        &mut msg,
+                        std::ptr::null_mut(),
+                        0,
+                        0,
+                        PM_NOREMOVE | PM_QS_SENDMESSAGE,
+                    )
+                };
                 if start.elapsed() >= timeout {
                     return false;
                 }
@@ -182,18 +201,27 @@ impl Proxy {
         shared.ready.store(0, SeqCst);
         shared.quit.store(0, SeqCst);
         self.started = Instant::now();
-        let Some(library) = super::client::current_module_path() else { return false };
+        let Some(library) = super::client::current_module_path() else {
+            return false;
+        };
         let pid = unsafe { GetCurrentProcessId() };
         let process = match spawn_rundll(&library, &format!("view {} {pid}", self.id)) {
             Ok(process) => process,
             Err(e) => {
-                super::client::log(&format!("view {}: cannot start the editor process: {e}", self.id));
+                super::client::log(&format!(
+                    "view {}: cannot start the editor process: {e}",
+                    self.id
+                ));
                 return false;
             }
         };
-        let opened = wait_answering(self.ready, OPEN_TIMEOUT) && self.shared().ready.load(SeqCst) == 1;
+        let opened =
+            wait_answering(self.ready, OPEN_TIMEOUT) && self.shared().ready.load(SeqCst) == 1;
         if !opened {
-            super::client::log(&format!("view {}: the editor process did not open the editor", self.id));
+            super::client::log(&format!(
+                "view {}: the editor process did not open the editor",
+                self.id
+            ));
             unsafe {
                 TerminateProcess(process, 1);
                 CloseHandle(process);
@@ -224,7 +252,11 @@ impl Proxy {
         let mut tail = shared.tail.load(Relaxed);
         while tail != head {
             let edit = &shared.edits[tail as usize % MAX_EDITS];
-            let (kind, id, value) = (edit.kind.load(Relaxed), edit.id.load(Relaxed), f64::from_bits(edit.value.load(Relaxed)));
+            let (kind, id, value) = (
+                edit.kind.load(Relaxed),
+                edit.id.load(Relaxed),
+                f64::from_bits(edit.value.load(Relaxed)),
+            );
             unsafe {
                 match kind {
                     EDIT_BEGIN => (self.host.begin_edit)(self.host.ctx, id),
@@ -241,10 +273,17 @@ impl Proxy {
         if !self.child.is_null() && unsafe { WaitForSingleObject(self.child, 0) } == WAIT_OBJECT_0 {
             unsafe { CloseHandle(self.child) };
             self.child = std::ptr::null_mut();
-            super::client::log(&format!("view {}: the editor process ended unexpectedly; restarting", self.id));
+            super::client::log(&format!(
+                "view {}: the editor process ended unexpectedly; restarting",
+                self.id
+            ));
         }
         let parent = shared.parent.load(Relaxed) as usize as *mut c_void;
-        if self.child.is_null() && self.started.elapsed() > Duration::from_secs(1) && unsafe { IsWindow(parent) } != 0 && self.spawn() {
+        if self.child.is_null()
+            && self.started.elapsed() > Duration::from_secs(1)
+            && unsafe { IsWindow(parent) } != 0
+            && self.spawn()
+        {
             super::client::log(&format!("view {}: editor process restarted", self.id));
         }
     }
@@ -252,7 +291,8 @@ impl Proxy {
 
 unsafe extern "system" fn on_timer(_hwnd: *mut c_void, _msg: u32, id: usize, _time: u32) {
     if let Some(proxy) = PROXIES.with(|p| p.borrow().get(&id).copied()) {
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { (*proxy).tick() }));
+        let _ =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { (*proxy).tick() }));
     }
 }
 
@@ -274,14 +314,37 @@ pub(crate) fn set_api(api: &'static PluginApi) {
     let _ = API.set(api);
 }
 
-unsafe extern "C" fn open(parent: *mut c_void, host: *const ViewHost, width: u32, height: u32, scale: f64) -> *mut c_void {
-    let (Some(api), false, false) = (API.get(), parent.is_null(), host.is_null()) else { return std::ptr::null_mut() };
-    let id = format!("{}-{}", unsafe { GetCurrentProcessId() }, NEXT_VIEW.fetch_add(1, SeqCst));
+unsafe extern "C" fn open(
+    parent: *mut c_void,
+    host: *const ViewHost,
+    width: u32,
+    height: u32,
+    scale: f64,
+) -> *mut c_void {
+    let (Some(api), false, false) = (API.get(), parent.is_null(), host.is_null()) else {
+        return std::ptr::null_mut();
+    };
+    let id = format!(
+        "{}-{}",
+        unsafe { GetCurrentProcessId() },
+        NEXT_VIEW.fetch_add(1, SeqCst)
+    );
     let (memory, command, ready) = gui_names(&id);
     let size = size_of::<GuiShared>();
     unsafe {
-        let mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, std::ptr::null_mut(), PAGE_READWRITE, 0, size as u32, memory.as_ptr());
-        let view = if mapping.is_null() { std::ptr::null_mut() } else { MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, size) };
+        let mapping = CreateFileMappingW(
+            INVALID_HANDLE_VALUE,
+            std::ptr::null_mut(),
+            PAGE_READWRITE,
+            0,
+            size as u32,
+            memory.as_ptr(),
+        );
+        let view = if mapping.is_null() {
+            std::ptr::null_mut()
+        } else {
+            MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, size)
+        };
         let command = CreateEventW(std::ptr::null_mut(), 0, 0, command.as_ptr());
         let ready = CreateEventW(std::ptr::null_mut(), 0, 0, ready.as_ptr());
         if view.is_null() || command.is_null() || ready.is_null() {
@@ -322,7 +385,9 @@ unsafe extern "C" fn open(parent: *mut c_void, host: *const ViewHost, width: u32
 }
 
 unsafe extern "C" fn set_size(view: *mut c_void, width: u32, height: u32, scale: f64) {
-    let Some(proxy) = (unsafe { (view as *mut Proxy).as_ref() }) else { return };
+    let Some(proxy) = (unsafe { (view as *mut Proxy).as_ref() }) else {
+        return;
+    };
     let shared = proxy.shared();
     shared.width.store(width, SeqCst);
     shared.height.store(height, SeqCst);
@@ -380,7 +445,9 @@ impl ChildHost {
 
 unsafe extern "C" fn child_get(ctx: *mut c_void, id: u32) -> f64 {
     let host = unsafe { &*(ctx as *const ChildHost) };
-    host.ids.iter().position(|&i| i == id).map_or(0.0, |i| f64::from_bits(host.shared().params[i].load(Relaxed)))
+    host.ids.iter().position(|&i| i == id).map_or(0.0, |i| {
+        f64::from_bits(host.shared().params[i].load(Relaxed))
+    })
 }
 
 unsafe extern "C" fn child_begin(ctx: *mut c_void, id: u32) {
@@ -405,11 +472,18 @@ unsafe extern "C" fn child_end(ctx: *mut c_void, id: u32) {
 pub(crate) unsafe fn run_child(api: &'static PluginApi, args: &str) {
     IN_EDITOR_PROCESS.store(true, SeqCst);
     let mut args = args.split_whitespace();
-    let (Some(id), Some(host_pid)) = (args.next(), args.next().and_then(|p| p.parse::<u32>().ok())) else { return };
+    let (Some(id), Some(host_pid)) = (args.next(), args.next().and_then(|p| p.parse::<u32>().ok()))
+    else {
+        return;
+    };
     let (memory, command, ready) = gui_names(id);
     unsafe {
         let mapping = OpenFileMappingW(FILE_MAP_ALL_ACCESS, 0, memory.as_ptr());
-        let view = if mapping.is_null() { std::ptr::null_mut() } else { MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, size_of::<GuiShared>()) };
+        let view = if mapping.is_null() {
+            std::ptr::null_mut()
+        } else {
+            MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, size_of::<GuiShared>())
+        };
         let command = OpenEventW(EVENT_ALL_ACCESS, 0, command.as_ptr());
         let ready = OpenEventW(EVENT_ALL_ACCESS, 0, ready.as_ptr());
         let host_process = OpenProcess(SYNCHRONIZE, 0, host_pid);
@@ -424,7 +498,10 @@ pub(crate) unsafe fn run_child(api: &'static PluginApi, args: &str) {
         if !awareness.is_null() {
             SetThreadDpiAwarenessContext(awareness);
         }
-        let host = Box::new(ChildHost { shared, ids: parameter_ids(api) });
+        let host = Box::new(ChildHost {
+            shared,
+            ids: parameter_ids(api),
+        });
         let view_host = ViewHost {
             ctx: &*host as *const ChildHost as *mut c_void,
             get_param: child_get,
@@ -443,7 +520,9 @@ pub(crate) unsafe fn run_child(api: &'static PluginApi, args: &str) {
             ),
             None => std::ptr::null_mut(),
         };
-        shared.ready.store(if opened.is_null() { 2 } else { 1 }, SeqCst);
+        shared
+            .ready
+            .store(if opened.is_null() { 2 } else { 1 }, SeqCst);
         SetEvent(ready);
         if opened.is_null() {
             return;
@@ -459,7 +538,12 @@ pub(crate) unsafe fn run_child(api: &'static PluginApi, args: &str) {
             let g = shared.size_generation.load(SeqCst);
             if g != generation {
                 generation = g;
-                (inner.set_size)(opened, shared.width.load(SeqCst), shared.height.load(SeqCst), f64::from_bits(shared.scale.load(SeqCst)));
+                (inner.set_size)(
+                    opened,
+                    shared.width.load(SeqCst),
+                    shared.height.load(SeqCst),
+                    f64::from_bits(shared.scale.load(SeqCst)),
+                );
             }
             let mut msg: Msg = std::mem::zeroed();
             while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
@@ -476,6 +560,8 @@ pub(crate) fn editor_command(command_line: *const c_char) -> Option<String> {
     if command_line.is_null() {
         return None;
     }
-    let line = unsafe { CStr::from_ptr(command_line) }.to_string_lossy().into_owned();
+    let line = unsafe { CStr::from_ptr(command_line) }
+        .to_string_lossy()
+        .into_owned();
     line.strip_prefix("view ").map(str::to_string)
 }

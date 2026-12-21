@@ -79,6 +79,14 @@ public static class AbiLayout
         public const int StructSize = 0;
         public const int SetRole = 8;
     }
+    public static class ParamLabelsApi
+    {
+        public const int SizeOf = 32;
+        public const int StructSize = 0;
+        public const int Name = 8;
+        public const int Flags = 16;
+        public const int Format = 24;
+    }
     public static class ParamPoint
     {
         public const int SizeOf = 16;

@@ -145,17 +145,29 @@ pub fn layout(c: &str, target: Target) -> Option<Layout> {
         let (size, a) = size_align(f.ty, target);
         offset = offset.next_multiple_of(a);
         align = align.max(a);
-        fields.push(FieldLayout { path: f.c.to_string(), offset, size });
+        fields.push(FieldLayout {
+            path: f.c.to_string(),
+            offset,
+            size,
+        });
         if let Ty::Union(members) = f.ty {
             for (member, name) in members {
                 for inner in layout(name, target).unwrap().fields {
-                    fields.push(FieldLayout { path: format!("{}.{member}.{}", f.c, inner.path), offset: offset + inner.offset, size: inner.size });
+                    fields.push(FieldLayout {
+                        path: format!("{}.{member}.{}", f.c, inner.path),
+                        offset: offset + inner.offset,
+                        size: inner.size,
+                    });
                 }
             }
         }
         offset += size;
     }
-    Some(Layout { size: offset.next_multiple_of(align), align, fields })
+    Some(Layout {
+        size: offset.next_multiple_of(align),
+        align,
+        fields,
+    })
 }
 
 macro_rules! abi_structs {
@@ -185,11 +197,11 @@ macro_rules! abi_structs {
     (@typedef) => { true };
 }
 
-use Ty::*;
 #[cfg(test)]
 use crate::abi as a;
 #[cfg(test)]
 use crate::instance as i;
+use Ty::*;
 
 abi_structs! {
     "ferritron_str": a::FerritronStr { "ptr": Ptr => ptr, "len": U32 => len }
@@ -247,6 +259,7 @@ abi_structs! {
     }
     "ferritron_voices_api": a::VoicesApi { "capacity": Ptr => capacity }
     "ferritron_role_api": a::RoleApi { "struct_size": U32 => struct_size, "set_role": Ptr => set_role }
+    "ferritron_param_labels_api": a::ParamLabelsApi { "struct_size": U32 => struct_size, "name": Ptr => name, "flags": Ptr => flags, "format": Ptr => format }
     "ferritron_param_point": a::ParamPoint { "offset": U32 => offset, "reserved": U32 => reserved, "normalized": F64 => normalized }
     "ferritron_param_queue": a::ParamQueue { "id": U32 => id, "count": U32 => count, "points": Ptr => points }
     "ferritron_describe_api": a::DescribeApi { "describe": Ptr => describe }
@@ -369,24 +382,40 @@ fn pascal(c: &str) -> String {
         .split(['_', '.'])
         .map(|w| {
             let mut ch = w.chars();
-            ch.next().map(|f| f.to_ascii_uppercase().to_string() + ch.as_str()).unwrap_or_default()
+            ch.next()
+                .map(|f| f.to_ascii_uppercase().to_string() + ch.as_str())
+                .unwrap_or_default()
         })
         .collect()
 }
 
 /// `include/ferritron_abi_layout.h`.
 pub fn c_header() -> String {
-    let mut s = format!("/* {NOTE} */\n/* Included by ferritron_abi.h: the layout of every struct, as Rust has it. */\n");
-    s += "#ifndef FERRITRON_ABI_LAYOUT_H\n#define FERRITRON_ABI_LAYOUT_H\n\n#include <stddef.h>\n\n";
+    let mut s = format!(
+        "/* {NOTE} */\n/* Included by ferritron_abi.h: the layout of every struct, as Rust has it. */\n"
+    );
+    s +=
+        "#ifndef FERRITRON_ABI_LAYOUT_H\n#define FERRITRON_ABI_LAYOUT_H\n\n#include <stddef.h>\n\n";
     s += "#if defined(__cplusplus)\n#define FERRITRON_ABI_ASSERT(cond, msg) static_assert(cond, msg)\n#else\n#define FERRITRON_ABI_ASSERT(cond, msg) _Static_assert(cond, msg)\n#endif\n\n";
-    for (target, cond) in [(Target::Bits64, "#if UINTPTR_MAX == 0xffffffffffffffffu"), (Target::Wasm32, "#elif defined(__wasm32__)")] {
+    for (target, cond) in [
+        (Target::Bits64, "#if UINTPTR_MAX == 0xffffffffffffffffu"),
+        (Target::Wasm32, "#elif defined(__wasm32__)"),
+    ] {
         s += cond;
         s += "\n";
         for def in STRUCTS.iter().filter(|d| d.typedef) {
             let l = layout(def.c, target).unwrap();
-            let _ = writeln!(s, "FERRITRON_ABI_ASSERT(sizeof({0}) == {1}, \"{0}\");", def.c, l.size);
+            let _ = writeln!(
+                s,
+                "FERRITRON_ABI_ASSERT(sizeof({0}) == {1}, \"{0}\");",
+                def.c, l.size
+            );
             for f in &l.fields {
-                let _ = writeln!(s, "FERRITRON_ABI_ASSERT(offsetof({0}, {1}) == {2}, \"{0}.{1}\");", def.c, f.path, f.offset);
+                let _ = writeln!(
+                    s,
+                    "FERRITRON_ABI_ASSERT(offsetof({0}, {1}) == {2}, \"{0}.{1}\");",
+                    def.c, f.path, f.offset
+                );
             }
         }
     }
@@ -396,15 +425,27 @@ pub fn c_header() -> String {
 
 /// `bindings/csharp/FerritronAbi.g.cs`: 64-bit sizes and offsets.
 pub fn csharp() -> String {
-    let mut s = format!("// {}\n// The C ABI's layout on 64-bit targets (x64, arm64): use these in FieldOffset and size checks.\n\n", NOTE.replace("\n   ", "\n// "));
+    let mut s = format!(
+        "// {}\n// The C ABI's layout on 64-bit targets (x64, arm64): use these in FieldOffset and size checks.\n\n",
+        NOTE.replace("\n   ", "\n// ")
+    );
     s += "namespace Ferritron;\n\n/// Sizes and field offsets of ferritron_abi.h (64-bit).\npublic static class AbiLayout\n{\n";
-    let _ = writeln!(s, "    public const uint AbiVersion = {};\n", crate::abi::ABI_VERSION);
+    let _ = writeln!(
+        s,
+        "    public const uint AbiVersion = {};\n",
+        crate::abi::ABI_VERSION
+    );
     for def in STRUCTS.iter().filter(|d| d.typedef) {
         let l = layout(def.c, Target::Bits64).unwrap();
         let _ = writeln!(s, "    public static class {}\n    {{", pascal(def.c));
         let _ = writeln!(s, "        public const int SizeOf = {};", l.size);
         for f in &l.fields {
-            let _ = writeln!(s, "        public const int {} = {};", pascal(&f.path), f.offset);
+            let _ = writeln!(
+                s,
+                "        public const int {} = {};",
+                pascal(&f.path),
+                f.offset
+            );
         }
         s += "    }\n";
     }
@@ -414,13 +455,25 @@ pub fn csharp() -> String {
 
 /// `crates/ferritron-wam/web/abi.js`: the wasm32 layout for the WAM guest loader.
 pub fn javascript() -> String {
-    let mut s = format!("// {}\n// The C ABI's wasm32 layout: byte sizes and field offsets.\n\n", NOTE.replace("\n   ", "\n// "));
+    let mut s = format!(
+        "// {}\n// The C ABI's wasm32 layout: byte sizes and field offsets.\n\n",
+        NOTE.replace("\n   ", "\n// ")
+    );
     let _ = writeln!(s, "export const ABI_VERSION = {};", crate::abi::ABI_VERSION);
-    let _ = writeln!(s, "export const MAX_PARAM_QUEUES = {};\n", crate::abi::MAX_PARAM_QUEUES);
+    let _ = writeln!(
+        s,
+        "export const MAX_PARAM_QUEUES = {};\n",
+        crate::abi::MAX_PARAM_QUEUES
+    );
     s += "export const LAYOUT = {\n";
     for def in STRUCTS.iter().filter(|d| d.typedef) {
         let l = layout(def.c, Target::Wasm32).unwrap();
-        let _ = write!(s, "  {}: {{ sizeof: {}", def.c.trim_start_matches("ferritron_"), l.size);
+        let _ = write!(
+            s,
+            "  {}: {{ sizeof: {}",
+            def.c.trim_start_matches("ferritron_"),
+            l.size
+        );
         for f in &l.fields {
             let _ = write!(s, ", \"{}\": {}", f.path, f.offset);
         }
@@ -433,7 +486,10 @@ pub fn javascript() -> String {
 /// The generated files: (path from the repository root, contents).
 pub fn generated_files() -> [(&'static str, String); 3] {
     [
-        ("crates/ferritron-core/include/ferritron_abi_layout.h", c_header()),
+        (
+            "crates/ferritron-core/include/ferritron_abi_layout.h",
+            c_header(),
+        ),
         ("bindings/csharp/FerritronAbi.g.cs", csharp()),
         ("crates/ferritron-wam/web/abi.js", javascript()),
     ]
@@ -466,11 +522,31 @@ mod tests {
         }
         // wasm32: what ferritron-wasm writes into a guest's memory.
         let pd = layout("ferritron_process_data", Target::Wasm32).unwrap();
-        assert_eq!((pd.size, pd.offset("silent_inputs"), pd.offset("flags")), (72, 56, 68));
-        assert_eq!(layout("ferritron_param_queue", Target::Wasm32).unwrap().size, 12);
-        assert_eq!(layout("ferritron_plugin_api", Target::Wasm32).unwrap().offset("get_extension"), 68);
+        assert_eq!(
+            (pd.size, pd.offset("silent_inputs"), pd.offset("flags")),
+            (72, 56, 68)
+        );
+        assert_eq!(
+            layout("ferritron_param_queue", Target::Wasm32)
+                .unwrap()
+                .size,
+            12
+        );
+        assert_eq!(
+            layout("ferritron_plugin_api", Target::Wasm32)
+                .unwrap()
+                .offset("get_extension"),
+            68
+        );
         let ev = layout("ferritron_event", Target::Wasm32).unwrap();
-        assert_eq!((ev.size, ev.offset("data.param.normalized"), ev.offset("data.note.key")), (24, 16, 14));
+        assert_eq!(
+            (
+                ev.size,
+                ev.offset("data.param.normalized"),
+                ev.offset("data.note.key")
+            ),
+            (24, 16, 14)
+        );
     }
 
     #[test]
@@ -481,7 +557,9 @@ mod tests {
         for (path, text) in generated_files() {
             let file = root.join(path);
             // Files are compared without regard to line endings (git may check them out with CRLF).
-            let current = std::fs::read_to_string(&file).unwrap_or_default().replace("\r\n", "\n");
+            let current = std::fs::read_to_string(&file)
+                .unwrap_or_default()
+                .replace("\r\n", "\n");
             if current != text {
                 if update {
                     std::fs::write(&file, &text).unwrap();
@@ -490,6 +568,9 @@ mod tests {
                 }
             }
         }
-        assert!(stale.is_empty(), "out of date: {stale:?}; run FERRITRON_UPDATE_ABI=1 cargo test -p ferritron-core --lib abi_layout");
+        assert!(
+            stale.is_empty(),
+            "out of date: {stale:?}; run FERRITRON_UPDATE_ABI=1 cargo test -p ferritron-core --lib abi_layout"
+        );
     }
 }

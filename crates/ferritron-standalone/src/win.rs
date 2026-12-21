@@ -5,7 +5,9 @@
 #![allow(non_snake_case, clippy::upper_case_acronyms)]
 
 use crate::engine::{Shared, view_host};
-use ferritron_core::abi::{EXT_VIEW, EXT_VIEW_ASPECT, EXT_VIEW_LIMITS, ViewApi, ViewHost, ViewLimits, ViewLimitsApi};
+use ferritron_core::abi::{
+    EXT_VIEW, EXT_VIEW_ASPECT, EXT_VIEW_LIMITS, ViewApi, ViewHost, ViewLimits, ViewLimitsApi,
+};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -58,7 +60,20 @@ struct MINMAXINFO {
 #[link(name = "user32")]
 unsafe extern "system" {
     fn RegisterClassExW(class: *const WNDCLASSEXW) -> u16;
-    fn CreateWindowExW(ex: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: HWND, menu: *mut c_void, instance: *mut c_void, param: *mut c_void) -> HWND;
+    fn CreateWindowExW(
+        ex: u32,
+        class: *const u16,
+        title: *const u16,
+        style: u32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        parent: HWND,
+        menu: *mut c_void,
+        instance: *mut c_void,
+        param: *mut c_void,
+    ) -> HWND;
     fn DefWindowProcW(hwnd: HWND, msg: u32, w: usize, l: isize) -> isize;
     fn GetMessageW(msg: *mut MSG, hwnd: HWND, min: u32, max: u32) -> i32;
     fn TranslateMessage(msg: *const MSG) -> i32;
@@ -130,7 +145,10 @@ impl Window {
         let api = self.view_api?;
         if let Some(own) = self.limits_api.filter(|_| !self.view.is_null()) {
             let mut given = ViewLimits::default();
-            if unsafe { (own.get)(self.view, &mut given) } && given.min_width <= given.max_width && given.min_height <= given.max_height {
+            if unsafe { (own.get)(self.view, &mut given) }
+                && given.min_width <= given.max_width
+                && given.min_height <= given.max_height
+            {
                 return Some(given);
             }
         }
@@ -154,11 +172,28 @@ static WINDOW: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 unsafe extern "C" fn request_resize(_ctx: *mut c_void, width: u32, height: u32) -> bool {
     let hwnd = WINDOW.load(Ordering::Acquire);
     let window = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Window).as_ref() };
-    let (false, Some(win)) = (hwnd.is_null(), window) else { return false };
+    let (false, Some(win)) = (hwnd.is_null(), window) else {
+        return false;
+    };
     let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
-    let mut r = RECT { left: 0, top: 0, right: width as i32, bottom: height as i32 };
+    let mut r = RECT {
+        left: 0,
+        top: 0,
+        right: width as i32,
+        bottom: height as i32,
+    };
     unsafe { AdjustWindowRectExForDpi(&mut r, win.style, 0, 0, dpi) };
-    unsafe { SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE) != 0 }
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            0,
+            0,
+            r.right - r.left,
+            r.bottom - r.top,
+            SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE,
+        ) != 0
+    }
 }
 
 /// While the user drags an edge of the window: keeps the ratio and the limits, moving the edge
@@ -167,22 +202,38 @@ fn sizing(hwnd: HWND, win: &Window, edge: usize, rect: &mut RECT) {
     let Some(l) = win.limits() else { return };
     let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
     let s = dpi as f64 / 96.0;
-    let mut frame = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    let mut frame = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
     unsafe { AdjustWindowRectExForDpi(&mut frame, win.style, 0, 0, dpi) };
     let (fw, fh) = (frame.right - frame.left, frame.bottom - frame.top);
-    let (cw, ch) = (f64::from(rect.right - rect.left - fw), f64::from(rect.bottom - rect.top - fh));
+    let (cw, ch) = (
+        f64::from(rect.right - rect.left - fw),
+        f64::from(rect.bottom - rect.top - fh),
+    );
     let (w, h) = if l.aspect_width > 0 && l.aspect_height > 0 {
         let (aw, ah) = (f64::from(l.aspect_width), f64::from(l.aspect_height));
         // The top and bottom edges move the height; the others the width.
-        let k = if edge == WMSZ_TOP || edge == WMSZ_BOTTOM { ch / (ah * s) } else { cw / (aw * s) };
+        let k = if edge == WMSZ_TOP || edge == WMSZ_BOTTOM {
+            ch / (ah * s)
+        } else {
+            cw / (aw * s)
+        };
         let kmin = (f64::from(l.min_width) / aw).max(f64::from(l.min_height) / ah);
-        let kmax = (f64::from(l.max_width) / aw).min(f64::from(l.max_height) / ah).max(kmin);
+        let kmax = (f64::from(l.max_width) / aw)
+            .min(f64::from(l.max_height) / ah)
+            .max(kmin);
         let k = k.clamp(kmin, kmax);
         ((aw * k * s).round(), (ah * k * s).round())
     } else {
         (
-            cw.clamp(f64::from(l.min_width) * s, f64::from(l.max_width) * s).round(),
-            ch.clamp(f64::from(l.min_height) * s, f64::from(l.max_height) * s).round(),
+            cw.clamp(f64::from(l.min_width) * s, f64::from(l.max_width) * s)
+                .round(),
+            ch.clamp(f64::from(l.min_height) * s, f64::from(l.max_height) * s)
+                .round(),
         )
     };
     let (ow, oh) = (w as i32 + fw, h as i32 + fh);
@@ -208,7 +259,12 @@ fn scale_of(hwnd: HWND) -> f64 {
 /// The window size for a client area of `w` x `h` logical pixels at `dpi`.
 fn outer(w: u32, h: u32, style: u32, dpi: u32) -> (i32, i32) {
     let scale = dpi as f64 / 96.0;
-    let mut r = RECT { left: 0, top: 0, right: (w as f64 * scale).round() as i32, bottom: (h as f64 * scale).round() as i32 };
+    let mut r = RECT {
+        left: 0,
+        top: 0,
+        right: (w as f64 * scale).round() as i32,
+        bottom: (h as f64 * scale).round() as i32,
+    };
     unsafe { AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi) };
     (r.right - r.left, r.bottom - r.top)
 }
@@ -217,10 +273,22 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, w: usize, l: isize) -> isi
     let window = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Window).as_mut() };
     match (msg, window) {
         (WM_SIZE, Some(win)) if !win.view.is_null() => {
-            let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            let mut r = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
             unsafe { GetClientRect(hwnd, &mut r) };
             if let Some(api) = win.view_api {
-                unsafe { (api.set_size)(win.view, (r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32, scale_of(hwnd)) };
+                unsafe {
+                    (api.set_size)(
+                        win.view,
+                        (r.right - r.left).max(1) as u32,
+                        (r.bottom - r.top).max(1) as u32,
+                        scale_of(hwnd),
+                    )
+                };
             }
             0
         }
@@ -232,11 +300,16 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, w: usize, l: isize) -> isi
                     // The least and the most size of the ratio within the limits.
                     let (aw, ah) = (f64::from(lim.aspect_width), f64::from(lim.aspect_height));
                     let kmin = (f64::from(lim.min_width) / aw).max(f64::from(lim.min_height) / ah);
-                    let kmax = (f64::from(lim.max_width) / aw).min(f64::from(lim.max_height) / ah).max(kmin);
+                    let kmax = (f64::from(lim.max_width) / aw)
+                        .min(f64::from(lim.max_height) / ah)
+                        .max(kmin);
                     let at = |k: f64| ((aw * k).round() as u32, (ah * k).round() as u32);
                     (at(kmin), at(kmax))
                 } else {
-                    ((lim.min_width, lim.min_height), (lim.max_width, lim.max_height))
+                    (
+                        (lim.min_width, lim.min_height),
+                        (lim.max_width, lim.max_height),
+                    )
                 };
                 info.min_track = outer(min.0, min.1, win.style, dpi).into();
                 if max.0 > 0 && max.1 > 0 {
@@ -252,7 +325,17 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, w: usize, l: isize) -> isi
         }
         (WM_DPICHANGED, _) => {
             let r = unsafe { &*(l as *const RECT) };
-            unsafe { SetWindowPos(hwnd, std::ptr::null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE) };
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                )
+            };
             0
         }
         (WM_DESTROY, _) => {
@@ -288,36 +371,103 @@ pub fn run(shared: &'static Shared, title: &str) {
         icon_small: std::ptr::null_mut(),
     };
     unsafe { RegisterClassExW(&wc) };
-    let view_api = unsafe { ((shared.api.get_extension)(EXT_VIEW.as_ptr()) as *const ViewApi).as_ref() };
+    let view_api =
+        unsafe { ((shared.api.get_extension)(EXT_VIEW.as_ptr()) as *const ViewApi).as_ref() };
     let (w, h) = view_api.map_or((420, 160), |v| (v.width, v.height));
-    let resizable = view_api.is_some_and(|v| v.min_width != v.max_width || v.min_height != v.max_height);
-    let style = if resizable { WS_OVERLAPPEDWINDOW } else { WS_OVERLAPPEDWINDOW & !(WS_THICKFRAME | WS_MAXIMIZEBOX) } | WS_CLIPCHILDREN;
+    let resizable =
+        view_api.is_some_and(|v| v.min_width != v.max_width || v.min_height != v.max_height);
+    let style = if resizable {
+        WS_OVERLAPPEDWINDOW
+    } else {
+        WS_OVERLAPPEDWINDOW & !(WS_THICKFRAME | WS_MAXIMIZEBOX)
+    } | WS_CLIPCHILDREN;
     let dpi = unsafe { GetDpiForSystem() }.max(96);
     let (ow, oh) = outer(w, h, style, dpi);
     let title = wide(title);
-    let hwnd = unsafe { CreateWindowExW(0, class.as_ptr(), title.as_ptr(), style, CW_USEDEFAULT, CW_USEDEFAULT, ow, oh, std::ptr::null_mut(), std::ptr::null_mut(), module, std::ptr::null_mut()) };
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            class.as_ptr(),
+            title.as_ptr(),
+            style,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            ow,
+            oh,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            module,
+            std::ptr::null_mut(),
+        )
+    };
     if hwnd.is_null() {
         return;
     }
-    let limits_api = unsafe { ((shared.api.get_extension)(EXT_VIEW_LIMITS.as_ptr()) as *const ViewLimitsApi).as_ref() };
-    let aspect = unsafe { ((shared.api.get_extension)(EXT_VIEW_ASPECT.as_ptr()) as *const ViewApi).as_ref() }
-        .filter(|a| a.width > 0 && a.height > 0)
-        .map(|a| (a.width, a.height));
-    let mut window = Box::new(Window { view_api, limits_api, aspect, view: std::ptr::null_mut(), style });
+    let limits_api = unsafe {
+        ((shared.api.get_extension)(EXT_VIEW_LIMITS.as_ptr()) as *const ViewLimitsApi).as_ref()
+    };
+    let aspect = unsafe {
+        ((shared.api.get_extension)(EXT_VIEW_ASPECT.as_ptr()) as *const ViewApi).as_ref()
+    }
+    .filter(|a| a.width > 0 && a.height > 0)
+    .map(|a| (a.width, a.height));
+    let mut window = Box::new(Window {
+        view_api,
+        limits_api,
+        aspect,
+        view: std::ptr::null_mut(),
+        style,
+    });
     unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, &raw mut *window as isize) };
     WINDOW.store(hwnd, Ordering::Release);
     // The view host stays valid until the editor closes (below).
-    let host: Box<ViewHost> = Box::new(ViewHost { request_resize: Some(request_resize), ..view_host::for_shared(shared) });
-    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    let host: Box<ViewHost> = Box::new(ViewHost {
+        request_resize: Some(request_resize),
+        ..view_host::for_shared(shared)
+    });
+    let mut r = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
     unsafe { GetClientRect(hwnd, &mut r) };
     if let Some(api) = view_api {
-        window.view = unsafe { (api.open)(hwnd, &*host, (r.right - r.left) as u32, (r.bottom - r.top) as u32, scale_of(hwnd)) };
+        window.view = unsafe {
+            (api.open)(
+                hwnd,
+                &*host,
+                (r.right - r.left) as u32,
+                (r.bottom - r.top) as u32,
+                scale_of(hwnd),
+            )
+        };
     }
     if window.view.is_null() {
         // No editor: say so in the window; the plugin still plays.
-        let (text, kind) = (wide(if crate::japanese() { "このプラグインにはエディタがありません。" } else { "This plugin has no editor." }), wide("STATIC"));
+        let (text, kind) = (
+            wide(if crate::japanese() {
+                "このプラグインにはエディタがありません。"
+            } else {
+                "This plugin has no editor."
+            }),
+            wide("STATIC"),
+        );
         unsafe {
-            CreateWindowExW(0, kind.as_ptr(), text.as_ptr(), WS_CHILD | WS_VISIBLE | SS_CENTER | SS_CENTERIMAGE, 0, 0, r.right, r.bottom, hwnd, std::ptr::null_mut(), module, std::ptr::null_mut())
+            CreateWindowExW(
+                0,
+                kind.as_ptr(),
+                text.as_ptr(),
+                WS_CHILD | WS_VISIBLE | SS_CENTER | SS_CENTERIMAGE,
+                0,
+                0,
+                r.right,
+                r.bottom,
+                hwnd,
+                std::ptr::null_mut(),
+                module,
+                std::ptr::null_mut(),
+            )
         };
     }
     unsafe { ShowWindow(hwnd, 1) };

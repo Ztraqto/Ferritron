@@ -54,13 +54,27 @@ mod tests {
     fn admit_hook_blob_background_and_halt() {
         let mut a = Harness::<ExtendPoints>::new(48_000.0, 64);
         let _b = Harness::<ExtendPoints>::new(48_000.0, 64);
-        assert_eq!(ADMITS.load(Ordering::Relaxed), 1, "admit is asked once per process");
+        assert_eq!(
+            ADMITS.load(Ordering::Relaxed),
+            1,
+            "admit is asked once per process"
+        );
 
         let mut l = vec![1.0f32; 64];
         let mut r = vec![1.0f32; 64];
         assert!(a.process(&mut [&mut l, &mut r]));
-        assert_eq!((BEFORE.load(Ordering::Relaxed), AFTER.load(Ordering::Relaxed)), (1, 1));
-        assert_eq!((l[0], l[1], r[0]), (0.25, 1.0, 0.25), "the hook sees the output after process");
+        assert_eq!(
+            (
+                BEFORE.load(Ordering::Relaxed),
+                AFTER.load(Ordering::Relaxed)
+            ),
+            (1, 1)
+        );
+        assert_eq!(
+            (l[0], l[1], r[0]),
+            (0.25, 1.0, 0.25),
+            "the hook sees the output after process"
+        );
 
         assert_eq!(TABLE.bytes(), &[0u8; 32]);
         assert!(!ferritron::module::sections().is_empty());
@@ -70,14 +84,20 @@ mod tests {
         ferritron::background::schedule(ms(5)..=ms(15), move || {
             let _ = tx.send(());
         });
-        rx.recv_timeout(std::time::Duration::from_secs(2)).expect("background work runs");
-        rx.recv_timeout(std::time::Duration::from_secs(2)).expect("and runs again");
+        rx.recv_timeout(std::time::Duration::from_secs(2))
+            .expect("background work runs");
+        rx.recv_timeout(std::time::Duration::from_secs(2))
+            .expect("and runs again");
 
         ferritron::halt();
         let mut l = vec![1.0f32; 64];
         let mut r = vec![1.0f32; 64];
         let _ = a.process(&mut [&mut l, &mut r]);
         assert!(ferritron::halted());
-        assert_eq!(AFTER.load(Ordering::Relaxed), 1, "a halted plugin does not run, and neither does the hook");
+        assert_eq!(
+            AFTER.load(Ordering::Relaxed),
+            1,
+            "a halted plugin does not run, and neither does the hook"
+        );
     }
 }

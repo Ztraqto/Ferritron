@@ -29,7 +29,11 @@ impl Point {
     /// Unit vector, or zero for a zero vector.
     pub fn normalized(self) -> Point {
         let l = self.length();
-        if l > 1e-12 { Point::new(self.x / l, self.y / l) } else { Point::ZERO }
+        if l > 1e-12 {
+            Point::new(self.x / l, self.y / l)
+        } else {
+            Point::ZERO
+        }
     }
     /// Rotated by +90 degrees (x right, y down: clockwise on screen).
     pub fn perp(self) -> Point {
@@ -76,7 +80,12 @@ impl Rect {
         Rect { x, y, w, h }
     }
     pub fn from_ltrb(l: f32, t: f32, r: f32, b: f32) -> Rect {
-        Rect { x: l, y: t, w: r - l, h: b - t }
+        Rect {
+            x: l,
+            y: t,
+            w: r - l,
+            h: b - t,
+        }
     }
     pub fn right(&self) -> f32 {
         self.x + self.w
@@ -104,7 +113,11 @@ impl Rect {
         let t = self.y.max(o.y);
         let r = self.right().min(o.right());
         let b = self.bottom().min(o.bottom());
-        if r > l && b > t { Rect::from_ltrb(l, t, r, b) } else { Rect::new(l, t, 0.0, 0.0) }
+        if r > l && b > t {
+            Rect::from_ltrb(l, t, r, b)
+        } else {
+            Rect::new(l, t, 0.0, 0.0)
+        }
     }
     pub fn union(&self, o: &Rect) -> Rect {
         if self.is_empty() {
@@ -113,7 +126,12 @@ impl Rect {
         if o.is_empty() {
             return *self;
         }
-        Rect::from_ltrb(self.x.min(o.x), self.y.min(o.y), self.right().max(o.right()), self.bottom().max(o.bottom()))
+        Rect::from_ltrb(
+            self.x.min(o.x),
+            self.y.min(o.y),
+            self.right().max(o.right()),
+            self.bottom().max(o.bottom()),
+        )
     }
 }
 
@@ -155,7 +173,10 @@ impl Affine {
     }
     pub fn apply(&self, p: Point) -> Point {
         let m = &self.0;
-        Point::new(m[0] * p.x + m[2] * p.y + m[4], m[1] * p.x + m[3] * p.y + m[5])
+        Point::new(
+            m[0] * p.x + m[2] * p.y + m[4],
+            m[1] * p.x + m[3] * p.y + m[5],
+        )
     }
     /// Transform a vector (no translation).
     pub fn apply_vec(&self, p: Point) -> Point {
@@ -176,7 +197,14 @@ impl Affine {
         let b = -m[1] * id;
         let c = -m[2] * id;
         let dd = m[0] * id;
-        Some(Affine([a, b, c, dd, -(a * m[4] + c * m[5]), -(b * m[4] + dd * m[5])]))
+        Some(Affine([
+            a,
+            b,
+            c,
+            dd,
+            -(a * m[4] + c * m[5]),
+            -(b * m[4] + dd * m[5]),
+        ]))
     }
     /// True when the transform keeps axes aligned (scale and translation only).
     pub fn is_scale_translate(&self) -> bool {
@@ -233,7 +261,12 @@ impl Color {
         Color::new(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0)
     }
     pub const fn rgba8(r: u8, g: u8, b: u8, a: u8) -> Color {
-        Color::new(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, a as f32 / 255.0)
+        Color::new(
+            r as f32 / 255.0,
+            g as f32 / 255.0,
+            b as f32 / 255.0,
+            a as f32 / 255.0,
+        )
     }
     /// `0xRRGGBB`, opaque.
     pub const fn hex(rgb: u32) -> Color {
@@ -279,14 +312,29 @@ impl IRect {
         (self.y1 - self.y0).max(0)
     }
     pub fn intersect(&self, o: &IRect) -> IRect {
-        IRect::new(self.x0.max(o.x0), self.y0.max(o.y0), self.x1.min(o.x1), self.y1.min(o.y1))
+        IRect::new(
+            self.x0.max(o.x0),
+            self.y0.max(o.y0),
+            self.x1.min(o.x1),
+            self.y1.min(o.y1),
+        )
     }
     /// Smallest integer rectangle containing `r`.
     pub fn outset(r: &Rect) -> IRect {
-        IRect::new(r.x.floor() as i32, r.y.floor() as i32, r.right().ceil() as i32, r.bottom().ceil() as i32)
+        IRect::new(
+            r.x.floor() as i32,
+            r.y.floor() as i32,
+            r.right().ceil() as i32,
+            r.bottom().ceil() as i32,
+        )
     }
     /// Integer rectangle with edges rounded to the nearest pixel.
     pub fn round(r: &Rect) -> IRect {
-        IRect::new(r.x.round() as i32, r.y.round() as i32, r.right().round() as i32, r.bottom().round() as i32)
+        IRect::new(
+            r.x.round() as i32,
+            r.y.round() as i32,
+            r.right().round() as i32,
+            r.bottom().round() as i32,
+        )
     }
 }

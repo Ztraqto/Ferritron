@@ -217,6 +217,22 @@ static inline void ferritron_megalink__name(char* out, size_t out_len, const cha
     snprintf(out, out_len, "ferritron-%s-%016llx", kind, (unsigned long long)hash);
 }
 
+/* The `shm_open` path of `name`. macOS accepts 31 bytes at most (PSHMNAMLEN), so a longer name
+ * becomes `/fr-` and the FNV-1a 64 hash of the whole name (as `shmem::short_path`). */
+static inline void ferritron_megalink__path(char* out, size_t out_len, const char* name) {
+#if defined(__APPLE__)
+    if (strlen(name) >= 31) {
+        uint64_t hash = 0xcbf29ce484222325ull;
+        for (const unsigned char* b = (const unsigned char*)name; *b; b++) {
+            hash = (hash ^ *b) * 0x00000100000001b3ull;
+        }
+        snprintf(out, out_len, "/fr-%016llx", (unsigned long long)hash);
+        return;
+    }
+#endif
+    snprintf(out, out_len, "/%s", name);
+}
+
 /* ---- Mapping ------------------------------------------------------------------------------ */
 
 #if defined(_WIN32)
@@ -257,7 +273,7 @@ static inline void ferritron_megalink__unmap(HANDLE* handle, unsigned char** reg
 #else
 static inline int ferritron_megalink__map(const char* name, char* saved, unsigned char** region, size_t* len) {
     char full[64];
-    snprintf(full, sizeof full, "/%s", name);
+    ferritron_megalink__path(full, sizeof full, name);
     int fd = shm_open(full, O_RDWR, 0600);
     if (fd < 0) {
         return FERRITRON_MEGALINK_NOT_FOUND;

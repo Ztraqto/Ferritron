@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 pub fn make(links: &[(PathBuf, PathBuf)]) -> Result<Vec<(PathBuf, PathBuf)>, String> {
     for (_, folder) in links {
         if !folder.is_dir() {
-            eprintln!("warning: {} does not exist (the shortcut is made anyway)", folder.display());
+            eprintln!(
+                "warning: {} does not exist (the shortcut is made anyway)",
+                folder.display()
+            );
         }
     }
     make_links(links)
@@ -18,24 +21,40 @@ pub fn make(links: &[(PathBuf, PathBuf)]) -> Result<Vec<(PathBuf, PathBuf)>, Str
 #[cfg(windows)]
 fn make_links(links: &[(PathBuf, PathBuf)]) -> Result<Vec<(PathBuf, PathBuf)>, String> {
     use std::process::Command;
-    let made: Vec<(PathBuf, PathBuf)> = links.iter().map(|(link, folder)| (with_lnk(link), folder.clone())).collect();
+    let made: Vec<(PathBuf, PathBuf)> = links
+        .iter()
+        .map(|(link, folder)| (with_lnk(link), folder.clone()))
+        .collect();
     if made.is_empty() {
         return Ok(made);
     }
     // One PowerShell for all of them (WScript.Shell writes .lnk files). The paths go through an
     // environment variable, one `link|folder` per line ('|' cannot be in a Windows path).
-    let list: Vec<String> = made.iter().map(|(link, folder)| format!("{}|{}", link.display(), folder.display())).collect();
+    let list: Vec<String> = made
+        .iter()
+        .map(|(link, folder)| format!("{}|{}", link.display(), folder.display()))
+        .collect();
     let script = "$ErrorActionPreference = 'Stop'; $sh = New-Object -ComObject WScript.Shell; \
                   foreach ($line in ($env:FERRITRON_SHORTCUTS -split \"`n\")) { if (-not $line) { continue }; \
                   $p = $line.Split('|'); if (Test-Path -LiteralPath $p[0]) { Remove-Item -LiteralPath $p[0] -Force }; \
                   $l = $sh.CreateShortcut($p[0]); $l.TargetPath = $p[1]; $l.Save() }";
     let out = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
         .env("FERRITRON_SHORTCUTS", list.join("\n"))
         .output()
         .map_err(|e| format!("cannot run PowerShell to make shortcuts: {e}"))?;
     if !out.status.success() {
-        return Err(format!("making shortcuts failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!(
+            "making shortcuts failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
     }
     Ok(made)
 }
@@ -51,7 +70,8 @@ fn make_links(links: &[(PathBuf, PathBuf)]) -> Result<Vec<(PathBuf, PathBuf)>, S
         if std::fs::symlink_metadata(link).is_ok() {
             remove(link)?;
         }
-        std::os::unix::fs::symlink(folder, link).map_err(|e| format!("cannot make the link {}: {e}", link.display()))?;
+        std::os::unix::fs::symlink(folder, link)
+            .map_err(|e| format!("cannot make the link {}: {e}", link.display()))?;
     }
     Ok(links.to_vec())
 }
@@ -79,7 +99,11 @@ mod tests {
         let links = vec![(dir.join("_Test Plugins"), target.clone())];
         let made = make(&links).unwrap();
         assert_eq!(made.len(), 1);
-        assert!(std::fs::symlink_metadata(&made[0].0).is_ok(), "{}", made[0].0.display());
+        assert!(
+            std::fs::symlink_metadata(&made[0].0).is_ok(),
+            "{}",
+            made[0].0.display()
+        );
         // Again: the old one is replaced, not an error.
         make(&links).unwrap();
         #[cfg(unix)]

@@ -29,7 +29,9 @@ unsafe extern "C" {
 /// The component's factory: a new instance for `desc`.
 #[cfg(target_os = "macos")]
 #[unsafe(no_mangle)]
-pub extern "C" fn ferritron_au_factory(desc: *const sys::AudioComponentDescription) -> *mut std::ffi::c_void {
+pub extern "C" fn ferritron_au_factory(
+    desc: *const sys::AudioComponentDescription,
+) -> *mut std::ffi::c_void {
     factory(desc)
 }
 
@@ -39,7 +41,9 @@ pub extern "C" fn ferritron_au_factory(desc: *const sys::AudioComponentDescripti
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub fn factory(desc: *const sys::AudioComponentDescription) -> *mut std::ffi::c_void {
     // SAFETY: the plugin's table is 'static.
-    let Some(api) = (unsafe { ferritron_plugin_entry().as_ref() }) else { return std::ptr::null_mut() };
+    let Some(api) = (unsafe { ferritron_plugin_entry().as_ref() }) else {
+        return std::ptr::null_mut();
+    };
     au::factory(ferritron_core::reload::resolve(api), desc)
 }
 

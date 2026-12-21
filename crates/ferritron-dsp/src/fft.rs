@@ -11,7 +11,18 @@
 
 use realfft::num_complex::Complex;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// One planner for the process: it keeps one plan (with its tables) per length, which every
+/// [`Fft`] of that length shares. Lengths are few, so the plans stay until the process ends.
+fn plans(n: usize) -> (Arc<dyn RealToComplex<f32>>, Arc<dyn ComplexToReal<f32>>) {
+    static PLANNER: OnceLock<Mutex<RealFftPlanner<f32>>> = OnceLock::new();
+    let mut planner = PLANNER
+        .get_or_init(|| Mutex::new(RealFftPlanner::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    (planner.plan_fft_forward(n), planner.plan_fft_inverse(n))
+}
 
 /// Real FFT plan of length `n`.
 #[derive(Clone)]
@@ -28,17 +39,20 @@ pub struct Fft {
 
 impl std::fmt::Debug for Fft {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Fft").field("n", &self.n).finish_non_exhaustive()
+        f.debug_struct("Fft")
+            .field("n", &self.n)
+            .finish_non_exhaustive()
     }
 }
 
 impl Fft {
     /// `n` must be a power of two, at least 4.
     pub fn new(n: usize) -> Self {
-        assert!(n >= 4 && n.is_power_of_two(), "Fft length must be a power of two >= 4");
-        let mut planner = RealFftPlanner::<f32>::new();
-        let fwd = planner.plan_fft_forward(n);
-        let inv = planner.plan_fft_inverse(n);
+        assert!(
+            n >= 4 && n.is_power_of_two(),
+            "Fft length must be a power of two >= 4"
+        );
+        let (fwd, inv) = plans(n);
         Fft {
             n,
             time: vec![0.0; n],
@@ -69,7 +83,9 @@ impl Fft {
         let (n, m) = (self.n, self.n / 2);
         assert!(input.len() >= n && re.len() > m && im.len() > m);
         self.time.copy_from_slice(&input[..n]);
-        let _ = self.fwd.process_with_scratch(&mut self.time, &mut self.spec, &mut self.scratch_fwd);
+        let _ =
+            self.fwd
+                .process_with_scratch(&mut self.time, &mut self.spec, &mut self.scratch_fwd);
         for (k, c) in self.spec.iter().enumerate() {
             re[k] = c.re;
             im[k] = c.im;
@@ -88,7 +104,9 @@ impl Fft {
         }
         self.spec[0].im = 0.0;
         self.spec[m].im = 0.0;
-        let _ = self.inv.process_with_scratch(&mut self.spec, &mut out[..n], &mut self.scratch_inv);
+        let _ = self
+            .inv
+            .process_with_scratch(&mut self.spec, &mut out[..n], &mut self.scratch_inv);
         let s = 1.0 / n as f32;
         out[..n].iter_mut().for_each(|v| *v *= s);
     }
@@ -107,6 +125,69 @@ crate::multiversion! {
     }
 }
 
+/// The spectra of an impulse response cut into partitions.
+#[derive(Debug)]
+struct Spectra {
+    re: Box<[f32]>,
+    im: Box<[f32]>,
+}
+
+/// Which response and partition size a [`Spectra`] is for: the length and two 64-bit hashes of
+/// the samples, with keys drawn at random for the process (so no response can be made to
+/// collide with another on purpose).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct SpectraKey {
+    block: usize,
+    len: usize,
+    hash: [u64; 2],
+}
+
+impl Spectra {
+    /// The spectra of `ir` for `block`, shared with every live convolver of the same response
+    /// and block (several instances of a reverb with the same room hold them once); `build`
+    /// makes them when there is none. Freed with the last convolver that uses them.
+    fn of(block: usize, ir: &[f32], build: impl FnOnce() -> Spectra) -> Arc<Spectra> {
+        use std::collections::HashMap;
+        use std::hash::{BuildHasher, Hasher, RandomState};
+        use std::sync::Weak;
+        static KEYS: OnceLock<[RandomState; 2]> = OnceLock::new();
+        static LIVE: OnceLock<Mutex<HashMap<SpectraKey, Weak<Spectra>>>> = OnceLock::new();
+        let keys = KEYS.get_or_init(|| [RandomState::new(), RandomState::new()]);
+        let hash = keys.each_ref().map(|k| {
+            let mut h = k.build_hasher();
+            for v in ir {
+                h.write_u32(v.to_bits());
+            }
+            h.finish()
+        });
+        let key = SpectraKey {
+            block,
+            len: ir.len(),
+            hash,
+        };
+        let live = LIVE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Some(h) = live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .and_then(Weak::upgrade)
+        {
+            return h;
+        }
+        // Built outside the lock (it takes a while for a long response).
+        let built = Arc::new(build());
+        let mut map = live.lock().unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, w| w.strong_count() > 0);
+        match map.get(&key).and_then(Weak::upgrade) {
+            Some(h) => h,
+            None => {
+                map.insert(key, Arc::downgrade(&built));
+                built
+            }
+        }
+    }
+}
+
 /// Uniformly partitioned convolution (overlap-save with a frequency-domain delay line).
 ///
 /// The impulse response is cut into blocks of `block` samples. Every call to
@@ -120,8 +201,8 @@ pub struct PartitionedConvolver {
     fft: Fft,
     bins: usize,
     parts: usize,
-    h_re: Vec<f32>,
-    h_im: Vec<f32>,
+    /// The response's spectra, shared by every convolver of the same response and block.
+    h: Arc<Spectra>,
     /// Ring of input spectra, `parts` of them, newest at `pos`.
     x_re: Vec<f32>,
     x_im: Vec<f32>,
@@ -136,27 +217,39 @@ pub struct PartitionedConvolver {
 impl PartitionedConvolver {
     /// `block` is a power of two (at least 2); `ir` must not be empty. Allocates everything.
     pub fn new(block: usize, ir: &[f32]) -> Self {
-        assert!(block >= 2 && block.is_power_of_two(), "block must be a power of two >= 2");
+        assert!(
+            block >= 2 && block.is_power_of_two(),
+            "block must be a power of two >= 2"
+        );
         assert!(!ir.is_empty(), "empty impulse response");
         let mut fft = Fft::new(2 * block);
         let bins = fft.bins();
         let parts = ir.len().div_ceil(block);
-        let mut h_re = vec![0.0; parts * bins];
-        let mut h_im = vec![0.0; parts * bins];
-        let mut buf = vec![0.0f32; 2 * block];
-        for p in 0..parts {
-            buf.fill(0.0);
-            let seg = &ir[p * block..ir.len().min((p + 1) * block)];
-            buf[..seg.len()].copy_from_slice(seg);
-            fft.forward(&buf, &mut h_re[p * bins..(p + 1) * bins], &mut h_im[p * bins..(p + 1) * bins]);
-        }
+        let h = Spectra::of(block, ir, || {
+            let mut h_re = vec![0.0; parts * bins];
+            let mut h_im = vec![0.0; parts * bins];
+            let mut buf = vec![0.0f32; 2 * block];
+            for p in 0..parts {
+                buf.fill(0.0);
+                let seg = &ir[p * block..ir.len().min((p + 1) * block)];
+                buf[..seg.len()].copy_from_slice(seg);
+                fft.forward(
+                    &buf,
+                    &mut h_re[p * bins..(p + 1) * bins],
+                    &mut h_im[p * bins..(p + 1) * bins],
+                );
+            }
+            Spectra {
+                re: h_re.into(),
+                im: h_im.into(),
+            }
+        });
         PartitionedConvolver {
             block,
             fft,
             bins,
             parts,
-            h_re,
-            h_im,
+            h,
             x_re: vec![0.0; parts * bins],
             x_im: vec![0.0; parts * bins],
             pos: 0,
@@ -186,20 +279,30 @@ impl PartitionedConvolver {
     /// Convolves one block. Both slices must be exactly `block_size()` long.
     pub fn process(&mut self, input: &[f32], output: &mut [f32]) {
         let b = self.block;
-        assert!(input.len() == b && output.len() == b, "process() takes exactly one block");
+        assert!(
+            input.len() == b && output.len() == b,
+            "process() takes exactly one block"
+        );
         // window = [previous block | this block]
         self.window.copy_within(b.., 0);
         self.window[b..].copy_from_slice(input);
         self.pos = (self.pos + self.parts - 1) % self.parts;
         let bins = self.bins;
         let at = self.pos * bins;
-        self.fft.forward(&self.window, &mut self.x_re[at..at + bins], &mut self.x_im[at..at + bins]);
+        self.fft.forward(
+            &self.window,
+            &mut self.x_re[at..at + bins],
+            &mut self.x_im[at..at + bins],
+        );
         self.acc_re.fill(0.0);
         self.acc_im.fill(0.0);
         for p in 0..self.parts {
             let slot = (self.pos + p) % self.parts * bins;
             let (xr, xi) = (&self.x_re[slot..slot + bins], &self.x_im[slot..slot + bins]);
-            let (hr, hi) = (&self.h_re[p * bins..(p + 1) * bins], &self.h_im[p * bins..(p + 1) * bins]);
+            let (hr, hi) = (
+                &self.h.re[p * bins..(p + 1) * bins],
+                &self.h.im[p * bins..(p + 1) * bins],
+            );
             (self.cmac)(&mut self.acc_re, &mut self.acc_im, xr, xi, hr, hi);
         }
         self.fft.inverse(&self.acc_re, &self.acc_im, &mut self.time);
@@ -234,7 +337,16 @@ impl TwoStageConvolver {
         let long = 8 * block;
         let head = PartitionedConvolver::new(block, &ir[..ir.len().min(long)]);
         let tail = (ir.len() > long).then(|| PartitionedConvolver::new(long, &ir[long..]));
-        TwoStageConvolver { block, head, tail, gather: vec![0.0; long], filled: 0, pending: vec![0.0; long], next: vec![0.0; long], read: 0 }
+        TwoStageConvolver {
+            block,
+            head,
+            tail,
+            gather: vec![0.0; long],
+            filled: 0,
+            pending: vec![0.0; long],
+            next: vec![0.0; long],
+            read: 0,
+        }
     }
 
     pub fn block_size(&self) -> usize {
@@ -260,7 +372,10 @@ impl TwoStageConvolver {
         self.head.process(input, output);
         let Some(tail) = &mut self.tail else { return };
         // The long part's result for the previous eight blocks, sample by sample.
-        for (o, p) in output.iter_mut().zip(&self.pending[self.read..self.read + b]) {
+        for (o, p) in output
+            .iter_mut()
+            .zip(&self.pending[self.read..self.read + b])
+        {
             *o += *p;
         }
         self.read += b;
@@ -279,6 +394,42 @@ impl TwoStageConvolver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn convolvers_of_the_same_response_share_its_spectra() {
+        let ir: Vec<f32> = (0..3000)
+            .map(|i| ((i * 37 % 101) as f32 - 50.0) / 50.0 * 0.999f32.powi(i))
+            .collect();
+        let a = PartitionedConvolver::new(256, &ir);
+        let b = PartitionedConvolver::new(256, &ir);
+        assert!(
+            Arc::ptr_eq(&a.h, &b.h),
+            "the same response and block: one copy"
+        );
+        let other = PartitionedConvolver::new(128, &ir);
+        assert!(
+            !Arc::ptr_eq(&a.h, &other.h),
+            "another block size: other spectra"
+        );
+        let mut changed = ir.clone();
+        changed[2999] += 1e-6;
+        let c = PartitionedConvolver::new(256, &changed);
+        assert!(!Arc::ptr_eq(&a.h, &c.h), "another response: other spectra");
+        // the shared one gives the same output as a convolver of its own
+        let (mut a, mut c) = (a, PartitionedConvolver::new(256, &ir));
+        drop(b);
+        let x: Vec<f32> = (0..256).map(|i| (i as f32 * 0.1).sin()).collect();
+        let (mut ya, mut yc) = (vec![0.0; 256], vec![0.0; 256]);
+        for _ in 0..20 {
+            a.process(&x, &mut ya);
+            c.process(&x, &mut yc);
+            assert_eq!(ya, yc);
+        }
+        // freed with the last user
+        let weak = Arc::downgrade(&a.h);
+        drop((a, c));
+        assert!(weak.upgrade().is_none());
+    }
     use core::f64::consts::PI;
 
     struct Rng(u64);
@@ -315,8 +466,16 @@ mod tests {
             let (mut re, mut im) = (vec![0.0; n / 2 + 1], vec![0.0; n / 2 + 1]);
             f.forward(&x, &mut re, &mut im);
             for k in 0..=n / 2 {
-                assert!((re[k] as f64 - wr[k]).abs() < 2e-4 * (n as f64).sqrt(), "n={n} k={k} re {} vs {}", re[k], wr[k]);
-                assert!((im[k] as f64 - wi[k]).abs() < 2e-4 * (n as f64).sqrt(), "n={n} k={k} im");
+                assert!(
+                    (re[k] as f64 - wr[k]).abs() < 2e-4 * (n as f64).sqrt(),
+                    "n={n} k={k} re {} vs {}",
+                    re[k],
+                    wr[k]
+                );
+                assert!(
+                    (im[k] as f64 - wi[k]).abs() < 2e-4 * (n as f64).sqrt(),
+                    "n={n} k={k} im"
+                );
             }
             assert_eq!((im[0], im[n / 2]), (0.0, 0.0));
         }
@@ -337,15 +496,25 @@ mod tests {
         assert!((re[0] - 512.0).abs() < 1e-3);
         assert!(re[1..].iter().chain(&im[1..]).all(|&v| v.abs() < 1e-3));
         // cosine on bin 37: n/2 in that bin; sine gives -i n/2
-        let c: Vec<f32> = (0..n).map(|t| (2.0 * PI * 37.0 * t as f64 / n as f64).cos() as f32).collect();
+        let c: Vec<f32> = (0..n)
+            .map(|t| (2.0 * PI * 37.0 * t as f64 / n as f64).cos() as f32)
+            .collect();
         f.forward(&c, &mut re, &mut im);
         assert!((re[37] - n as f32 / 2.0).abs() < 1e-2 && im[37].abs() < 1e-2);
-        assert!(re.iter().enumerate().all(|(k, &v)| k == 37 || v.abs() < 1e-2));
-        let s: Vec<f32> = (0..n).map(|t| (2.0 * PI * 5.0 * t as f64 / n as f64).sin() as f32).collect();
+        assert!(
+            re.iter()
+                .enumerate()
+                .all(|(k, &v)| k == 37 || v.abs() < 1e-2)
+        );
+        let s: Vec<f32> = (0..n)
+            .map(|t| (2.0 * PI * 5.0 * t as f64 / n as f64).sin() as f32)
+            .collect();
         f.forward(&s, &mut re, &mut im);
         assert!(re[5].abs() < 1e-2 && (im[5] + n as f32 / 2.0).abs() < 1e-2);
         // Nyquist: alternating signs
-        let alt: Vec<f32> = (0..n).map(|t| if t % 2 == 0 { 1.0 } else { -1.0 }).collect();
+        let alt: Vec<f32> = (0..n)
+            .map(|t| if t % 2 == 0 { 1.0 } else { -1.0 })
+            .collect();
         f.forward(&alt, &mut re, &mut im);
         assert!((re[n / 2] - n as f32).abs() < 1e-3);
         // Parseval
@@ -370,19 +539,36 @@ mod tests {
             let mut y = vec![0.0; n];
             f.forward(&x, &mut re, &mut im);
             f.inverse(&re, &im, &mut y);
-            let worst = x.iter().zip(&y).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+            let worst = x
+                .iter()
+                .zip(&y)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
             assert!(worst < 2e-5, "n={n}: {worst}");
         }
     }
 
     fn direct(x: &[f32], h: &[f32]) -> Vec<f32> {
-        (0..x.len()).map(|n| (0..h.len().min(n + 1)).map(|k| h[k] as f64 * x[n - k] as f64).sum::<f64>() as f32).collect()
+        (0..x.len())
+            .map(|n| {
+                (0..h.len().min(n + 1))
+                    .map(|k| h[k] as f64 * x[n - k] as f64)
+                    .sum::<f64>() as f32
+            })
+            .collect()
     }
 
     #[test]
     fn convolver_matches_direct_convolution() {
         let mut rng = Rng(77);
-        for (block, ir_len) in [(8usize, 1usize), (8, 8), (8, 9), (16, 100), (64, 1000), (32, 31)] {
+        for (block, ir_len) in [
+            (8usize, 1usize),
+            (8, 8),
+            (8, 9),
+            (16, 100),
+            (64, 1000),
+            (32, 31),
+        ] {
             let h: Vec<f32> = (0..ir_len).map(|_| rng.next() * 0.3).collect();
             let blocks = 12;
             let x: Vec<f32> = (0..block * blocks).map(|_| rng.next()).collect();
@@ -393,7 +579,11 @@ mod tests {
             for (i, o) in x.chunks(block).zip(got.chunks_mut(block)) {
                 c.process(i, o);
             }
-            let worst = got.iter().zip(&want).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+            let worst = got
+                .iter()
+                .zip(&want)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
             assert!(worst < 1e-4, "block {block}, ir {ir_len}: {worst}");
         }
     }
@@ -431,7 +621,11 @@ mod tests {
             for (i, o) in x.chunks(block).zip(got.chunks_mut(block)) {
                 c.process(i, o);
             }
-            let worst = want.iter().zip(&got).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+            let worst = want
+                .iter()
+                .zip(&got)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
             assert!(worst < 1e-3, "block {block}, IR {ir_len}: {worst}");
         }
     }

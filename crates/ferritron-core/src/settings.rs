@@ -93,7 +93,10 @@ pub fn settings_for(plugin_id: &str) -> Settings {
     if let Some(shared) = open.get(plugin_id) {
         return Settings(shared.clone());
     }
-    let shared = Arc::new(Shared { path: file_for(plugin_id), inner: Mutex::new(Inner::default()) });
+    let shared = Arc::new(Shared {
+        path: file_for(plugin_id),
+        inner: Mutex::new(Inner::default()),
+    });
     open.insert(plugin_id.to_string(), shared.clone());
     Settings(shared)
 }
@@ -129,12 +132,25 @@ pub fn settings_dir() -> Option<PathBuf> {
 
 fn file_for(plugin_id: &str) -> Option<PathBuf> {
     if crate::util::dev_env("FERRITRON_SETTINGS_DIR").is_none()
-        && let Some(dir) = FOLDERS.lock().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|f| f.get(plugin_id).cloned())
+        && let Some(dir) = FOLDERS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .and_then(|f| f.get(plugin_id).cloned())
     {
         return Some(dir.join("settings.json"));
     }
     // IDs are reverse-domain names; keep anything else out of the path.
-    let name: String = plugin_id.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
+    let name: String = plugin_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "._-".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     Some(settings_dir()?.join(format!("{name}.json")))
 }
 
@@ -186,12 +202,18 @@ impl Settings {
     }
 
     /// Calls `callback(key, new value)` whenever a key changes (`None`: removed).
-    pub fn on_change(&self, callback: impl Fn(&str, Option<&Value>) + Send + Sync + 'static) -> Watch {
+    pub fn on_change(
+        &self,
+        callback: impl Fn(&str, Option<&Value>) + Send + Sync + 'static,
+    ) -> Watch {
         let mut inner = self.0.lock();
         inner.next_callback += 1;
         let id = inner.next_callback;
         inner.callbacks.push((id, Arc::new(callback)));
-        Watch { shared: Arc::downgrade(&self.0), id }
+        Watch {
+            shared: Arc::downgrade(&self.0),
+            id,
+        }
     }
 
     /// Looks at the file unless that was done less than a second ago.
@@ -218,7 +240,11 @@ impl Settings {
             return;
         }
         let first = inner.seen.is_none();
-        let fresh = if modified.is_some() { read(path) } else { Map::new() };
+        let fresh = if modified.is_some() {
+            read(path)
+        } else {
+            Map::new()
+        };
         inner.seen = Some(modified);
         if first {
             inner.values = fresh;
@@ -274,9 +300,16 @@ impl Settings {
 
 /// The keys whose values differ between `old` and `new`, with the new value.
 fn diff(old: &Map<String, Value>, new: &Map<String, Value>) -> Vec<(String, Option<Value>)> {
-    let mut out: Vec<(String, Option<Value>)> =
-        new.iter().filter(|(k, v)| old.get(*k) != Some(*v)).map(|(k, v)| (k.clone(), Some(v.clone()))).collect();
-    out.extend(old.keys().filter(|k| !new.contains_key(*k)).map(|k| (k.clone(), None)));
+    let mut out: Vec<(String, Option<Value>)> = new
+        .iter()
+        .filter(|(k, v)| old.get(*k) != Some(*v))
+        .map(|(k, v)| (k.clone(), Some(v.clone())))
+        .collect();
+    out.extend(
+        old.keys()
+            .filter(|k| !new.contains_key(*k))
+            .map(|k| (k.clone(), None)),
+    );
     out
 }
 
@@ -314,10 +347,19 @@ impl FileLock {
         let lock = path.with_extension("json.lock");
         let start = Instant::now();
         loop {
-            match std::fs::OpenOptions::new().write(true).create_new(true).open(&lock) {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&lock)
+            {
                 Ok(_) => return Some(Self(lock)),
                 // Windows answers "access denied" for a lock file that is being deleted.
-                Err(e) if matches!(e.kind(), std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::PermissionDenied) => {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::PermissionDenied
+                    ) =>
+                {
                     // A lock older than a few seconds was left by a process that died.
                     let stale = std::fs::metadata(&lock)
                         .and_then(|m| m.modified())
@@ -346,7 +388,11 @@ impl Drop for FileLock {
 
 /// Reads the file, sets or removes one key, and writes it back (through a
 /// temporary file, so readers never see half a file).
-fn write_key(path: &Path, key: &str, value: Option<&Value>) -> Option<(Map<String, Value>, Option<SystemTime>)> {
+fn write_key(
+    path: &Path,
+    key: &str,
+    value: Option<&Value>,
+) -> Option<(Map<String, Value>, Option<SystemTime>)> {
     std::fs::create_dir_all(path.parent()?).ok()?;
     let _lock = FileLock::take(path)?;
     let mut values = match read_state(path) {
@@ -354,7 +400,9 @@ fn write_key(path: &Path, key: &str, value: Option<&Value>) -> Option<(Map<Strin
         Read::Missing => Map::new(),
         Read::Damaged => {
             // Keep the unreadable file for the user; if it cannot be kept, do not overwrite it.
-            let stamp = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let stamp = SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
             std::fs::copy(path, path.with_extension(format!("json.damaged-{stamp}"))).ok()?;
             Map::new()
         }
@@ -385,14 +433,20 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("ferritron-settings-test-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "ferritron-settings-test-{}-{name}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
 
     fn at(dir: &Path, id: &str) -> Settings {
-        Settings(Arc::new(Shared { path: Some(dir.join(format!("{id}.json"))), inner: Mutex::new(Inner::default()) }))
+        Settings(Arc::new(Shared {
+            path: Some(dir.join(format!("{id}.json"))),
+            inner: Mutex::new(Inner::default()),
+        }))
     }
 
     /// `use_settings_dir`: a plugin's settings go to `<dir>/settings.json`; handles made before
@@ -420,7 +474,12 @@ mod tests {
         let dir = temp_dir("damaged");
         std::fs::write(dir.join("p.json"), "{not json").unwrap();
         assert!(at(&dir, "p").set("a", 1));
-        let kept: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.to_string_lossy().contains(".damaged-")).collect();
+        let kept: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.to_string_lossy().contains(".damaged-"))
+            .collect();
         assert_eq!(kept.len(), 1);
         assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), "{not json");
     }
@@ -482,11 +541,19 @@ mod tests {
         assert_eq!(a.get("language"), Some(Value::from("ja")));
         assert_eq!(
             *heard.lock().unwrap(),
-            vec![("size".into(), Some(Value::from(2))), ("size".into(), None), ("language".into(), Some(Value::from("ja")))]
+            vec![
+                ("size".into(), Some(Value::from(2))),
+                ("size".into(), None),
+                ("language".into(), Some(Value::from("ja")))
+            ]
         );
         drop(watch);
         a.set("size", 3);
-        assert_eq!(heard.lock().unwrap().len(), 3, "a dropped watch hears nothing");
+        assert_eq!(
+            heard.lock().unwrap().len(),
+            3,
+            "a dropped watch hears nothing"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -515,10 +582,21 @@ mod tests {
             c.fetch_add(1, Ordering::SeqCst);
         });
         // Without touching the user's data folder: a handle with no file keeps values in memory.
-        let mem = Settings(Arc::new(Shared { path: None, inner: Mutex::new(Inner::default()) }));
+        let mem = Settings(Arc::new(Shared {
+            path: None,
+            inner: Mutex::new(Inner::default()),
+        }));
         assert!(!mem.set("x", 1));
         assert_eq!(mem.get("x"), Some(Value::from(1)));
         assert_eq!(count.load(Ordering::SeqCst), 0);
-        assert!(file_for("a/b\\c").unwrap().file_name().unwrap().to_str().unwrap() == "a_b_c.json");
+        assert!(
+            file_for("a/b\\c")
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                == "a_b_c.json"
+        );
     }
 }

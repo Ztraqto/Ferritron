@@ -20,7 +20,13 @@ impl AraRender for Reverse {
     // A reversed rendering cannot follow a stretched timeline.
     const TIME_STRETCH: bool = false;
 
-    fn render_region(&mut self, params: &Params, source: &Source<'_>, start: i64, out: &mut [&mut [f32]]) {
+    fn render_region(
+        &mut self,
+        params: &Params,
+        source: &Source<'_>,
+        start: i64,
+        out: &mut [&mut [f32]],
+    ) {
         if !params.reverse.value() {
             return source.copy_to(start, out);
         }
@@ -31,7 +37,11 @@ impl AraRender for Reverse {
             let input = source.channel(c.min(source.channels().saturating_sub(1)));
             for (i, s) in out.iter_mut().enumerate() {
                 let at = last - (start + i as i64);
-                *s = if (0..=last).contains(&at) { input[at as usize] } else { 0.0 };
+                *s = if (0..=last).contains(&at) {
+                    input[at as usize]
+                } else {
+                    0.0
+                };
             }
         }
     }
@@ -41,6 +51,9 @@ impl AraRender for Reverse {
 #[cfg(test)]
 #[test]
 fn loads_state_saved_by_1_4_0() {
-    let n = ferritron::testing::check_fixture::<Reverse>(include_str!("../../../tests/fixtures/1.4.0/ara-reverse.json")).unwrap_or_else(|e| panic!("{e}"));
+    let n = ferritron::testing::check_fixture::<Reverse>(include_str!(
+        "../../../tests/fixtures/1.4.0/ara-reverse.json"
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
     assert!(n > 0);
 }

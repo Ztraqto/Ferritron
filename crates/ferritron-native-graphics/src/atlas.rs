@@ -1,7 +1,9 @@
 //! The mask atlas: coverage masks of paths and glyphs packed into one 8-bit texture image.
 //!
-//! This module only manages the pixels and the packing on the CPU side; the wgpu backend
-//! uploads the changed rectangles.
+//! This module manages the packing on the CPU side. It keeps no copy of the atlas's pixels:
+//! only the masks placed since the last upload, which the wgpu backend writes into its texture
+//! and then forgets (a full 4096 x 4096 atlas would otherwise be 16 MB of memory besides the
+//! texture).
 
 use std::collections::HashMap;
 
@@ -21,9 +23,17 @@ pub(crate) struct MaskKey {
 
 impl MaskKey {
     pub fn glyph(font: u64, glyph: u16, size: u32, sub: u8) -> MaskKey {
-        MaskKey { kind: 0, a: font, b: ((glyph as u64) << 40) | ((size as u64) << 8) | sub as u64, xf: [0; 6] }
+        MaskKey {
+            kind: 0,
+            a: font,
+            b: ((glyph as u64) << 40) | ((size as u64) << 8) | sub as u64,
+            xf: [0; 6],
+        }
     }
 }
+
+/// A shelf unused for this many frames is reused before the atlas grows.
+const STALE_FRAMES: u64 = 2;
 
 /// Shelf index of an entry that takes no room (an empty mask).
 const NO_SHELF: u32 = u32::MAX;
@@ -53,9 +63,19 @@ struct Shelf {
     used: u64,
 }
 
+/// A mask placed since the last upload: its rectangle in the atlas and where its rows start in
+/// [`Atlas::upload_data`] (`w` bytes per row, rows one after another).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Upload {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+    pub offset: usize,
+}
+
 pub(crate) struct Atlas {
     pub size: u32,
-    pub data: Vec<u8>,
     shelves: Vec<Shelf>,
     next_y: u32,
     entries: HashMap<MaskKey, Entry>,
@@ -64,10 +84,12 @@ pub(crate) struct Atlas {
     frame_entries: HashMap<MaskKey, Entry>,
     /// Pixels of the masks this frame put into `entries`.
     frame_area: u64,
-    /// Rectangles changed since the last upload `(x, y, w, h)`.
-    pub dirty: Vec<(u32, u32, u32, u32)>,
-    /// The pixels were replaced (size changed or cleared): upload everything.
-    pub full_dirty: bool,
+    /// The masks placed since the last upload, and their pixels.
+    pub uploads: Vec<Upload>,
+    pub upload_data: Vec<u8>,
+    /// Every mask was forgotten since the last upload: the texture's old pixels are not needed
+    /// (when the atlas grew, they are not copied into the larger texture).
+    pub cleared: bool,
     pub frame: u64,
 }
 
@@ -79,14 +101,14 @@ impl Atlas {
     pub fn new() -> Atlas {
         Atlas {
             size: MIN_SIZE,
-            data: vec![0; (MIN_SIZE * MIN_SIZE) as usize],
             shelves: Vec::new(),
             next_y: 0,
             entries: HashMap::new(),
             frame_entries: HashMap::new(),
             frame_area: 0,
-            dirty: Vec::new(),
-            full_dirty: true,
+            uploads: Vec::new(),
+            upload_data: Vec::new(),
+            cleared: true,
             frame: 0,
         }
     }
@@ -95,6 +117,31 @@ impl Atlas {
         self.frame += 1;
         self.frame_area = 0;
         self.frame_entries.clear();
+        // Entries that take no room (empty masks, tile indexes) are never evicted with a
+        // shelf: forget the ones no frame asked for lately, or a moving shape would add some
+        // every frame for as long as the renderer lives.
+        if self.frame.is_multiple_of(64) {
+            let frame = self.frame;
+            self.entries
+                .retain(|_, e| e.shelf != NO_SHELF || e.used + 64 > frame);
+        }
+    }
+
+    /// Remember that a large mask was stored as `cols` x `rows` tiles (see the planner's tiled
+    /// masks), its top-left at `(mx, my)`. Takes no room in the atlas.
+    pub fn insert_index(&mut self, key: MaskKey, cols: u32, rows: u32, mx: i32, my: i32) -> Entry {
+        let e = Entry {
+            x: cols,
+            y: rows,
+            w: 0,
+            h: 0,
+            mx,
+            my,
+            used: self.frame,
+            shelf: NO_SHELF,
+        };
+        self.entries.insert(key, e);
+        e
     }
 
     /// The entry for `key`, marked as used in this frame (so its shelf is not evicted).
@@ -121,9 +168,24 @@ impl Atlas {
     /// When the atlas is full it grows to its maximum first; then the least recently used shelf
     /// that no mask of this frame uses is emptied, and its masks are drawn again when they are
     /// next asked for. `Err(Full)` only when every shelf is in use this frame.
-    pub fn insert(&mut self, key: MaskKey, mask: &Mask, ox: i32, oy: i32) -> Result<Entry, InsertError> {
+    pub fn insert(
+        &mut self,
+        key: MaskKey,
+        mask: &Mask,
+        ox: i32,
+        oy: i32,
+    ) -> Result<Entry, InsertError> {
         if mask.is_empty() {
-            let e = Entry { x: 0, y: 0, w: 0, h: 0, mx: ox, my: oy, used: self.frame, shelf: NO_SHELF };
+            let e = Entry {
+                x: 0,
+                y: 0,
+                w: 0,
+                h: 0,
+                mx: ox,
+                my: oy,
+                used: self.frame,
+                shelf: NO_SHELF,
+            };
             self.entries.insert(key, e);
             return Ok(e);
         }
@@ -142,6 +204,16 @@ impl Atlas {
             match self.alloc(w, h) {
                 Some(p) => break p,
                 None => {
+                    // A shelf of a mask no frame has asked for lately is reused before the
+                    // atlas grows: moving shapes (a new mask every frame) would otherwise grow
+                    // it to its maximum, 16 MB of texture.
+                    if let Some(i) = self.evict_stale_shelf_for(w, h) {
+                        // place it there even when the shelf is taller than `alloc` would pick
+                        let s = &mut self.shelves[i as usize];
+                        let p = (i, 0, s.y);
+                        s.x = w;
+                        break p;
+                    }
                     if self.size < MAX_SIZE {
                         self.grow();
                     } else if !self.evict_one_shelf() {
@@ -151,15 +223,20 @@ impl Atlas {
             }
         };
         self.shelves[shelf as usize].used = self.frame;
-        for row in 0..h {
-            let dst = ((y + row) * self.size + x) as usize;
-            let src = (row * w) as usize;
-            self.data[dst..dst + w as usize].copy_from_slice(&mask.data[src..src + w as usize]);
-        }
-        if !self.full_dirty {
-            self.dirty.push((x, y, w, h));
-        }
-        let e = Entry { x, y, w, h, mx: ox, my: oy, used: self.frame, shelf };
+        let offset = self.upload_data.len();
+        self.upload_data
+            .extend_from_slice(&mask.data[..(w * h) as usize]);
+        self.uploads.push(Upload { x, y, w, h, offset });
+        let e = Entry {
+            x,
+            y,
+            w,
+            h,
+            mx: ox,
+            my: oy,
+            used: self.frame,
+            shelf,
+        };
         if transient {
             self.frame_entries.insert(key, e);
         } else {
@@ -170,9 +247,35 @@ impl Atlas {
 
     /// Empty the least recently used shelf that holds something and no mask of this frame
     /// uses. Its entries are forgotten. `false` when there is no such shelf.
+    /// Empty a shelf that `w` x `h` fits and that no frame used in the last [`STALE_FRAMES`]:
+    /// the lowest one that is tall enough (the least recently used of those). `None` when there
+    /// is none.
+    fn evict_stale_shelf_for(&mut self, w: u32, h: u32) -> Option<u32> {
+        let frame = self.frame;
+        if w > self.size {
+            return None;
+        }
+        let i = self
+            .shelves
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.used + STALE_FRAMES <= frame && s.h >= h)
+            .min_by_key(|(_, s)| (s.h, s.used))
+            .map(|(i, _)| i as u32)?;
+        self.entries.retain(|_, e| e.shelf != i);
+        self.shelves[i as usize].x = 0;
+        Some(i)
+    }
+
     fn evict_one_shelf(&mut self) -> bool {
         let frame = self.frame;
-        let victim = self.shelves.iter().enumerate().filter(|(_, s)| s.x > 0 && s.used < frame).min_by_key(|(_, s)| s.used).map(|(i, _)| i as u32);
+        let victim = self
+            .shelves
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.x > 0 && s.used < frame)
+            .min_by_key(|(_, s)| s.used)
+            .map(|(i, _)| i as u32);
         let Some(i) = victim else { return false };
         self.entries.retain(|_, e| e.shelf != i);
         let s = &mut self.shelves[i as usize];
@@ -185,7 +288,11 @@ impl Atlas {
         // best shelf: the shortest one that fits the height and has room
         let mut best: Option<usize> = None;
         for (i, s) in self.shelves.iter().enumerate() {
-            if s.h >= h && s.h <= h + h / 2 + 2 && s.x + w <= self.size && best.is_none_or(|b| s.h < self.shelves[b].h) {
+            if s.h >= h
+                && s.h <= h + h / 2 + 2
+                && s.x + w <= self.size
+                && best.is_none_or(|b| s.h < self.shelves[b].h)
+            {
                 best = Some(i);
             }
         }
@@ -200,25 +307,22 @@ impl Atlas {
         if w <= self.size && self.next_y + h <= self.size {
             let y = self.next_y;
             let index = self.shelves.len() as u32;
-            self.shelves.push(Shelf { y, h, x: w, used: self.frame });
+            self.shelves.push(Shelf {
+                y,
+                h,
+                x: w,
+                used: self.frame,
+            });
             self.next_y += h;
             return Some((index, 0, y));
         }
         None
     }
 
+    /// Double the size. The masks keep their places: the backend copies its texture into the
+    /// larger one (see [`Atlas::cleared`]).
     fn grow(&mut self) {
-        let new = (self.size * 2).min(MAX_SIZE);
-        let mut data = vec![0u8; (new * new) as usize];
-        for row in 0..self.size {
-            let s = (row * self.size) as usize;
-            let d = (row * new) as usize;
-            data[d..d + self.size as usize].copy_from_slice(&self.data[s..s + self.size as usize]);
-        }
-        self.data = data;
-        self.size = new;
-        self.full_dirty = true;
-        self.dirty.clear();
+        self.size = (self.size * 2).min(MAX_SIZE);
     }
 
     /// Forget every mask (the atlas keeps its size).
@@ -228,15 +332,20 @@ impl Atlas {
         self.frame_area = 0;
         self.shelves.clear();
         self.next_y = 0;
-        self.data.iter_mut().for_each(|b| *b = 0);
-        self.full_dirty = true;
-        self.dirty.clear();
+        self.uploads.clear();
+        self.upload_data.clear();
+        self.cleared = true;
     }
 
-    pub fn take_dirty(&mut self) -> (bool, Vec<(u32, u32, u32, u32)>) {
-        let full = std::mem::take(&mut self.full_dirty);
-        let d = std::mem::take(&mut self.dirty);
-        (full, d)
+    /// The masks were written into the texture: forget their pixels. A large buffer (a frame
+    /// that placed many masks) is given back.
+    pub fn uploaded(&mut self) {
+        self.uploads.clear();
+        self.upload_data.clear();
+        self.cleared = false;
+        if self.upload_data.capacity() > 1 << 20 {
+            self.upload_data = Vec::new();
+        }
     }
 }
 
@@ -245,7 +354,22 @@ mod tests {
     use super::*;
 
     fn mask(w: u32, h: u32, v: u8) -> Mask {
-        Mask { x: 0, y: 0, w, h, data: vec![v; (w * h) as usize] }
+        Mask {
+            x: 0,
+            y: 0,
+            w,
+            h,
+            data: vec![v; (w * h) as usize],
+        }
+    }
+
+    /// The pixel at `(x, y)` among the masks waiting for upload.
+    fn pending(a: &Atlas, x: u32, y: u32) -> Option<u8> {
+        a.uploads
+            .iter()
+            .rev()
+            .find(|u| x >= u.x && y >= u.y && x < u.x + u.w && y < u.y + u.h)
+            .map(|u| a.upload_data[u.offset + ((y - u.y) * u.w + (x - u.x)) as usize])
     }
 
     #[test]
@@ -256,8 +380,8 @@ mod tests {
         let e1 = a.insert(k1, &mask(10, 12, 100), -1, -9).ok().unwrap();
         let e2 = a.insert(k2, &mask(10, 12, 200), 0, 0).ok().unwrap();
         assert!(e1.x + e1.w <= e2.x || e2.x + e2.w <= e1.x || e1.y != e2.y);
-        assert_eq!(a.data[(e1.y * a.size + e1.x) as usize], 100);
-        assert_eq!(a.data[(e2.y * a.size + e2.x) as usize], 200);
+        assert_eq!(pending(&a, e1.x, e1.y), Some(100));
+        assert_eq!(pending(&a, e2.x + 9, e2.y + 11), Some(200));
         assert_eq!(a.get(&k1).unwrap().mx, -1);
         assert_eq!(a.len(), 2);
     }
@@ -278,20 +402,37 @@ mod tests {
         }
         assert!(full);
         assert_eq!(a.size, MAX_SIZE);
-        assert!(n >= 12, "a 4096 atlas holds at least 16 masks of 1000x1000 ({n})");
+        assert!(
+            n >= 12,
+            "a 4096 atlas holds at least 16 masks of 1000x1000 ({n})"
+        );
         a.clear();
-        assert!(a.insert(MaskKey::glyph(999, 0, 0, 0), &mask(1000, 1000, 1), 0, 0).is_ok());
+        assert!(
+            a.insert(MaskKey::glyph(999, 0, 0, 0), &mask(1000, 1000, 1), 0, 0)
+                .is_ok()
+        );
     }
 
     /// A mask wider than the atlas makes it grow; the shelves never reach past its edge.
     #[test]
     fn a_mask_wider_than_the_atlas_grows_it() {
         let mut a = Atlas::new();
-        let wide = a.insert(MaskKey::glyph(1, 0, 0, 0), &mask(MIN_SIZE + 500, 20, 7), 0, 0).ok().unwrap();
+        let wide = a
+            .insert(
+                MaskKey::glyph(1, 0, 0, 0),
+                &mask(MIN_SIZE + 500, 20, 7),
+                0,
+                0,
+            )
+            .ok()
+            .unwrap();
         assert!(a.size > MIN_SIZE);
         assert!(wide.x + wide.w <= a.size);
         for n in 2..40u64 {
-            let e = a.insert(MaskKey::glyph(n, 0, 0, 0), &mask(323, 20, 1), 0, 0).ok().unwrap();
+            let e = a
+                .insert(MaskKey::glyph(n, 0, 0, 0), &mask(323, 20, 1), 0, 0)
+                .ok()
+                .unwrap();
             assert!(e.x + e.w <= a.size, "mask {n} at x {} of {}", e.x, a.size);
         }
         for s in &a.shelves {
@@ -307,6 +448,10 @@ mod tests {
         let mut keys = Vec::new();
         for n in 0..16u64 {
             a.begin_frame();
+            // every earlier mask is still drawn (nothing is stale, so the atlas grows)
+            for k in &keys {
+                assert!(a.get(k).is_some());
+            }
             let key = MaskKey::glyph(n, 0, 0, 0);
             a.insert(key, &mask(1000, 1000, 1), 0, 0).ok().unwrap();
             keys.push(key);
@@ -321,8 +466,14 @@ mod tests {
         let (mut a, keys) = full_atlas();
         let before = a.len();
         // the oldest shelf is the one least recently used
-        let oldest = (0..a.shelves.len()).filter(|i| a.shelves[*i].x > 0).min_by_key(|i| a.shelves[*i].used).unwrap() as u32;
-        let (on_oldest, others): (Vec<MaskKey>, Vec<MaskKey>) = keys.iter().copied().partition(|k| a.entries[k].shelf == oldest);
+        let oldest = (0..a.shelves.len())
+            .filter(|i| a.shelves[*i].x > 0)
+            .min_by_key(|i| a.shelves[*i].used)
+            .unwrap() as u32;
+        let (on_oldest, others): (Vec<MaskKey>, Vec<MaskKey>) = keys
+            .iter()
+            .copied()
+            .partition(|k| a.entries[k].shelf == oldest);
         assert!(!on_oldest.is_empty() && !others.is_empty());
         a.begin_frame();
         // every shelf but the oldest is in use in this frame
@@ -330,7 +481,10 @@ mod tests {
             assert!(a.get(k).is_some());
         }
         let new_key = MaskKey::glyph(999, 0, 0, 0);
-        assert!(a.insert(new_key, &mask(1000, 1000, 2), 0, 0).is_ok(), "room made by evicting");
+        assert!(
+            a.insert(new_key, &mask(1000, 1000, 2), 0, 0).is_ok(),
+            "room made by evicting"
+        );
         for k in &on_oldest {
             assert!(a.get(k).is_none(), "the oldest shelf was emptied");
         }
@@ -339,7 +493,11 @@ mod tests {
         }
         assert_eq!(a.len(), before - on_oldest.len() + 1);
         let e = a.get(&new_key).unwrap();
-        assert_eq!(a.data[(e.y * a.size + e.x) as usize], 2, "the new mask's pixels are in place");
+        assert_eq!(
+            pending(&a, e.x, e.y),
+            Some(2),
+            "the new mask's pixels are in place"
+        );
     }
 
     #[test]
@@ -349,7 +507,11 @@ mod tests {
         for k in &keys {
             assert!(a.get(k).is_some(), "every mask is used this frame");
         }
-        assert!(a.insert(MaskKey::glyph(999, 0, 0, 0), &mask(1000, 1000, 2), 0, 0).is_err(), "nothing may be evicted");
+        assert!(
+            a.insert(MaskKey::glyph(999, 0, 0, 0), &mask(1000, 1000, 2), 0, 0)
+                .is_err(),
+            "nothing may be evicted"
+        );
         assert_eq!(a.len(), keys.len());
     }
 
@@ -359,24 +521,66 @@ mod tests {
         a.begin_frame();
         // a 1024 x 1024 atlas: a quarter is 262144 pixels, three 300 x 300 masks pass it
         for n in 0..6u64 {
-            a.insert(MaskKey::glyph(n, 0, 0, 0), &mask(300, 300, 1), 0, 0).ok().unwrap();
+            a.insert(MaskKey::glyph(n, 0, 0, 0), &mask(300, 300, 1), 0, 0)
+                .ok()
+                .unwrap();
         }
         assert_eq!(a.len(), 3, "the first three are kept");
-        assert!(a.get(&MaskKey::glyph(5, 0, 0, 0)).is_some(), "this frame finds its transient masks");
+        assert!(
+            a.get(&MaskKey::glyph(5, 0, 0, 0)).is_some(),
+            "this frame finds its transient masks"
+        );
         a.begin_frame();
-        assert!(a.get(&MaskKey::glyph(5, 0, 0, 0)).is_none(), "they are gone the next frame");
-        assert!(a.get(&MaskKey::glyph(0, 0, 0, 0)).is_some(), "kept masks stay");
+        assert!(
+            a.get(&MaskKey::glyph(5, 0, 0, 0)).is_none(),
+            "they are gone the next frame"
+        );
+        assert!(
+            a.get(&MaskKey::glyph(0, 0, 0, 0)).is_some(),
+            "kept masks stay"
+        );
     }
 
     #[test]
-    fn dirty_rectangles_are_reported_once() {
+    fn stale_shelves_are_reused_before_the_atlas_grows() {
         let mut a = Atlas::new();
-        let (full, _) = a.take_dirty();
-        assert!(full, "a new atlas needs a full upload");
-        a.insert(MaskKey::glyph(1, 1, 1, 1), &mask(4, 4, 9), 0, 0).ok().unwrap();
-        let (full, d) = a.take_dirty();
-        assert!(!full);
-        assert_eq!(d.len(), 1);
-        assert!(a.take_dirty().1.is_empty());
+        // a moving shape: a new 300 x 100 mask every frame, never asked for again
+        for n in 0..200u64 {
+            a.begin_frame();
+            a.insert(MaskKey::glyph(n, 0, 0, 0), &mask(300, 100, 1), 0, 0)
+                .ok()
+                .unwrap();
+        }
+        assert_eq!(
+            a.size, MIN_SIZE,
+            "the atlas did not grow for masks nobody uses"
+        );
+        // masks in use keep it growing as before
+        a.begin_frame();
+        for n in 1000..1040u64 {
+            a.insert(MaskKey::glyph(n, 0, 0, 0), &mask(300, 100, 1), 0, 0)
+                .ok()
+                .unwrap();
+        }
+        assert!(a.size > MIN_SIZE);
+    }
+
+    #[test]
+    fn placed_masks_are_uploaded_once_and_not_kept() {
+        let mut a = Atlas::new();
+        assert!(a.cleared, "a new atlas has no pixels to keep");
+        a.insert(MaskKey::glyph(1, 1, 1, 1), &mask(4, 4, 9), 0, 0)
+            .ok()
+            .unwrap();
+        assert_eq!(a.uploads.len(), 1);
+        assert_eq!(a.upload_data, vec![9; 16]);
+        a.uploaded();
+        assert!(a.uploads.is_empty() && a.upload_data.is_empty() && !a.cleared);
+        assert!(
+            a.get(&MaskKey::glyph(1, 1, 1, 1)).is_some(),
+            "the entry stays: its pixels are in the texture"
+        );
+        a.clear();
+        assert!(a.cleared);
     }
 }

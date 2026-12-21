@@ -2,8 +2,8 @@
 //! sum of eight parameters (so automating all eight is a realistic dense
 //! automation load). It counts its own `process` calls.
 
-use ferritron::prelude::*;
 use ferritron::MidiKind;
+use ferritron::prelude::*;
 use std::cell::Cell;
 
 thread_local! {
@@ -43,19 +43,45 @@ impl Process for Fx {
     fn process(&mut self, ctx: &mut Context) {
         PROCESS_CALLS.with(|c| c.set(c.get() + 1));
         if EMIT.with(Cell::get) {
-            ctx.midi_out(3, 0, MidiKind::NoteOn { key: 60, velocity: 0.5 });
+            ctx.midi_out(
+                3,
+                0,
+                MidiKind::NoteOn {
+                    key: 60,
+                    velocity: 0.5,
+                },
+            );
             ctx.set_param(&ctx.params().p7, 6.0);
         }
         if TRACK.with(Cell::get) {
             let p = &ctx.params();
             let mut mask = 0;
-            for (i, c) in [ctx.changed(&p.p0), ctx.changed(&p.p1), ctx.changed(&p.p2), ctx.changed(&p.p3), ctx.changed(&p.p4), ctx.changed(&p.p5), ctx.changed(&p.p6), ctx.changed(&p.p7)].into_iter().enumerate() {
+            for (i, c) in [
+                ctx.changed(&p.p0),
+                ctx.changed(&p.p1),
+                ctx.changed(&p.p2),
+                ctx.changed(&p.p3),
+                ctx.changed(&p.p4),
+                ctx.changed(&p.p5),
+                ctx.changed(&p.p6),
+                ctx.changed(&p.p7),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 mask |= (c as u32) << i;
             }
             CHANGED_MASK.with(|m| m.set(mask));
         }
         let p = &ctx.params();
-        let db = p.p0.value() + p.p1.value() + p.p2.value() + p.p3.value() + p.p4.value() + p.p5.value() + p.p6.value() + p.p7.value();
+        let db = p.p0.value()
+            + p.p1.value()
+            + p.p2.value()
+            + p.p3.value()
+            + p.p4.value()
+            + p.p5.value()
+            + p.p6.value()
+            + p.p7.value();
         let gain = db_to_gain(db);
         ctx.io().for_each_sample(|s| *s *= gain);
     }
@@ -81,7 +107,11 @@ mod tests {
             }
             h.process(&mut [&mut l, &mut r]);
         }
-        assert_eq!(h.audio_allocations(), before, "framework allocated in process");
+        assert_eq!(
+            h.audio_allocations(),
+            before,
+            "framework allocated in process"
+        );
         h.assert_no_alloc();
     }
 
@@ -99,7 +129,10 @@ mod tests {
         h.automate(511, "p0", 6.0);
         assert!(h.process(&mut [&mut l, &mut r]));
         let calls = process_calls() - before;
-        assert!(calls <= 16, "{calls} process calls for one block (limit ceil(512/32) = 16)");
+        assert!(
+            calls <= 16,
+            "{calls} process calls for one block (limit ceil(512/32) = 16)"
+        );
         assert_eq!(h.param("p0"), 6.0, "the last value must stick");
         assert_eq!(h.param("p1"), -3.0);
     }
@@ -131,7 +164,10 @@ mod tests {
         assert!(matches!(midi[0].2, MidiKind::NoteOn { key: 60, .. }));
         let edits = h.param_edits();
         assert_eq!(edits.len(), 1);
-        assert!((edits[0].1 - 0.75).abs() < 1e-9, "6 dB of -12..12 is 0.75 normalized: {edits:?}");
+        assert!(
+            (edits[0].1 - 0.75).abs() < 1e-9,
+            "6 dB of -12..12 is 0.75 normalized: {edits:?}"
+        );
         assert_eq!(h.param("p7"), 6.0);
         // Nothing the next block when the plugin stays quiet.
         assert!(h.process(&mut [&mut l, &mut r]));

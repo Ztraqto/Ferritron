@@ -2,7 +2,8 @@
 // ferritron_abi.h and ferritron.hpp.
 fn main() {
     println!("cargo::rerun-if-env-changed=FERRITRON_SKIP_NATIVE");
-    let include = std::env::var("DEP_FERRITRON_ABI_INCLUDE").expect("ferritron-core publishes its include directory");
+    let include = std::env::var("DEP_FERRITRON_ABI_INCLUDE")
+        .expect("ferritron-core publishes its include directory");
     // `cargo check` for another OS (e.g. macOS from Windows) has no C/C++
     // toolchain for it: skip the native part, the Rust code is still checked.
     if std::env::var_os("FERRITRON_SKIP_NATIVE").is_some() {

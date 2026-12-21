@@ -49,9 +49,15 @@ impl Room {
             [p(w, 0., 0.), p(w, d, 0.), p(w, d, h), p(w, 0., h)],     // x = w (-x)
         ];
         // The quads above are listed clockwise seen from inside: reversed here.
-        let triangles: Vec<_> = quads.iter().flat_map(|[a, b, c, e]| [[*a, *c, *b], [*a, *e, *c]]).collect();
+        let triangles: Vec<_> = quads
+            .iter()
+            .flat_map(|[a, b, c, e]| [[*a, *c, *b], [*a, *e, *c]])
+            .collect();
         let absorption = vec![absorption; triangles.len()];
-        Room { triangles, absorption }
+        Room {
+            triangles,
+            absorption,
+        }
     }
 
     /// Adds a box (furniture, a pillar) from `min` to `max`, its faces
@@ -67,7 +73,10 @@ impl Room {
 
     /// Unit normals, facing the side the vertices wind counter-clockwise on.
     fn normals(&self) -> Vec<[f32; 3]> {
-        self.triangles.iter().map(|[a, b, c]| normalize(cross(sub(*b, *a), sub(*c, *a)))).collect()
+        self.triangles
+            .iter()
+            .map(|[a, b, c]| normalize(cross(sub(*b, *a), sub(*c, *a))))
+            .collect()
     }
 }
 
@@ -137,7 +146,11 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 fn normalize(a: [f32; 3]) -> [f32; 3] {
     scale(a, 1.0 / dot(a, a).sqrt().max(1e-30))
@@ -163,10 +176,17 @@ fn diffuse(n: [f32; 3], rng: &mut u32) -> [f32; 3] {
     let (u1, u2) = (random(rng), random(rng));
     let r = u1.sqrt();
     let phi = 6.283_185_5 * u2;
-    let helper = if n[0].abs() > 0.5 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+    let helper = if n[0].abs() > 0.5 {
+        [0.0, 1.0, 0.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
     let t = normalize(cross(helper, n));
     let b = cross(n, t);
-    add(add(scale(t, r * phi.cos()), scale(b, r * phi.sin())), scale(n, (1.0 - u1).max(0.0).sqrt()))
+    add(
+        add(scale(t, r * phi.cos()), scale(b, r * phi.sin())),
+        scale(n, (1.0 - u1).max(0.0).sqrt()),
+    )
 }
 
 // ---------------------------------------------------------------- CPU
@@ -194,7 +214,12 @@ pub fn energy_response_cpu(room: &Room, trace: &Trace) -> Vec<f32> {
                 let q = cross(s, e1);
                 let v = dot(dir, q) / det;
                 let t = dot(e2, q) / det;
-                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 1e-4 && best.is_none_or(|(bt, _)| t < bt) {
+                if u >= 0.0
+                    && v >= 0.0
+                    && u + v <= 1.0
+                    && t > 1e-4
+                    && best.is_none_or(|(bt, _)| t < bt)
+                {
                     best = Some((t, k));
                 }
             }
@@ -207,7 +232,11 @@ pub fn energy_response_cpu(room: &Room, trace: &Trace) -> Vec<f32> {
                 break;
             }
             let n = normals[wall];
-            dir = if random(&mut rng) < trace.scattering { diffuse(n, &mut rng) } else { sub(dir, scale(n, 2.0 * dot(dir, n))) };
+            dir = if random(&mut rng) < trace.scattering {
+                diffuse(n, &mut rng)
+            } else {
+                sub(dir, scale(n, 2.0 * dot(dir, n)))
+            };
             pos = add(pos, scale(n, 1e-4));
         }
     }
@@ -216,7 +245,15 @@ pub fn energy_response_cpu(room: &Room, trace: &Trace) -> Vec<f32> {
 
 /// The ray's energy, if the segment from `pos` along `dir` for `t` passes
 /// through the listener.
-fn record(histogram: &mut [u32], trace: &Trace, pos: [f32; 3], dir: [f32; 3], t: f32, travelled: f32, energy: f32) {
+fn record(
+    histogram: &mut [u32],
+    trace: &Trace,
+    pos: [f32; 3],
+    dir: [f32; 3],
+    t: f32,
+    travelled: f32,
+    energy: f32,
+) {
     let rel = sub(trace.listener, pos);
     let along = dot(rel, dir);
     if along < 0.0 || along > t {
@@ -324,7 +361,11 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
 /// none (no RT cores, or no `EXPERIMENTAL_RAY_QUERY` in wgpu).
 pub fn energy_response_gpu(room: &Room, trace: &Trace) -> Result<Vec<f32>, String> {
     let ctx: Arc<_> = context()?;
-    if !ctx.device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {
+    if !ctx
+        .device
+        .features()
+        .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
+    {
         return Err("the GPU has no ray queries".into());
     }
     let device = &ctx.device;
@@ -332,8 +373,16 @@ pub fn energy_response_gpu(room: &Room, trace: &Trace) -> Result<Vec<f32>, Strin
     let vertices: Vec<f32> = room.triangles.iter().flatten().flatten().copied().collect();
     let indices: Vec<u32> = (0..room.triangles.len() as u32 * 3).collect();
     let usage = wgpu::BufferUsages::BLAS_INPUT;
-    let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("room vertices"), contents: &crate::f32_bytes(&vertices), usage });
-    let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("room indices"), contents: &crate::u32_bytes(&indices), usage });
+    let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("room vertices"),
+        contents: &crate::f32_bytes(&vertices),
+        usage,
+    });
+    let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("room indices"),
+        contents: &crate::u32_bytes(&indices),
+        usage,
+    });
     let size = wgpu::BlasTriangleGeometrySizeDescriptor {
         vertex_format: wgpu::VertexFormat::Float32x3,
         vertex_count: (room.triangles.len() * 3) as u32,
@@ -342,8 +391,14 @@ pub fn energy_response_gpu(room: &Room, trace: &Trace) -> Result<Vec<f32>, Strin
         flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE,
     };
     let blas = device.create_blas(
-        &wgpu::CreateBlasDescriptor { label: Some("room"), flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE, update_mode: wgpu::AccelerationStructureUpdateMode::Build },
-        wgpu::BlasGeometrySizeDescriptors::Triangles { descriptors: vec![size.clone()] },
+        &wgpu::CreateBlasDescriptor {
+            label: Some("room"),
+            flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
+            update_mode: wgpu::AccelerationStructureUpdateMode::Build,
+        },
+        wgpu::BlasGeometrySizeDescriptors::Triangles {
+            descriptors: vec![size.clone()],
+        },
     );
     let mut tlas = device.create_tlas(&wgpu::CreateTlasDescriptor {
         label: Some("room"),
@@ -351,29 +406,66 @@ pub fn energy_response_gpu(room: &Room, trace: &Trace) -> Result<Vec<f32>, Strin
         flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
         update_mode: wgpu::AccelerationStructureUpdateMode::Build,
     });
-    tlas[0] = Some(wgpu::TlasInstance::new(&blas, [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0], 0, 0xff));
+    tlas[0] = Some(wgpu::TlasInstance::new(
+        &blas,
+        [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        0,
+        0xff,
+    ));
 
-    let walls: Vec<f32> = room.normals().iter().zip(&room.absorption).flat_map(|(n, &a)| [n[0], n[1], n[2], a]).collect();
-    let walls = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("room walls"), contents: &crate::f32_bytes(&walls), usage: wgpu::BufferUsages::STORAGE });
+    let walls: Vec<f32> = room
+        .normals()
+        .iter()
+        .zip(&room.absorption)
+        .flat_map(|(n, &a)| [n[0], n[1], n[2], a])
+        .collect();
+    let walls = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("room walls"),
+        contents: &crate::f32_bytes(&walls),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
     let histogram = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("room energy"),
         size: (trace.length.max(1) * 4) as u64,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    ctx.queue.write_buffer(&histogram, 0, &vec![0u8; trace.length.max(1) * 4]);
+    ctx.queue
+        .write_buffer(&histogram, 0, &vec![0u8; trace.length.max(1) * 4]);
     let staging = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("room energy staging"),
         size: (trace.length.max(1) * 4) as u64,
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    let mut params = crate::f32_bytes(&[trace.source[0], trace.source[1], trace.source[2], trace.listener_radius, trace.listener[0], trace.listener[1], trace.listener[2], trace.sample_rate]);
-    params.extend(crate::u32_bytes(&[trace.rays, trace.bounces, trace.length as u32]));
+    let mut params = crate::f32_bytes(&[
+        trace.source[0],
+        trace.source[1],
+        trace.source[2],
+        trace.listener_radius,
+        trace.listener[0],
+        trace.listener[1],
+        trace.listener[2],
+        trace.sample_rate,
+    ]);
+    params.extend(crate::u32_bytes(&[
+        trace.rays,
+        trace.bounces,
+        trace.length as u32,
+    ]));
     params.extend(crate::f32_bytes(&[trace.scattering]));
-    let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("room params"), contents: &params, usage: wgpu::BufferUsages::UNIFORM });
+    let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("room params"),
+        contents: &params,
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
 
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("ferritron-room"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("ferritron-room"),
+        source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+    });
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("ferritron-room"),
         layout: None,
@@ -387,7 +479,10 @@ pub fn energy_response_gpu(room: &Room, trace: &Trace) -> Result<Vec<f32>, Strin
         layout: &pipeline.get_bind_group_layout(0),
         entries: &[
             entry(0, &params),
-            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::AccelerationStructure(&tlas) },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::AccelerationStructure(&tlas),
+            },
             entry(2, &walls),
             entry(3, &histogram),
         ],
@@ -403,7 +498,10 @@ pub fn energy_response_gpu(room: &Room, trace: &Trace) -> Result<Vec<f32>, Strin
         transform_buffer: None,
         transform_buffer_offset: None,
     };
-    let build = wgpu::BlasBuildEntry { blas: &blas, geometry: wgpu::BlasGeometries::TriangleGeometries(vec![geometry]) };
+    let build = wgpu::BlasBuildEntry {
+        blas: &blas,
+        geometry: wgpu::BlasGeometries::TriangleGeometries(vec![geometry]),
+    };
     encoder.build_acceleration_structures(std::iter::once(&build), std::iter::once(&tlas));
     {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
@@ -414,9 +512,19 @@ pub fn energy_response_gpu(room: &Room, trace: &Trace) -> Result<Vec<f32>, Strin
     encoder.copy_buffer_to_buffer(&histogram, 0, &staging, 0, (trace.length.max(1) * 4) as u64);
     ctx.queue.submit([encoder.finish()]);
     staging.map_async(wgpu::MapMode::Read, .., |_| {});
-    device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
-    let view = staging.get_mapped_range(..).map_err(|e| format!("cannot read the result: {e:?}"))?;
-    let energy = view.as_chunks::<4>().0.iter().take(trace.length).map(|b| u32::from_le_bytes(*b) as f32 / SCALE).collect();
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|e| e.to_string())?;
+    let view = staging
+        .get_mapped_range(..)
+        .map_err(|e| format!("cannot read the result: {e:?}"))?;
+    let energy = view
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .take(trace.length)
+        .map(|b| u32::from_le_bytes(*b) as f32 / SCALE)
+        .collect();
     drop(view);
     staging.unmap();
     Ok(energy)
@@ -450,7 +558,9 @@ mod tests {
         }
         let db = |i: usize| 10.0 * (tail[i] / tail[0]).log10();
         let a = (0..energy.len()).find(|&i| db(i) <= -5.0).unwrap_or(0);
-        let b = (0..energy.len()).find(|&i| db(i) <= -25.0).unwrap_or(energy.len() - 1);
+        let b = (0..energy.len())
+            .find(|&i| db(i) <= -25.0)
+            .unwrap_or(energy.len() - 1);
         (b - a) as f32 / sample_rate * 3.0
     }
 
@@ -469,13 +579,26 @@ mod tests {
         for _ in 0..100 {
             let x = 1.0 + random(&mut rng) * 17.0;
             let y = 1.0 + random(&mut rng) * 12.0;
-            let size = [0.3 + random(&mut rng), 0.3 + random(&mut rng), 0.5 + random(&mut rng) * 1.5];
+            let size = [
+                0.3 + random(&mut rng),
+                0.3 + random(&mut rng),
+                0.5 + random(&mut rng) * 1.5,
+            ];
             if (x - 5.0).abs() < 2.5 && (y - 7.0).abs() < 2.5 {
                 continue; // keep the source and the listener in the open
             }
             room.add_box([x, y, 0.0], [x + size[0], y + size[1], size[2]], 0.3);
         }
-        let trace = Trace { source: [4.0, 7.0, 1.5], listener: [6.0, 7.0, 1.5], listener_radius: 0.4, rays: 10_000, bounces: 60, scattering: 0.4, sample_rate: 48_000.0, length: 48_000 };
+        let trace = Trace {
+            source: [4.0, 7.0, 1.5],
+            listener: [6.0, 7.0, 1.5],
+            listener_radius: 0.4,
+            rays: 10_000,
+            bounces: 60,
+            scattering: 0.4,
+            sample_rate: 48_000.0,
+            length: 48_000,
+        };
         if energy_response_gpu(&room, &trace).is_err() {
             return eprintln!("skipping: no ray queries");
         }
@@ -486,10 +609,18 @@ mod tests {
         let cpu = energy_response_cpu(&room, &trace);
         let cpu_time = started.elapsed();
         let (g, c) = (t60(&gpu, trace.sample_rate), t60(&cpu, trace.sample_rate));
-        eprintln!("room: furnished, {} triangles, {} rays x {} bounces: GPU (ray queries) {gpu_time:?}, CPU {cpu_time:?}; T60 GPU {g:.2} s, CPU {c:.2} s", room.triangles.len(), trace.rays, trace.bounces);
+        eprintln!(
+            "room: furnished, {} triangles, {} rays x {} bounces: GPU (ray queries) {gpu_time:?}, CPU {cpu_time:?}; T60 GPU {g:.2} s, CPU {c:.2} s",
+            room.triangles.len(),
+            trace.rays,
+            trace.bounces
+        );
         assert_eq!(first_arrival(&gpu), first_arrival(&cpu));
         assert!((g / c - 1.0).abs() < 0.15, "T60 GPU {g}, CPU {c}");
-        assert!(gpu_time < cpu_time, "ray queries must beat testing every triangle ({gpu_time:?} vs {cpu_time:?})");
+        assert!(
+            gpu_time < cpu_time,
+            "ray queries must beat testing every triangle ({gpu_time:?} vs {cpu_time:?})"
+        );
     }
 
     #[test]
@@ -502,11 +633,18 @@ mod tests {
         // Direct sound: 3 m away.
         let direct = (3.0 / SPEED_OF_SOUND * trace.sample_rate) as usize;
         let first = first_arrival(&cpu);
-        assert!(first.abs_diff(direct) <= 50, "direct sound at {first}, expected about {direct}");
+        assert!(
+            first.abs_diff(direct) <= 50,
+            "direct sound at {first}, expected about {direct}"
+        );
         // Sabine: T60 = 0.161 V / (S a).
-        let sabine = 0.161 * (10.0 * 8.0 * 4.0) / (2.0 * (10.0 * 8.0 + 10.0 * 4.0 + 8.0 * 4.0) * 0.15);
+        let sabine =
+            0.161 * (10.0 * 8.0 * 4.0) / (2.0 * (10.0 * 8.0 + 10.0 * 4.0 + 8.0 * 4.0) * 0.15);
         let measured = t60(&cpu, trace.sample_rate);
-        assert!((measured / sabine - 1.0).abs() < 0.35, "CPU T60 {measured} s, Sabine {sabine} s");
+        assert!(
+            (measured / sabine - 1.0).abs() < 0.35,
+            "CPU T60 {measured} s, Sabine {sabine} s"
+        );
 
         let started = std::time::Instant::now();
         let gpu = match energy_response_gpu(&room, &trace) {
@@ -514,12 +652,20 @@ mod tests {
             Err(e) => return eprintln!("skipping the GPU: {e}"),
         };
         let gpu_time = started.elapsed();
-        eprintln!("room: {} rays x {} bounces: GPU (ray queries) {gpu_time:?}, CPU {cpu_time:?}; T60 GPU {:.2} s, CPU {measured:.2} s, Sabine {sabine:.2} s", trace.rays, trace.bounces, t60(&gpu, trace.sample_rate));
+        eprintln!(
+            "room: {} rays x {} bounces: GPU (ray queries) {gpu_time:?}, CPU {cpu_time:?}; T60 GPU {:.2} s, CPU {measured:.2} s, Sabine {sabine:.2} s",
+            trace.rays,
+            trace.bounces,
+            t60(&gpu, trace.sample_rate)
+        );
         assert_eq!(first_arrival(&gpu), first, "the same direct sound");
         let (g, c) = (gpu.iter().sum::<f32>(), cpu.iter().sum::<f32>());
         assert!((g / c - 1.0).abs() < 0.1, "total energy GPU {g}, CPU {c}");
         let gpu_t60 = t60(&gpu, trace.sample_rate);
-        assert!((gpu_t60 / measured - 1.0).abs() < 0.1, "T60 GPU {gpu_t60}, CPU {measured}");
+        assert!(
+            (gpu_t60 / measured - 1.0).abs() < 0.1,
+            "T60 GPU {gpu_t60}, CPU {measured}"
+        );
 
         let ir = impulse_response(&gpu, 64, 1);
         assert_eq!(ir.len(), trace.length);

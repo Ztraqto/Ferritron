@@ -34,12 +34,21 @@ fn overview(me: &InstanceHandle) -> Value {
 
 /// Messages from the editor (`ferritron.send`), on the UI thread.
 fn on_message(text: &str, me: &InstanceHandle) {
-    let Ok(message) = serde_json::from_str::<Value>(text) else { return };
+    let Ok(message) = serde_json::from_str::<Value>(text) else {
+        return;
+    };
     match message["kind"].as_str() {
-        Some("note") => me.store().set("note", message["text"].as_str().unwrap_or_default()),
+        Some("note") => me
+            .store()
+            .set("note", message["text"].as_str().unwrap_or_default()),
         Some("level") => {
-            let (Some(id), Some(db)) = (message["id"].as_str(), message["db"].as_f64()) else { return };
-            if let Some(target) = instances::<Instances>().into_iter().find(|i| i.id().to_string() == id) {
+            let (Some(id), Some(db)) = (message["id"].as_str(), message["db"].as_f64()) else {
+                return;
+            };
+            if let Some(target) = instances::<Instances>()
+                .into_iter()
+                .find(|i| i.id().to_string() == id)
+            {
                 target.edit("level", db);
             }
         }
@@ -70,8 +79,16 @@ mod tests {
     fn instances_see_each_other_and_edit_each_other() {
         let mut a = Harness::<Instances>::new(48_000.0, 256);
         let mut b = Harness::<Instances>::new(48_000.0, 256);
-        a.set_track(TrackInfo { name: Some("Vocal".into()), color: Some([224, 80, 90]), index: Some(0), ..Default::default() });
-        b.set_track(TrackInfo { name: Some("Guitar".into()), ..Default::default() });
+        a.set_track(TrackInfo {
+            name: Some("Vocal".into()),
+            color: Some([224, 80, 90]),
+            index: Some(0),
+            ..Default::default()
+        });
+        b.set_track(TrackInfo {
+            name: Some("Guitar".into()),
+            ..Default::default()
+        });
 
         let reply = a.send_message(r#"{"kind":"note","text":"lead take 3"}"#);
         let overview: Value = serde_json::from_str(reply.last().unwrap()).unwrap();
@@ -96,7 +113,10 @@ mod tests {
         drop(a);
         let mut reopened = Harness::<Instances>::new(48_000.0, 256);
         assert!(reopened.load_state(&saved));
-        assert_eq!(reopened.instance().store().get_str("note").as_deref(), Some("lead take 3"));
+        assert_eq!(
+            reopened.instance().store().get_str("note").as_deref(),
+            Some("lead take 3")
+        );
         assert_eq!(reopened.instance().id(), id_a);
     }
 
@@ -124,7 +144,12 @@ mod tests {
         let wait_for = |kind: &str, id: ferritron::InstanceId| {
             let start = std::time::Instant::now();
             while start.elapsed().as_secs() < 3 {
-                if seen.lock().unwrap().iter().any(|(k, i)| k == kind && *i == id) {
+                if seen
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|(k, i)| k == kind && *i == id)
+                {
                     return;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(5));
@@ -136,10 +161,24 @@ mod tests {
         let (ia, ib) = (a.instance().id(), b.instance().id());
         wait_for("added", ia);
         wait_for("added", ib);
-        a.set_track(TrackInfo { name: Some("Bass".into()), kind: Some(ferritron::TrackKind::Bus), location: Some(ferritron::PluginLocation::PostFader), channels: Some(2), ..Default::default() });
+        a.set_track(TrackInfo {
+            name: Some("Bass".into()),
+            kind: Some(ferritron::TrackKind::Bus),
+            location: Some(ferritron::PluginLocation::PostFader),
+            channels: Some(2),
+            ..Default::default()
+        });
         wait_for("changed", ia);
         let t = a.instance().track();
-        assert_eq!((t.kind, t.location, t.channels), (Some(ferritron::TrackKind::Bus), Some(ferritron::PluginLocation::PostFader), Some(2)), "E11: what hosts tell of the mixer");
+        assert_eq!(
+            (t.kind, t.location, t.channels),
+            (
+                Some(ferritron::TrackKind::Bus),
+                Some(ferritron::PluginLocation::PostFader),
+                Some(2)
+            ),
+            "E11: what hosts tell of the mixer"
+        );
         b.set_param("level", -3.0);
         wait_for("params", ib);
 
@@ -147,13 +186,26 @@ mod tests {
         b.set_editor_open(true);
         a.set_editor_open(true);
         wait_for("opened", ia);
-        assert_eq!(ferritron::editors::<Instances>().iter().map(|h| h.id()).filter(|i| *i == ia || *i == ib).collect::<Vec<_>>(), vec![ib, ia]);
-        assert!(SingletonView::is_owner(b.instance()) || SingletonView::owner_of(b.instance().plugin_id()).is_some_and(|o| o.id() != ia));
+        assert_eq!(
+            ferritron::editors::<Instances>()
+                .iter()
+                .map(|h| h.id())
+                .filter(|i| *i == ia || *i == ib)
+                .collect::<Vec<_>>(),
+            vec![ib, ia]
+        );
+        assert!(
+            SingletonView::is_owner(b.instance())
+                || SingletonView::owner_of(b.instance().plugin_id()).is_some_and(|o| o.id() != ia)
+        );
         SingletonView::claim(a.instance());
         assert!(SingletonView::is_owner(a.instance()));
         a.set_editor_open(false);
         wait_for("closed", ia);
-        assert!(!SingletonView::is_owner(a.instance()), "a closed editor hands the view on");
+        assert!(
+            !SingletonView::is_owner(a.instance()),
+            "a closed editor hands the view on"
+        );
         b.set_editor_open(false);
 
         drop(b);
@@ -184,7 +236,10 @@ mod tests {
             a.process(&mut [&mut l, &mut r]);
             std::thread::sleep(Duration::from_millis(40));
         }
-        assert!(ferritron::testing::pump_rounds() > before + idle, "a block wakes the pump");
+        assert!(
+            ferritron::testing::pump_rounds() > before + idle,
+            "a block wakes the pump"
+        );
     }
 }
 
@@ -192,6 +247,9 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn loads_state_saved_by_1_4_0() {
-    let n = ferritron::testing::check_fixture::<Instances>(include_str!("../../../tests/fixtures/1.4.0/instances.json")).unwrap_or_else(|e| panic!("{e}"));
+    let n = ferritron::testing::check_fixture::<Instances>(include_str!(
+        "../../../tests/fixtures/1.4.0/instances.json"
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
     assert!(n > 0);
 }

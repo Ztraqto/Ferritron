@@ -54,7 +54,9 @@ pub fn list<P: PluginMeta>() -> &'static [Preset] {
 
 /// The preset of `P` whose id or name is `name` (ignoring case).
 pub fn find<P: PluginMeta>(name: &str) -> Option<&'static Preset> {
-    P::presets().iter().find(|p| p.id.eq_ignore_ascii_case(name) || p.name.eq_ignore_ascii_case(name))
+    P::presets()
+        .iter()
+        .find(|p| p.id.eq_ignore_ascii_case(name) || p.name.eq_ignore_ascii_case(name))
 }
 
 /// Loads preset `index` into `instance` (see the [module docs](self)). Returns `false` for an
@@ -72,7 +74,10 @@ pub fn load_index<P: PluginMeta>(instance: &InstanceHandle, index: usize) -> boo
 
 /// Loads the preset named `name` (id or name) into `instance`. Returns `false` if there is none.
 pub fn load<P: PluginMeta>(instance: &InstanceHandle, name: &str) -> bool {
-    match P::presets().iter().position(|p| p.id.eq_ignore_ascii_case(name) || p.name.eq_ignore_ascii_case(name)) {
+    match P::presets()
+        .iter()
+        .position(|p| p.id.eq_ignore_ascii_case(name) || p.name.eq_ignore_ascii_case(name))
+    {
         Some(index) => load_index::<P>(instance, index),
         None => false,
     }
@@ -101,26 +106,55 @@ pub fn user_dir<P: PluginMeta>() -> Option<PathBuf> {
         Some(dir) => PathBuf::from(dir),
         None => crate::i18n::data_dir()?.join("presets"),
     };
-    let id: String = P::INFO.id.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
+    let id: String = P::INFO
+        .id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "._-".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     Some(root.join(id))
 }
 
 /// A preset name as a file name: characters no file system takes become `_`.
 fn file_name(name: &str) -> String {
-    let cleaned: String = name.trim().chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
+    let cleaned: String = name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"\/:*?"<>|"#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
     let cleaned = cleaned.trim_end_matches(['.', ' ']).to_string();
-    if cleaned.is_empty() { "_".to_string() } else { cleaned }
+    if cleaned.is_empty() {
+        "_".to_string()
+    } else {
+        cleaned
+    }
 }
 
 fn user_file<P: PluginMeta>(name: &str) -> std::io::Result<PathBuf> {
-    let dir = user_dir::<P>().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no data folder"))?;
+    let dir = user_dir::<P>()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no data folder"))?;
     Ok(dir.join(format!("{}.json", file_name(name))))
 }
 
 /// The names of `P`'s user presets, sorted.
 pub fn user_list<P: PluginMeta>() -> Vec<String> {
-    let Some(dir) = user_dir::<P>() else { return Vec::new() };
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let Some(dir) = user_dir::<P>() else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
     let mut names: Vec<String> = entries
         .filter_map(|e| e.ok())
         .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
@@ -128,7 +162,12 @@ pub fn user_list<P: PluginMeta>() -> Vec<String> {
             let text = std::fs::read_to_string(e.path()).ok()?;
             let json: serde_json::Value = serde_json::from_str(&text).ok()?;
             let stem = e.path().file_stem()?.to_string_lossy().into_owned();
-            Some(json.get("name").and_then(|n| n.as_str()).map(str::to_string).unwrap_or(stem))
+            Some(
+                json.get("name")
+                    .and_then(|n| n.as_str())
+                    .map(str::to_string)
+                    .unwrap_or(stem),
+            )
         })
         .collect();
     names.sort();
@@ -160,12 +199,19 @@ pub fn save_user<P: PluginMeta>(instance: &InstanceHandle, name: &str) -> std::i
 /// start of one block, smoothers jump, the host is told).
 pub fn load_user<P: PluginMeta>(instance: &InstanceHandle, name: &str) -> std::io::Result<()> {
     let text = std::fs::read_to_string(user_file::<P>(name)?)?;
-    let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let json: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     let infos = instance.param_infos();
     let values: Vec<(usize, f64)> = json
         .get("values")
         .and_then(|v| v.as_object())
-        .map(|map| map.iter().filter_map(|(key, v)| Some((infos.iter().position(|i| i.key == key)?, v.as_f64()?))).collect())
+        .map(|map| {
+            map.iter()
+                .filter_map(|(key, v)| {
+                    Some((infos.iter().position(|i| i.key == key)?, v.as_f64()?))
+                })
+                .collect()
+        })
         .unwrap_or_default();
     instance.load_values(&values);
     Ok(())

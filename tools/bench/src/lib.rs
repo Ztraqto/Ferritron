@@ -25,7 +25,11 @@ pub struct Voices {
 impl Process for Voices {
     fn activate(&mut self, setup: &Setup) {
         self.voices = (0..VOICES)
-            .map(|v| Voice { phase: 0.0, step: (110.0 + 7.0 * v as f32) / setup.sample_rate as f32, out: vec![0.0; setup.max_block_size] })
+            .map(|v| Voice {
+                phase: 0.0,
+                step: (110.0 + 7.0 * v as f32) / setup.sample_rate as f32,
+                out: vec![0.0; setup.max_block_size],
+            })
             .collect();
     }
 
@@ -51,4 +55,3 @@ impl Process for Voices {
         }
     }
 }
-

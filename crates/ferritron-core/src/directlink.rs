@@ -38,7 +38,7 @@ const MAGIC: u32 = u32::from_le_bytes(*b"FDL1");
 
 #[repr(C)]
 struct Slot {
-    /// 0 = free, 1 = being claimed, 2 = named.
+    /// 0 = free, 1 = legacy claim, 2 = named. Other states include the owner's PID.
     claimed: AtomicU32,
     name_len: AtomicU32,
     name: [AtomicU32; NAME / 4],
@@ -95,16 +95,21 @@ impl DirectLink {
     /// first user). Call off the audio thread.
     pub fn open(namespace: &str, channel: &str) -> std::io::Result<DirectLink> {
         let key = format!("{namespace}\u{1f}{channel}");
-        let map = crate::shmem::Mapping::open(&crate::shmem::name_for("link", &key), size_of::<Region>())?;
+        let map = crate::shmem::Mapping::open(
+            &crate::shmem::name_for("link", &key),
+            size_of::<Region>(),
+        )?;
         let inner = Arc::new(Inner { map });
         let region = inner.region();
-        // A zero-filled region is a valid empty channel; mark its format.
-        if region.magic.compare_exchange(0, MAGIC, Ordering::AcqRel, Ordering::Acquire).is_ok() {
-            region.version.store(1, Ordering::Release);
-        } else if region.magic.load(Ordering::Acquire) != MAGIC || region.version.load(Ordering::Acquire) != 1 {
-            return Err(std::io::Error::other("the channel was created by an incompatible DirectLink version"));
+        if !crate::shmem::compatible(&region.magic, &region.version, MAGIC, 1) {
+            return Err(std::io::Error::other(
+                "the channel was created by an incompatible DirectLink version",
+            ));
         }
-        Ok(DirectLink { inner, channel: channel.to_string() })
+        Ok(DirectLink {
+            inner,
+            channel: channel.to_string(),
+        })
     }
 
     pub fn channel(&self) -> &str {
@@ -124,32 +129,68 @@ impl DirectLink {
             words[i / 4] |= (*b as u32) << (8 * (i % 4));
         }
         let matches = |slot: &Slot| {
-            slot.claimed.load(Ordering::Acquire) == 2
-                && slot.name_len.load(Ordering::Acquire) as usize == bytes.len()
-                && slot.name.iter().zip(words).all(|(w, v)| w.load(Ordering::Relaxed) == v)
+            slot.name_len.load(Ordering::Acquire) as usize == bytes.len()
+                && slot
+                    .name
+                    .iter()
+                    .zip(words)
+                    .all(|(w, v)| w.load(Ordering::Relaxed) == v)
         };
-        // Twice: a port may be being claimed by someone else right now.
-        for _ in 0..2 {
-            if let Some(i) = region.slots.iter().position(matches) {
+        // Never pass an unpublished name. The first free slot serializes concurrent claims.
+        let owner = std::process::id() | CLAIMING;
+        for (i, slot) in region.slots.iter().enumerate() {
+            let deadline = std::time::Instant::now() + Duration::from_secs(1);
+            loop {
+                let state = slot.claimed.load(Ordering::Acquire);
+                if state == 2 || state & WRITING != 0 {
+                    if !matches(slot) {
+                        break;
+                    }
+                    if state & WRITING != 0 && !crate::megalink::process_alive(state & PID_MASK) {
+                        recover_writer(slot, state);
+                    }
+                    return Some(Port { inner: self.inner.clone(), slot: i });
+                }
+                let abandoned = state & CLAIMING != 0 && !crate::megalink::process_alive(state & PID_MASK);
+                if state != 0 && !abandoned {
+                    if std::time::Instant::now() >= deadline {
+                        return None;
+                    }
+                    std::thread::yield_now();
+                    continue;
+                }
+                if slot.claimed.compare_exchange(state, owner, Ordering::AcqRel, Ordering::Acquire).is_err() {
+                    continue;
+                }
+                for (w, v) in slot.name.iter().zip(words) {
+                    w.store(v, Ordering::Relaxed);
+                }
+                slot.name_len.store(bytes.len() as u32, Ordering::Relaxed);
+                slot.claimed.store(2, Ordering::Release);
                 return Some(Port { inner: self.inner.clone(), slot: i });
             }
-            for (i, slot) in region.slots.iter().enumerate() {
-                if slot.claimed.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire).is_ok() {
-                    for (w, v) in slot.name.iter().zip(words) {
-                        w.store(v, Ordering::Relaxed);
-                    }
-                    slot.name_len.store(bytes.len() as u32, Ordering::Relaxed);
-                    slot.claimed.store(2, Ordering::Release);
-                    // Two processes may have claimed the same name at once:
-                    // everyone uses the first slot with the name.
-                    let first = region.slots.iter().position(matches).unwrap_or(i);
-                    return Some(Port { inner: self.inner.clone(), slot: first });
-                }
-            }
-            std::thread::yield_now();
         }
         None
     }
+}
+
+const CLAIMING: u32 = 1 << 30;
+const WRITING: u32 = 1 << 31;
+const PID_MASK: u32 = CLAIMING - 1;
+
+// Only port acquisition (off the audio thread) checks process liveness.
+fn recover_writer(slot: &Slot, dead: u32) {
+    let owner = WRITING | std::process::id();
+    if slot.claimed.compare_exchange(dead, owner, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        return;
+    }
+    let seq = slot.seq.load(Ordering::Acquire);
+    if seq & 1 != 0 {
+        slot.len.store(0, Ordering::Relaxed);
+        slot.time_ns.store(0, Ordering::Relaxed);
+        slot.seq.store(seq.wrapping_add(1), Ordering::Release);
+    }
+    slot.claimed.store(2, Ordering::Release);
 }
 
 impl Port {
@@ -162,17 +203,19 @@ impl Port {
     /// is then dropped, not torn).
     pub fn publish(&self, values: &[f32]) -> bool {
         let slot = self.slot();
-        let seq = slot.seq.load(Ordering::Acquire);
-        if seq % 2 == 1 || slot.seq.compare_exchange(seq, seq + 1, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        let owner = WRITING | std::process::id();
+        if slot.claimed.compare_exchange(2, owner, Ordering::AcqRel, Ordering::Acquire).is_err() {
             return false;
         }
+        let seq = slot.seq.fetch_or(1, Ordering::AcqRel) & !1;
         let n = values.len().min(MAX_VALUES);
         for (dst, &v) in slot.values.iter().zip(&values[..n]) {
             dst.store(v.to_bits(), Ordering::Relaxed);
         }
         slot.len.store(n as u32, Ordering::Relaxed);
         slot.time_ns.store(now_ns(), Ordering::Relaxed);
-        slot.seq.store(seq + 2, Ordering::Release);
+        slot.seq.store(seq.wrapping_add(2).max(2), Ordering::Release);
+        slot.claimed.store(2, Ordering::Release);
         true
     }
 
@@ -189,14 +232,19 @@ impl Port {
                 std::hint::spin_loop();
                 continue;
             }
-            let len = (slot.len.load(Ordering::Relaxed) as usize).min(MAX_VALUES).min(out.len());
+            let len = (slot.len.load(Ordering::Relaxed) as usize)
+                .min(MAX_VALUES)
+                .min(out.len());
             for (o, v) in out.iter_mut().zip(&slot.values[..len]) {
                 *o = f32::from_bits(v.load(Ordering::Relaxed));
             }
             let time = slot.time_ns.load(Ordering::Relaxed);
             std::sync::atomic::fence(Ordering::Acquire);
-            if slot.seq.load(Ordering::Relaxed) == before {
-                return Some(Reading { len, age: Duration::from_nanos(now_ns().saturating_sub(time)) });
+            if slot.seq.load(Ordering::Relaxed) == before && time != 0 {
+                return Some(Reading {
+                    len,
+                    age: Duration::from_nanos(now_ns().saturating_sub(time)),
+                });
             }
         }
         None
@@ -221,7 +269,10 @@ mod tests {
         let ns = unique("pair");
         let sender = DirectLink::open(&ns, "group 1").unwrap();
         let receiver = DirectLink::open(&ns, "group 1").unwrap();
-        let (tx, rx) = (sender.port("level").unwrap(), receiver.port("level").unwrap());
+        let (tx, rx) = (
+            sender.port("level").unwrap(),
+            receiver.port("level").unwrap(),
+        );
         let mut out = [0.0f32; 4];
         assert_eq!(rx.read(&mut out), None, "nothing published yet");
         assert!(tx.publish(&[0.25, -3.0]));
@@ -229,10 +280,31 @@ mod tests {
         assert_eq!((r.len, out[0], out[1]), (2, 0.25, -3.0));
         assert!(r.age < Duration::from_secs(1));
         // Another channel, or another namespace, is separate.
-        let other = DirectLink::open(&ns, "group 2").unwrap().port("level").unwrap();
+        let other = DirectLink::open(&ns, "group 2")
+            .unwrap()
+            .port("level")
+            .unwrap();
         assert_eq!(other.read(&mut out), None);
-        let foreign = DirectLink::open(&unique("other"), "group 1").unwrap().port("level").unwrap();
+        let foreign = DirectLink::open(&unique("other"), "group 1")
+            .unwrap()
+            .port("level")
+            .unwrap();
         assert_eq!(foreign.read(&mut out), None);
+    }
+
+    #[test]
+    fn concurrent_claims_share_one_slot() {
+        let link = DirectLink::open(&unique("claim"), "c").unwrap();
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    start.wait();
+                    assert_eq!(link.port("same").unwrap().slot, 0);
+                });
+            }
+        });
+        assert_eq!(link.port("next").unwrap().slot, 1);
     }
 
     #[test]
@@ -254,7 +326,10 @@ mod tests {
         for _ in 0..20_000 {
             if let Some(r) = port.read(&mut out) {
                 assert_eq!(r.len, MAX_VALUES);
-                assert!(out.iter().all(|&v| v == out[0]), "a reading mixed two writes");
+                assert!(
+                    out.iter().all(|&v| v == out[0]),
+                    "a reading mixed two writes"
+                );
             }
         }
         writers.into_iter().for_each(|w| w.join().unwrap());
@@ -264,8 +339,13 @@ mod tests {
     /// started by it).
     #[test]
     fn child_publisher() {
-        let Some(namespace) = crate::util::dev_env_str("FERRITRON_DIRECTLINK_CHILD") else { return };
-        let port = DirectLink::open(&namespace, "x").unwrap().port("from-child").unwrap();
+        let Some(namespace) = crate::util::dev_env_str("FERRITRON_DIRECTLINK_CHILD") else {
+            return;
+        };
+        let port = DirectLink::open(&namespace, "x")
+            .unwrap()
+            .port("from-child")
+            .unwrap();
         for i in 0..400 {
             port.publish(&[42.0, i as f32]);
             std::thread::sleep(Duration::from_millis(5));
@@ -276,7 +356,10 @@ mod tests {
     fn values_cross_process_boundaries() {
         let namespace = unique("process");
         // Joined first, so the channel exists while the child runs.
-        let port = DirectLink::open(&namespace, "x").unwrap().port("from-child").unwrap();
+        let port = DirectLink::open(&namespace, "x")
+            .unwrap()
+            .port("from-child")
+            .unwrap();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "directlink::tests::child_publisher", "--quiet"])
             .env("FERRITRON_DIRECTLINK_CHILD", &namespace)
@@ -288,9 +371,11 @@ mod tests {
         let mut seen = None;
         while start.elapsed() < Duration::from_secs(10) && seen.is_none() {
             if let Some(r) = port.read(&mut out)
-                && out[0] == 42.0 && r.age < Duration::from_secs(1) {
-                    seen = Some(out[1]);
-                }
+                && out[0] == 42.0
+                && r.age < Duration::from_secs(1)
+            {
+                seen = Some(out[1]);
+            }
             std::thread::sleep(Duration::from_millis(5));
         }
         let _ = child.kill();
@@ -306,7 +391,9 @@ mod tests {
         assert_eq!(a.slot, again.slot);
         assert!(link.port("").is_none());
         assert!(link.port(&"x".repeat(49)).is_none());
-        let ports: Vec<_> = (0..MAX_PORTS).filter_map(|i| link.port(&format!("p{i}"))).collect();
+        let ports: Vec<_> = (0..MAX_PORTS)
+            .filter_map(|i| link.port(&format!("p{i}")))
+            .collect();
         assert_eq!(ports.len(), MAX_PORTS - 1, "one slot is alpha");
     }
 }

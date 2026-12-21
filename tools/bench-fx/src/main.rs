@@ -35,13 +35,21 @@ fn run(scenario: &'static str, rate: f64, block: usize) -> Row {
     let (mut l, mut r) = (vec![0.0f32; block], vec![0.0f32; block]);
     let fill = |l: &mut [f32], r: &mut [f32], b: usize| {
         for (i, (x, y)) in l.iter_mut().zip(r.iter_mut()).enumerate() {
-            let v = if scenario == "s6" { 0.0 } else { (((b * block + i) % 97) as f32 / 97.0 - 0.5) * 0.5 };
+            let v = if scenario == "s6" {
+                0.0
+            } else {
+                (((b * block + i) % 97) as f32 / 97.0 - 0.5) * 0.5
+            };
             *x = v;
             *y = v;
         }
     };
     // Silence needs a few seconds before the plugin sleeps (`Tail::Auto`).
-    let warm = if scenario == "s6" { (rate as usize * 3 / block).max(20) } else { 20 };
+    let warm = if scenario == "s6" {
+        (rate as usize * 3 / block).max(20)
+    } else {
+        20
+    };
     for b in 0..warm {
         fill(&mut l, &mut r, b);
         h.process(&mut [&mut l, &mut r]);
@@ -89,17 +97,45 @@ fn run(scenario: &'static str, rate: f64, block: usize) -> Row {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
-    let asked: Vec<&String> = args.iter().filter(|a| matches!(a.as_str(), "s1" | "s2" | "s6")).collect();
-    let scenarios: Vec<&'static str> = ["s1", "s2", "s6"].into_iter().filter(|s| asked.is_empty() || asked.iter().any(|a| a.as_str() == *s)).collect();
+    let flag = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
+    let asked: Vec<&String> = args
+        .iter()
+        .filter(|a| matches!(a.as_str(), "s1" | "s2" | "s6"))
+        .collect();
+    let scenarios: Vec<&'static str> = ["s1", "s2", "s6"]
+        .into_iter()
+        .filter(|s| asked.is_empty() || asked.iter().any(|a| a.as_str() == *s))
+        .collect();
     let (rates, blocks): (&[f64], &[usize]) = if args.iter().any(|a| a == "--full") {
-        (&[44100.0, 48000.0, 96000.0, 192000.0], &[32, 64, 128, 256, 512, 1024])
+        (
+            &[44100.0, 48000.0, 96000.0, 192000.0],
+            &[32, 64, 128, 256, 512, 1024],
+        )
     } else {
         (&[48000.0], &[64, 512])
     };
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    println!("Ferritron {} framework-cost benchmark ({cores} logical cores)", ferritron::VERSION);
-    println!("{:<4} {:>7} {:>6} {:>10} {:>10} {:>10} {:>10} {:>11} {:>7}", "scn", "rate", "block", "mean us", "p99 us", "max us", "x realtime", "calls/block", "allocs");
+    println!(
+        "Ferritron {} framework-cost benchmark ({cores} logical cores)",
+        ferritron::VERSION
+    );
+    println!(
+        "{:<4} {:>7} {:>6} {:>10} {:>10} {:>10} {:>10} {:>11} {:>7}",
+        "scn",
+        "rate",
+        "block",
+        "mean us",
+        "p99 us",
+        "max us",
+        "x realtime",
+        "calls/block",
+        "allocs"
+    );
     let mut rows = Vec::new();
     for &s in &scenarios {
         for &rate in rates {
@@ -107,7 +143,15 @@ fn main() {
                 let row = run(s, rate, block);
                 println!(
                     "{:<4} {:>7} {:>6} {:>10.2} {:>10.2} {:>10.2} {:>10.0} {:>11.2} {:>7}",
-                    row.scenario, row.rate, row.block, row.mean_us, row.p99_us, row.max_us, row.realtime_x, row.calls_per_block, row.allocs
+                    row.scenario,
+                    row.rate,
+                    row.block,
+                    row.mean_us,
+                    row.p99_us,
+                    row.max_us,
+                    row.realtime_x,
+                    row.calls_per_block,
+                    row.allocs
                 );
                 rows.push(row);
             }
@@ -138,7 +182,10 @@ fn main() {
 /// Writes each row's output to `dir` when absent, else compares with it.
 fn golden(dir: &str, rows: &[Row]) {
     std::fs::create_dir_all(dir).expect("golden dir");
-    for r in rows.iter().filter(|r| !r.audio.is_empty() && r.rate == 48000.0) {
+    for r in rows
+        .iter()
+        .filter(|r| !r.audio.is_empty() && r.rate == 48000.0)
+    {
         let path = format!("{dir}/{}_{}.f32", r.scenario, r.block);
         match std::fs::read(&path) {
             Err(_) => {
@@ -147,7 +194,10 @@ fn golden(dir: &str, rows: &[Row]) {
                 println!("golden written: {path}");
             }
             Ok(old) => {
-                let old: Vec<f32> = old.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+                let old: Vec<f32> = old
+                    .chunks_exact(4)
+                    .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                    .collect();
                 let (mut worst, mut first) = (0.0f32, None);
                 for (i, (a, b)) in old.iter().zip(&r.audio).enumerate() {
                     let d = (a - b).abs();
@@ -156,22 +206,40 @@ fn golden(dir: &str, rows: &[Row]) {
                     }
                     worst = worst.max(d);
                 }
-                println!("golden {path}: max error {worst:.3e}, first difference at {first:?}, lengths {} vs {}", old.len(), r.audio.len());
+                println!(
+                    "golden {path}: max error {worst:.3e}, first difference at {first:?}, lengths {} vs {}",
+                    old.len(),
+                    r.audio.len()
+                );
             }
         }
     }
 }
 
 fn compare(path: &str, rows: &[Row]) {
-    let base: Value = serde_json::from_str(&std::fs::read_to_string(path).expect("read baseline")).expect("baseline json");
-    println!("\nvs {path} (Ferritron {}): mean time now / then", base["ferritron"]);
+    let base: Value = serde_json::from_str(&std::fs::read_to_string(path).expect("read baseline"))
+        .expect("baseline json");
+    println!(
+        "\nvs {path} (Ferritron {}): mean time now / then",
+        base["ferritron"]
+    );
     for r in rows {
-        let old = base["rows"].as_array().into_iter().flatten().find(|o| o["scenario"] == r.scenario && o["rate"] == r.rate && o["block"] == r.block);
+        let old =
+            base["rows"].as_array().into_iter().flatten().find(|o| {
+                o["scenario"] == r.scenario && o["rate"] == r.rate && o["block"] == r.block
+            });
         if let Some(o) = old {
             let then = o["mean_us"].as_f64().unwrap();
             println!(
                 "  {} {:>6} {:>5}: {:>8.2} us / {:>8.2} us = {:.2}x; calls/block {:.2} -> {:.2}",
-                r.scenario, r.rate, r.block, r.mean_us, then, r.mean_us / then, o["calls_per_block"].as_f64().unwrap(), r.calls_per_block
+                r.scenario,
+                r.rate,
+                r.block,
+                r.mean_us,
+                then,
+                r.mean_us / then,
+                o["calls_per_block"].as_f64().unwrap(),
+                r.calls_per_block
             );
         }
     }
