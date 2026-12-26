@@ -8,6 +8,16 @@ every crate of the workspace shares one version (`[workspace.package]` in
 `ferritron = { path = "...", version = "2.0.0" }`, and read it at run time as
 `ferritron::VERSION`.
 
+## 2.5.1 Alpha 9 — 2026-12-27
+
+2.5.0 Alpha 8 with one fix, and nothing else. No breaking changes; every crate is 2.5.1, and a pin of
+`version = "2.5.0"` accepts it.
+
+- Fixed (macOS on Apple silicon): shared memory (DirectLink, MegaLink, `ferritron::share`) could
+  not always be opened a second time, in the same or another process. `shm_open` was declared
+  with fixed arguments, but it is variadic: on arm64 the permissions of a new region were chance.
+  Intel Macs, Windows and Linux were not affected.
+
 ## 2.5.0 Alpha 8 — 2026-12-21
 
 For plugins whose editor is made with ZKR. No breaking changes (`docs/migration-2.5.md`). Every

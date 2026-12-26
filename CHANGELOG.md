@@ -7,6 +7,15 @@ Ferritron における主な変更点です。バージョンは [Semantic Versi
 `[workspace.package]`）。プラグインからは `ferritron = { path = "...", version = "2.0.0" }` のように
 バージョンを指定でき、実行時には `ferritron::VERSION` で読み取れます。
 
+## 2.5.1 Alpha 9 — 2026-12-27
+
+2.5.0 Alpha 8 に、修正を 1 つだけ加えた版です。破壊的変更はありません。すべてのクレートが 2.5.1 であり、
+`version = "2.5.0"` の指定で受け入れられます。
+
+- 修正（Apple シリコンの macOS）: 共有メモリ（DirectLink、MegaLink、`ferritron::share`）を、同じプロセスやほかの
+  プロセスから 2 回目に開けないことがありました。`shm_open` は可変長引数の関数ですが、固定の引数で宣言していたため、
+  arm64 では新しい領域の権限が不定になっていました。Intel の Mac、Windows、Linux には影響ありません。
+
 ## 2.5.0 Alpha 8 — 2026-12-21
 
 ZKR でエディタを作るプラグイン向けのリリースです。破壊的変更はありません（`docs/migration-2.5.md`）。
