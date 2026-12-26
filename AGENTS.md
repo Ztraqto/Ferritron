@@ -11,7 +11,7 @@ file** (`<name>.ferritroject`, TOML) that declares everything static, and a **Ru
 the typed parameters, stable parameter IDs and the VST3/CLAP entry points from
 the project file.
 
-**Version: 2.5.0** (2.5.0 Alpha 8; all crates share it; history in [CHANGELOG.md](CHANGELOG.md)).
+**Version: 2.5.1** (2.5.1 Alpha 9, 2.5.0 Alpha 8 with one fix; all crates share it; history in [CHANGELOG.md](CHANGELOG.md)).
 2.5 has no breaking changes from 2.2 (see `docs/migration-2.5.md`), 2.2 none from 2.1 (`docs/migration-2.2.md`), and 2.1 none from 2.0 (`docs/migration-2.1.md`).
 **Ferritron 1.4.x and older are deprecated**: new plugins and fixes target 2.5.0; do not start
 work against an older version, and move existing plugins up (see `docs/migration-2.0.md` and

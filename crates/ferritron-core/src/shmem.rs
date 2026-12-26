@@ -222,6 +222,13 @@ mod sys {
 
     #[cfg_attr(target_os = "linux", link(name = "rt"))]
     unsafe extern "C" {
+        // Variadic on Apple's systems, and declared so: on arm64 they pass variadic arguments on
+        // the stack. With a fixed `mode` (in a register) the region got whatever the stack held
+        // as its permissions, and the next open of it could fail with EACCES. x86_64 passes both
+        // the same way, so it never showed there.
+        #[cfg(target_vendor = "apple")]
+        fn shm_open(name: *const c_char, flags: c_int, ...) -> c_int;
+        #[cfg(not(target_vendor = "apple"))]
         fn shm_open(name: *const c_char, flags: c_int, mode: u32) -> c_int;
         fn shm_unlink(name: *const c_char) -> c_int;
         fn ftruncate(fd: c_int, len: i64) -> c_int;
@@ -249,6 +256,8 @@ mod sys {
     const O_EXCL: c_int = 0x800;
     const PROT_READ_WRITE: c_int = 1 | 2;
     const MAP_SHARED: c_int = 1;
+    /// This user reads and writes. A `u32`: what a variadic call passes for `mode_t`.
+    const OWN_MODE: u32 = 0o600;
 
     // Darwin shm descriptors cannot be flocked. Serialize name changes and keep
     // a shared file lock for each live mapping. The kernel drops it on a crash.
@@ -309,11 +318,11 @@ mod sys {
             file
         };
         let mut created = true;
-        let mut fd = unsafe { shm_open(cname.as_ptr(), O_RDWR | O_CREAT | O_EXCL, 0o600) };
+        let mut fd = unsafe { shm_open(cname.as_ptr(), O_RDWR | O_CREAT | O_EXCL, OWN_MODE) };
         // The creator sizes the region (zero-filled); others map it as it is.
         if fd < 0 {
             created = false;
-            fd = unsafe { shm_open(cname.as_ptr(), O_RDWR, 0o600) };
+            fd = unsafe { shm_open(cname.as_ptr(), O_RDWR, OWN_MODE) };
         }
         if fd < 0 {
             return Err(io::Error::last_os_error());
@@ -442,5 +451,25 @@ mod name_tests {
         unique.dedup();
         assert_eq!(unique.len(), paths.len());
         assert_eq!(short_path("short"), "/short");
+    }
+
+    /// The mode reaches the system (on Apple's arm64 only a variadic call passes it), so the
+    /// region opens again, here as in the other process.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_region_is_made_for_its_user_and_opens_again() {
+        let name = name_for("mode-test", &std::process::id().to_string());
+        let first = Mapping::open(&name, 64).unwrap();
+        let path = if cfg!(target_os = "macos") { short_path(&name) } else { format!("/{name}") };
+        let path = std::ffi::CString::new(path).unwrap();
+        let fd = unsafe { libc::shm_open(path.as_ptr(), libc::O_RDWR, 0 as libc::c_uint) };
+        assert!(fd >= 0, "{}", io::Error::last_os_error());
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        assert_eq!(unsafe { libc::fstat(fd, &mut st) }, 0);
+        unsafe { libc::close(fd) };
+        assert_eq!(st.st_mode & 0o777, 0o600);
+        let second = Mapping::open(&name, 64).unwrap();
+        unsafe { first.data().write(7) };
+        assert_eq!(unsafe { second.data().read() }, 7);
     }
 }
