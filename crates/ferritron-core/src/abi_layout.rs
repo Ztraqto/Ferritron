@@ -8,6 +8,7 @@
 //! - `include/ferritron_abi_layout.h`: `static_assert`s on the size of every struct and the
 //!   offset of every field, included by `ferritron_abi.h` (C and C++ shims and plugins);
 //! - `bindings/csharp/FerritronAbi.g.cs`: the sizes and offsets as constants (C# plugins);
+//! - `bindings/blood/abi.g.blood`: the structs themselves, with their sizes (Blood plugins);
 //! - `crates/ferritron-wam/web/abi.js`: the wasm32 layout (the WAM guest loader).
 //!
 //! After changing an ABI struct, run
@@ -453,6 +454,86 @@ pub fn csharp() -> String {
     s
 }
 
+/// The structs the Blood binding uses, in an order where each comes after its parts.
+const BLOOD_STRUCTS: &[&str] = &[
+    "ferritron_str",
+    "ferritron_plugin_info",
+    "ferritron_param_info",
+    "ferritron_event_note",
+    "ferritron_event_midi",
+    "ferritron_event",
+    "ferritron_param_point",
+    "ferritron_param_queue",
+    "ferritron_transport",
+    "ferritron_latency_api",
+    "ferritron_sleep_api",
+    "ferritron_process_data",
+    "ferritron_process_result",
+    "ferritron_plugin_api",
+];
+
+/// `bindings/blood/abi.g.blood`: the structs as `@repr(C)` structs of 64-bit targets. Pointers are
+/// addresses (`u64`), a union is its bytes in `u64`s; `sizes_match` compares Blood's sizes with ours.
+pub fn blood() -> String {
+    let mut s = format!(
+        "// {}\n// The structs of ferritron_abi.h on 64-bit targets. Pointers are addresses.\n\nnamespace ferritron.abi\n\n",
+        NOTE.replace("\n   ", "\n// ")
+    );
+    let _ = writeln!(
+        s,
+        "pub const VERSION: u32 = {}\npub const MAX_PARAM_QUEUES: u64 = {}\n",
+        crate::abi::ABI_VERSION,
+        crate::abi::MAX_PARAM_QUEUES
+    );
+    let mut checks = Vec::new();
+    for name in BLOOD_STRUCTS {
+        let def = find(name).unwrap();
+        let _ = writeln!(s, "@repr(C)\n@derive(Copy)\npub struct {} {{", pascal(name));
+        for f in def.fields {
+            let ty = match f.ty {
+                Ty::U8 => "u8".to_string(),
+                Ty::I8 => "i8".to_string(),
+                Ty::U16 => "u16".to_string(),
+                Ty::I16 => "i16".to_string(),
+                Ty::U32 => "u32".to_string(),
+                Ty::I32 => "i32".to_string(),
+                Ty::U64 | Ty::Ptr => "u64".to_string(),
+                Ty::I64 => "i64".to_string(),
+                Ty::F32 => "f32".to_string(),
+                Ty::F64 => "f64".to_string(),
+                Ty::Bool => "bool".to_string(),
+                Ty::Bytes(n) => format!("[u8; {n}]"),
+                Ty::Struct(inner) => pascal(inner),
+                Ty::Union(_) => {
+                    let (size, align) = size_align(f.ty, Target::Bits64);
+                    assert_eq!(align, 8, "{name}.{}", f.c);
+                    format!("[u64; {}]", size / 8)
+                }
+            };
+            // `type` is a word of Blood.
+            let field = if f.c == "type" { "kind" } else { f.c };
+            let _ = writeln!(s, "    pub {field}: {ty}");
+        }
+        s += "}\n\n";
+        checks.push(format!(
+            "    std.mem.size_of<{}>() == {}",
+            pascal(name),
+            layout(name, Target::Bits64).unwrap().size
+        ));
+    }
+    let data = layout("ferritron_event", Target::Bits64)
+        .unwrap()
+        .offset("data");
+    let _ = writeln!(
+        s,
+        "/// Where the part of an event that depends on its kind starts (`EventNote`), in bytes.\npub const EVENT_DATA: u64 = {data}\n"
+    );
+    s += "/// Whether Blood lays the structs out as the C ABI does.\npub fn sizes_match() -> bool {\n";
+    s += &checks.join(" &&\n");
+    s += "\n}\n";
+    s
+}
+
 /// `crates/ferritron-wam/web/abi.js`: the wasm32 layout for the WAM guest loader.
 pub fn javascript() -> String {
     let mut s = format!(
@@ -484,13 +565,14 @@ pub fn javascript() -> String {
 }
 
 /// The generated files: (path from the repository root, contents).
-pub fn generated_files() -> [(&'static str, String); 3] {
+pub fn generated_files() -> [(&'static str, String); 4] {
     [
         (
             "crates/ferritron-core/include/ferritron_abi_layout.h",
             c_header(),
         ),
         ("bindings/csharp/FerritronAbi.g.cs", csharp()),
+        ("bindings/blood/abi.g.blood", blood()),
         ("crates/ferritron-wam/web/abi.js", javascript()),
     ]
 }

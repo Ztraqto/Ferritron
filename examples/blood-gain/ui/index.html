@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>Blood Gain</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; height:100vh; background:#171b21; color:#edf1f5; font:14px "Segoe UI",sans-serif;
+  padding:5vh 6vw; display:grid; grid-template-rows:auto 1fr auto auto; gap:3vh; user-select:none }
+header,section,footer,aside { display:flex; align-items:center; justify-content:space-between }
+header { font-weight:650; letter-spacing:.08em }
+header span { color:#ff836a; font-size:18px; margin-right:8px }
+button { font:inherit; border:1px solid #515964; border-radius:6px; background:#232933; color:#ccd4dc; padding:5px 14px; cursor:pointer }
+button[aria-pressed=true] { background:#ff9079; border-color:#ff9079; color:#171b21 }
+label { color:#ccd4dc }
+output { font:600 clamp(26px,15vh,48px) "Segoe UI",sans-serif; font-variant-numeric:tabular-nums }
+small { font-size:14px; color:#acb5c0; margin-left:6px }
+input { appearance:none; margin:0; width:100%; height:22px; background:transparent; cursor:pointer }
+input::-webkit-slider-runnable-track { height:5px; border-radius:3px; background:linear-gradient(to right,#ff836a var(--fill),#39424e var(--fill)) }
+input::-webkit-slider-thumb { appearance:none; width:16px; height:16px; border-radius:50%; margin-top:-5.5px; background:white }
+aside { font-size:12px; color:#aeb9c6; position:relative }
+aside b { position:absolute; left:82%; font-weight:400 }
+footer { border-top:1px solid #343a43; padding-top:4vh; color:#98a4b2; font-size:12px }
+</style>
+<header><div><span>∿</span>BLOOD GAIN</div><button id="bypass">バイパス</button></header>
+<section><label for="gain">ゲイン</label><div><output for="gain"></output><small></small></div></section>
+<div><input type="range" id="gain" step="0.01"><aside><span></span><b>0</b><span></span></aside></div>
+<footer><button id="invert">極性反転</button>Ztraqto</footer>
+<script>
+const f = window.ferritron;
+const slider = document.querySelector('input');
+const gain = f.params.gain;
+slider.min = gain.min;
+slider.max = gain.max;
+document.querySelector('small').textContent = gain.unit;
+document.querySelector('aside span').textContent = gain.min;
+document.querySelector('aside span:last-child').textContent = '+' + gain.max;
+const toggles = {invert: 'invert', bypass: 'ferritron.bypass'};
+const param = key => f.params[key] ?? f.builtins[key];
+function render() {
+  slider.value = gain.value;
+  slider.style.setProperty('--fill', gain.normalized * 100 + '%');
+  document.querySelector('output').textContent = gain.text;
+  for (const [id,key] of Object.entries(toggles))
+    document.getElementById(id).setAttribute('aria-pressed', param(key).value >= .5);
+}
+for (const [id,key] of Object.entries(toggles))
+  document.getElementById(id).onclick = () => f.edit(key, param(key).value >= .5 ? 0 : 1);
+let editing = false;
+slider.onpointerdown = e => {
+  if (e.button || editing) return;
+  editing = true;
+  slider.setPointerCapture(e.pointerId);
+  f.begin('gain');
+};
+slider.oninput = () => editing ? f.set('gain', slider.value) : f.edit('gain', slider.value);
+slider.onlostpointercapture = window.onblur = () => {
+  if (editing) f.end('gain');
+  editing = false;
+};
+f.onChange(render);
+render();
+</script>
+</html>

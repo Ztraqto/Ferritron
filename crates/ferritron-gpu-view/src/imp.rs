@@ -4,8 +4,6 @@
 
 use super::common::{Canvas, instance, open_view};
 use super::{Button, Cursor, GpuEditor, Input, Key, Modifiers};
-use ferritron_core::__private::PluginMeta;
-use ferritron_core::Process;
 use ferritron_core::abi::ViewHost;
 use raw_window_handle::{
     RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle,
@@ -1774,7 +1772,7 @@ fn class_name() -> Option<&'static [u16]> {
         .as_deref()
 }
 
-fn create<P: Process + PluginMeta, E: GpuEditor>(
+fn create<P: super::companion::Source, E: GpuEditor>(
     parent: Hwnd,
     host: ViewHost,
     width: u32,
@@ -1803,15 +1801,24 @@ fn create<P: Process + PluginMeta, E: GpuEditor>(
         return None;
     }
     let made = (|| {
-        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
-            raw_display_handle: Some(RawDisplayHandle::Windows(WindowsDisplayHandle::new())),
-            raw_window_handle: RawWindowHandle::Win32(Win32WindowHandle::new(NonZeroIsize::new(
-                hwnd as isize,
-            )?)),
+        let make_surface = move || {
+            let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+                raw_display_handle: Some(RawDisplayHandle::Windows(WindowsDisplayHandle::new())),
+                raw_window_handle: RawWindowHandle::Win32(Win32WindowHandle::new(
+                    NonZeroIsize::new(hwnd as isize)?,
+                )),
+            };
+            // SAFETY: the window outlives the surface (`close` drops the view first).
+            unsafe { instance().create_surface_unsafe(target) }.ok()
         };
-        // SAFETY: the window outlives the surface (`close` drops the view first).
-        let surface = unsafe { instance().create_surface_unsafe(target) }.ok()?;
-        Canvas::new::<P, E>(surface, host, (width, height), scale, hwnd as usize)
+        Canvas::new::<P, E>(
+            make_surface()?,
+            Box::new(make_surface),
+            host,
+            (width, height),
+            scale,
+            hwnd as usize,
+        )
     })();
     let Some(canvas) = made else {
         unsafe { DestroyWindow(hwnd) };
@@ -1851,7 +1858,7 @@ fn attach(hwnd: Hwnd, mut canvas: Canvas, top: Option<top::Top>) -> Box<View> {
     view
 }
 
-pub(crate) unsafe extern "C" fn open<P: Process + PluginMeta, E: GpuEditor>(
+pub(crate) unsafe extern "C" fn open<P: super::companion::Source, E: GpuEditor>(
     parent: *mut c_void,
     host: *const ViewHost,
     width: u32,

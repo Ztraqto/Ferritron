@@ -84,11 +84,14 @@ static LOCKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// Ask for a redraw after every input.
 static REDRAW_ON_INPUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static DRAWS: AtomicU64 = AtomicU64::new(0);
+/// The device the last editor was made on.
+static DEVICE: Mutex<Option<wgpu::Device>> = Mutex::new(None);
 
 struct Recorder;
 
 impl GpuEditor for Recorder {
-    fn new(_gpu: &Gpu, _ui: &Ui) -> Self {
+    fn new(gpu: &Gpu, _ui: &Ui) -> Self {
+        *DEVICE.lock().unwrap() = Some(gpu.device.clone());
         Recorder
     }
 
@@ -356,6 +359,40 @@ fn zero_draws_once_per_display_refresh() {
         rate >= hz.min(60.0) * 0.8,
         "{rate} frames/s on a {hz} Hz display"
     );
+    drop(o);
+}
+
+#[test]
+fn a_lost_device_is_replaced_at_once() {
+    let _t = turn();
+    let o = open(Some(Duration::from_millis(16)));
+    // A second editor on the same device: both come back, and neither takes the other's away.
+    let second = open(Some(Duration::from_millis(16)));
+    for round in 0..2 {
+        pump(Duration::from_millis(5200)); // attempts are at least five seconds apart
+        let device = DEVICE.lock().unwrap().take().expect("a device");
+        // An error nobody handles marks the device lost, as a real loss does.
+        let _ = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 16,
+            usage: wgpu::BufferUsages::empty(),
+            mapped_at_creation: false,
+        });
+        drop(device);
+        pump(Duration::from_millis(1500));
+        assert!(
+            DEVICE.lock().unwrap().is_some(),
+            "round {round}: the editors are made again on a new device"
+        );
+        let before = count();
+        pump(Duration::from_millis(1000));
+        let drawn = count() - before;
+        assert!(
+            drawn > 70,
+            "round {round}: both editors draw again (about 60 frames each), not {drawn} frames"
+        );
+    }
+    drop(second);
     drop(o);
 }
 

@@ -1,0 +1,18 @@
+# Read by `cargo ferritron bundle`. The plugin's metadata and parameters
+# live in blood/plugin.blood.
+[plugin]
+id   = "dev.ferritron.examples.blood-gain"
+name = "Ferritron Blood Gain"
+
+# Built by build.rs into OUT_DIR; bundled next to the plugin binary.
+[companion]
+files = ["blood/BloodGain.dll"]
+
+[view]
+backend = "web"
+entry = "ui"
+background = "#171b21"
+size = [440, 220]
+resizable = true
+min_size = [360, 200]
+max_size = [880, 440]

@@ -328,6 +328,8 @@ Tier は**言語から自動で決まる**ため、通常は開発者が書く�
 | Rust | `#[ferritron::plugin]` マクロで形式ごとのエクスポートを自動生成する |
 | C++ | ヘッダオンリーの `ferritron.hpp` ＋ CMake / Cargo 連携 |
 | C# | NativeAOT の `UnmanagedCallersOnly` で ABI を実装する。オーディオスレッドでのアロケーションを検出するアナライザを提供する |
+| Blood（実験的） | cdylib が `ferritron_plugin_entry` を公開し、`ferritron.blood` が ABI を実装する（コンパニオン、C# と同じ）。blood-synth は MIT のスカラー版 fast_sin01 を同梱する |
+| コンパニオンの Web エディタ（実験的） | `companion_web!` が [view] のファイルを埋め込み、シェルが view.v1 と指定時の view-aspect.v1 を提供する。他の拡張は元の表へ委譲する。キーと型を ABI の ID とステップ数に照合し、値変換と整形には PluginApi、監視と編集には ViewHost を使う。Rust インスタンスを必要とする通知は無効 |
 | Python | ① 開発モード: Tier C として実行。② 将来: `@ferritron.kernel` で書いた DSP を Slang（9.11）へトランスパイルし Tier A 化する |
 
 ### 5.4 マニフェスト（プロジェクトファイル `<名前>.ferritroject`）

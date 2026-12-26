@@ -1,10 +1,10 @@
 //! The web view inside the host's window: a WebView2 child window of the
 //! host's HWND (Windows), or a WKWebView subview of the host's NSView (macOS).
 
-use super::{BRIDGE, WebAssets, json_str, mime, param_json};
-use ferritron_core::__private::{PluginMeta, UiTimer};
+use super::companion::{Editor, Parameter, Source};
+use super::{BRIDGE, WebAssets, json_str, mime};
+use ferritron_core::__private::UiTimer;
 use ferritron_core::abi::ViewHost;
-use ferritron_core::{ParamInfo, ParamSet, Process};
 use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -202,10 +202,9 @@ struct View {
     _context: Option<WebContext>,
     host: ViewHost,
     /// What the page sees: the plugin's parameters and built-in switches, by index.
-    params: Vec<(usize, &'static ParamInfo)>,
+    params: Vec<Parameter>,
     /// The values the page has (and the instance's parameter epoch then).
     watch: ferritron_core::ParamWatch,
-    describe: fn(usize, &ParamInfo, f64) -> String,
     /// Parameter ID to index (the plugin's sorted ID table), for the page's edits (B-4).
     id_index: fn(u32) -> Option<usize>,
     /// The editor's instance (messages, track), when the shim links it.
@@ -253,13 +252,13 @@ impl View {
         let mut script = std::mem::take(&mut self.script);
         script.clear();
         let epoch = self.params_epoch();
-        let (host, params, describe) = (&self.host, &self.params, self.describe);
+        let (host, params) = (&self.host, &self.params);
         self.watch.check(
             epoch,
-            |slot| unsafe { (host.get_param)(host.ctx, params[slot].1.id) },
+            |slot| unsafe { (host.get_param)(host.ctx, params[slot].id) },
             |slot, normalized| {
-                let (index, info) = params[slot];
-                let state = describe(index, info, normalized);
+                let info = &params[slot];
+                let state = info.describe(normalized);
                 script.push_str(&format!(
                     "(p=>ferritron._update({},p.value,p.normalized,p.text))({state});",
                     json_str(info.key)
@@ -355,9 +354,8 @@ impl View {
         // The plugin's own parameters come first, at their index; the built-in switches after.
         let found = (self.id_index)(id)
             .and_then(|i| self.params.get(i))
-            .filter(|(_, info)| info.id == id);
-        let Some(&(_, info)) = found.or_else(|| self.params.iter().find(|(_, info)| info.id == id))
-        else {
+            .filter(|info| info.id == id);
+        let Some(info) = found.or_else(|| self.params.iter().find(|info| info.id == id)) else {
             return;
         };
         let host = &self.host;
@@ -393,7 +391,7 @@ fn serve<P: WebAssets>(_id: WebViewId, request: Request<Vec<u8>>) -> Response<Co
     }
 }
 
-fn create<P: Process + PluginMeta + WebAssets>(
+fn create<P: WebAssets + 'static, S: Source>(
     parent: *mut c_void,
     host: ViewHost,
     width: u32,
@@ -402,41 +400,29 @@ fn create<P: Process + PluginMeta + WebAssets>(
 ) -> Option<Box<View>> {
     let started = std::time::Instant::now();
     let parent_handle = Parent(platform::handle(parent)?);
-    // Built-in switches the editor may show: bypass and (with `[quality]`)
-    // quality; never AI Access, which only the user turns on.
-    let params: Vec<(usize, &'static ParamInfo)> = ferritron_core::abi::all_params::<P>()
-        .filter(|(_, info)| info.key != "ferritron.mcp")
-        .collect();
-    let own = P::Params::infos().len();
-    // The shim's object for the instance is the view host's context.
-    let instance = ferritron_core::InstanceHandle::for_shim_ctx(host.ctx);
+    let Editor {
+        params,
+        instance,
+        settings,
+        plugin,
+        messages,
+        language,
+        id_index,
+    } = S::editor(host.ctx)?;
     let revision = instance.as_ref().map_or(0, |i| i.revision());
     let last: Vec<f64> = params
         .iter()
-        .map(|(_, i)| unsafe { (host.get_param)(host.ctx, i.id) })
+        .map(|i| unsafe { (host.get_param)(host.ctx, i.id) })
         .collect();
-    let json = |range: &dyn Fn(usize) -> bool| -> String {
+    let json = |builtin: bool| -> String {
         let entries: Vec<String> = params
             .iter()
             .zip(&last)
-            .filter(|((index, _), _)| range(*index))
-            .map(|(&(index, info), &normalized)| {
-                format!(
-                    "{}:{}",
-                    json_str(info.key),
-                    param_json::<P>(index, info, normalized)
-                )
-            })
+            .filter(|(p, _)| p.builtin == builtin)
+            .map(|(p, &normalized)| format!("{}:{}", json_str(p.key), p.describe(normalized)))
             .collect();
         format!("{{{}}}", entries.join(","))
     };
-    let localized = P::localized();
-    let messages: Vec<String> = localized
-        .ui_messages()
-        .iter()
-        .map(|(k, v)| format!("{}:{}", json_str(k), json_str(v)))
-        .collect();
-    let settings = ferritron_core::settings::<P>();
     let initial: serde_json::Map<String, serde_json::Value> = settings
         .keys()
         .into_iter()
@@ -450,19 +436,11 @@ ferritron._settingsHost({});",
         serde_json::Value::Object(initial)
     );
     let bridge = bridge
-        .replace("__PARAMS__", &json(&|index| index < own))
-        .replace("__BUILTINS__", &json(&|index| index >= own))
-        .replace("__MESSAGES__", &format!("{{{}}}", messages.join(",")))
-        .replace("__LANGUAGE__", &json_str(&localized.language))
-        .replace(
-            "__PLUGIN__",
-            &format!(
-                "{{\"id\":{},\"name\":{},\"vendor\":{}}}",
-                json_str(P::INFO.id),
-                json_str(P::INFO.name),
-                json_str(P::INFO.vendor)
-            ),
-        )
+        .replace("__PARAMS__", &json(false))
+        .replace("__BUILTINS__", &json(true))
+        .replace("__MESSAGES__", &messages)
+        .replace("__LANGUAGE__", &json_str(&language))
+        .replace("__PLUGIN__", &plugin)
         .replace("__INSTANCE__", &super::instance_json(instance.as_ref()));
 
     let view_cell: std::rc::Rc<RefCell<*const View>> =
@@ -539,8 +517,7 @@ ferritron._settingsHost({});",
         host,
         params,
         watch: ferritron_core::ParamWatch::new(last),
-        describe: param_json::<P>,
-        id_index: <P::Params as ParamSet>::index_of,
+        id_index,
         instance,
         revision,
         streams,
@@ -568,7 +545,7 @@ ferritron._settingsHost({});",
     Some(view)
 }
 
-pub(crate) unsafe extern "C" fn open<P: Process + PluginMeta + WebAssets>(
+pub(crate) unsafe extern "C" fn open<P: WebAssets + 'static, S: Source>(
     parent: *mut c_void,
     host: *const ViewHost,
     width: u32,
@@ -582,7 +559,7 @@ pub(crate) unsafe extern "C" fn open<P: Process + PluginMeta + WebAssets>(
     // An open editor keeps the shared browser environment.
     retain_now();
     match catch_unwind(AssertUnwindSafe(|| {
-        create::<P>(parent, host, width, height, scale)
+        create::<P, S>(parent, host, width, height, scale)
     })) {
         Ok(Some(view)) => Box::into_raw(view).cast(),
         _ => {

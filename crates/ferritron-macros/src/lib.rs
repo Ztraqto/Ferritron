@@ -193,3 +193,84 @@ fn add_params_type(item: TokenStream) -> Result<(TokenStream, String), String> {
     }
     Ok((tokens.into_iter().collect(), self_ty))
 }
+
+/// Exports a companion plugin with an embedded, in-process HTML editor.
+/// Arguments are the library file name and a slice of (stable key, kind) pairs.
+#[proc_macro]
+pub fn companion_web(input: TokenStream) -> TokenStream {
+    companion_items(input).unwrap_or_else(|message| {
+        format!("::core::compile_error!({message:?});")
+            .parse()
+            .unwrap()
+    })
+}
+
+fn companion_items(input: TokenStream) -> Result<TokenStream, String> {
+    let (view, path) = companion_config()?;
+    let view::Backend::Web(files) = &view.backend else {
+        return Err("companion_web! requires backend = \"web\"".into());
+    };
+    let assets = view::web_assets(files);
+    let path = path.display().to_string();
+    let preload = view.preload;
+    let background = view.background;
+    let size = (view.width, view.height);
+    let (min, max, aspect) = (view.min, view.max, view.keep_aspect);
+    format!(
+        r#"
+        const _: &str = include_str!({path:?});
+        struct CompanionEditor;
+        impl ::ferritron_web::WebAssets for CompanionEditor {{
+            const ASSETS: &'static [(&'static str, &'static [u8])] = &[{assets}];
+            const BACKGROUND: Option<[u8;3]> = {background:?};
+            const PRELOAD: bool = {preload};
+        }}
+        impl ::ferritron_web::Companion for CompanionEditor {{
+            const CONFIG: (&'static str, &'static [(&'static str, ::ferritron_web::Kind)]) = {{
+                use ::ferritron_web::Kind::*;
+                ({input})
+            }};
+            const VIEW: ::ferritron_core::abi::ViewApi =
+                ::ferritron_web::companion_view::<Self>({size:?}, {min:?}, {max:?});
+            const KEEP_ASPECT: bool = {aspect};
+        }}
+        #[unsafe(no_mangle)]
+        pub extern "C" fn ferritron_plugin_entry() -> *const ::ferritron_core::abi::PluginApi {{
+            ::ferritron_web::companion_entry::<CompanionEditor>()
+        }}
+    "#
+    )
+    .parse()
+    .map_err(|e| format!("companion editor: {e}"))
+}
+
+fn companion_config() -> Result<(view::View, std::path::PathBuf), String> {
+    let dir =
+        std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").map_err(|e| e.to_string())?);
+    let path = ferritron_manifest::locate(&dir)?;
+    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let root = text.parse::<toml::Table>().map_err(|e| e.to_string())?;
+    let view = view::parse(&root, &dir)?.ok_or("companion editor requires [view]")?;
+    if view.process {
+        return Err("companion editor requires an in-process view".into());
+    }
+    Ok((view, path))
+}
+
+/// Size, limits, aspect and preload for an in-process companion GPU editor.
+#[proc_macro]
+pub fn companion_gpu_config(_: TokenStream) -> TokenStream {
+    let result = companion_config().and_then(|(v, path)| {
+        if !matches!(v.backend, view::Backend::Gpu(_)) {
+            return Err("companion GPU editor requires backend = \"gpu\"".into());
+        }
+        let config = ((v.width, v.height), v.min, v.max, v.keep_aspect, v.preload);
+        Ok(format!(
+            "{{const _: &str = include_str!({path:?}); {config:?}}}"
+        ))
+    });
+    result
+        .unwrap_or_else(|e| format!("::core::compile_error!({e:?})"))
+        .parse()
+        .unwrap()
+}

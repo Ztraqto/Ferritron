@@ -1,0 +1,9 @@
+Package {
+    name: "blood_gain"
+    caps: []
+    ffi: Ffi {
+        // The C ABI's functions, and the C library's memory for instances.
+        symbols: ["ferritron_*", "calloc", "free"]
+        common: Link { c_sources: ["ferritron.g.c"] }
+    }
+}

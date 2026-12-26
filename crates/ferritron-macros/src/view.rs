@@ -233,6 +233,19 @@ fn collect(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) -> std::i
     Ok(())
 }
 
+pub fn web_assets(files: &[(String, PathBuf)]) -> String {
+    let assets: Vec<String> = files
+        .iter()
+        .map(|(rel, path)| {
+            format!(
+                "({rel:?}, ::core::include_bytes!({:?}))",
+                path.display().to_string()
+            )
+        })
+        .collect();
+    assets.join(", ")
+}
+
 /// Items for the plugin's module, and the body of `PluginMeta::view`.
 pub fn generate(view: &View, self_ty: &str) -> (String, String) {
     let mut method = "fn view() -> ::core::option::Option<&'static ::ferritron::abi::ViewApi> { ::core::option::Option::Some(&__FERRITRON_VIEW) }".to_string();
@@ -262,15 +275,7 @@ static __FERRITRON_VIEW: ::ferritron::abi::ViewApi = ::ferritron::gpu_view::view
             return (items, method);
         }
     };
-    let assets: Vec<String> = files
-        .iter()
-        .map(|(rel, path)| {
-            format!(
-                "({rel:?}, ::core::include_bytes!({:?}))",
-                path.display().to_string()
-            )
-        })
-        .collect();
+    let assets = web_assets(files);
     // An editor in its own process gains nothing from a browser started in the host's.
     if view.preload && !view.process {
         method.push_str(
@@ -291,7 +296,7 @@ impl ::ferritron::web::WebAssets for {self_ty} {{
 }}
 static __FERRITRON_VIEW: ::ferritron::abi::ViewApi = ::ferritron::web::view_api::<{self_ty}>(({}, {}), {:?}, {:?});
 ",
-        assets.join(", "),
+        assets,
         view.preload,
         view.width,
         view.height,

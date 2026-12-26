@@ -15,6 +15,18 @@ Rust で書かれた、シンプルで速く、拡張しやすいオーディオ
 > clap-validator（失敗 0）に合格しています。設計とロードマップは
 > [docs/architecture.md](docs/architecture.md) を参照してください。
 
+## 3.0.0 Experimental 1 の新機能
+
+`experimental` ブランチで公開している、試用のためのリリースです。安定した版が必要なら
+[`main` ブランチの 2.5.0 Alpha 8](https://github.com/Ztraqto/Ferritron/tree/main) を使ってください。
+プラグインのコードを壊す変更はありませんが、版の指定が `"2.x"` のプラグインは `"3.0.0"` に書き換える必要があります
+（[docs/migration-3.0.md](docs/migration-3.0.md)）。
+
+| 機能 | 内容 | 使い方・詳細 | 状況 |
+|---|---|---|---|
+| Blood でプラグインを書く | Rust、C++、C# に続いて、[Blood](https://blood-lang.org) でも音声処理を書けます。C ABI は Blood 側が実装し、VST3 と CLAP になります | [Blood でプラグインを書く](#blood-でプラグインを書く実験的)、`examples/blood-gain`、`examples/blood-synth` | 実験的。Blood 0.0.23 と Windows x64 で確認。DAW では未確認 |
+| コンパニオンライブラリの HTML エディタ | Blood など、C ABI を実装したライブラリのプラグインに HTML のエディタを埋め込めます | `ferritron_macros::companion_web!`、`examples/blood-gain` | 実験的 |
+
 ## 2.5.0 Alpha 8 の新機能
 
 2.1.0 Alpha 6 からの新機能です（2.2.0 Alpha 7 は単独では公開していないため、ここに含めています）。破壊的変更はありません。
@@ -693,6 +705,83 @@ Windows で NativeAOT を使うには Visual Studio の C++ ツールが必要�
 
 独自のランタイムを持つ他の言語（Python など）も、`ferritron_plugin_entry` をエクスポート
 するコンパニオンライブラリとして同じ方法で組み込めます。
+
+### Blood でプラグインを書く（実験的）
+
+`bindings/blood/ferritron.blood` は、[Blood](https://blood-lang.org) のパッケージを Ferritron プラグインに
+します。C++ や C# と同じく、C ABI は Blood 側が実装します:
+
+```text
+// blood/plugin.blood
+namespace plugin
+
+pub const INFO: ferritron.PluginInfo =
+    ferritron.PluginInfo { id: "com.example.gain", name: "Gain", vendor: "Example" }
+pub const PARAMS: [ferritron.Param; 1] = [
+    ferritron.Param { key: "gain", name: "Gain", unit: "dB", min: -60.0, max: 12.0 },
+]
+
+pub struct Plugin {}
+
+pub fn Plugin.new(_setup: ferritron.Setup) -> Plugin { Plugin {} }
+
+impl ferritron.Process for Plugin {
+    fn process(mut _p: Self, block: ferritron.Block, mut audio: ferritron.Audio) {
+        let gain = ferritron.db_to_gain(block.params[0])
+        for c in 0..audio.channels() {
+            let samples = audio.channel(c)
+            for s in mut samples { s *= gain }
+        }
+    }
+}
+```
+
+パラメータの変更は正確なサンプルで反映され、バイパスパラメータが追加され、状態が保存されます。
+`audio` はホストのバッファそのもので、コピーはしません。ノートは `block.notes`、サイドチェインは
+`block.sidechain(c)`、テンポや再生位置は `block.transport` にあります。`reset` と `latency` は必要なときだけ
+書きます。添字の範囲外などで Blood がトラップすると、そのインスタンスは次にホストがアクティブにするまで
+無音になります。`process` ではメモリを確保しないでください。
+
+`Param` に `smooth_ms: 10.0` を書くと値が直線的に滑らかに変わり、`block.param_at(index, sample)` で
+サンプルごとに読めます。`log: true` は対数スケール、`choices: "Off|Low|High"`（`steps: 2`）は選択肢の名前です。
+CC やピッチベンドなどの MIDI は `block.midi` に届きます。エフェクトで受け取るには `PluginInfo` に
+`midi_input: true` を書きます。`tail` で余韻の長さをサンプル数で返せます。書かなければ「不明」としてホストに伝わります。
+
+バイパスは即座に切り替わり（クロスフェードとレイテンシーの補正はありません）、解除するとプラグインの `reset` を
+呼んでから処理を再開します。
+
+C# と同じく、ライブラリは*コンパニオン*です。プラグイン本体は、形式のアダプタと
+`ferritron_core::companion_plugin!("Gain.dll")` を持つ小さな Rust クレートで、`build.rs` の
+`ferritron_blood::build("blood", "Gain")` がライブラリをビルドします。
+[examples/blood-gain](examples/blood-gain) と [examples/blood-synth](examples/blood-synth) を参照してください。
+シンセは Blood 0.0.23 の `pkg/audio` からスカラー版の `fast_sin01` と `wrap01` を同梱します
+（MIT、`blood/LICENSE.audio`）。公式の `.Blood` 依存ではパッケージの取得と、依存先への許可と
+プラグイン自身の両方に `.Fs` が必要なためです。同梱版はオフラインでビルドでき、権限は空のままです。
+
+HTML エディタを埋め込む場合はシェルに `ferritron-web` と `ferritron-macros` を追加し、
+blood-gain と同様に `[view]` を設定します。エントリのマクロを
+`ferritron_macros::companion_web!("Gain.dll", &[("gain", Float), ("invert", Bool)]);`
+に替え、バイパス以外の各キーを一度ずつ指定します。開くときに ID とステップ数を照合します。
+範囲、名前、単位、値変換、表示文字列はライブラリから取得します。刻み幅 1 の整数は `Int`、
+0 始まりで各項目の表示名を返す列挙型は `Enum` です。バイパスは `ferritron.builtins["ferritron.bypass"]` で参照できます。
+ホストのプロセス内で動作し、`preload` 設定に従います。Rust インスタンスがないため `instance` は null、
+`send` は何もせず、メッセージとストリームの通知は届きません。`t` はキーを返すため翻訳は UI 側で用意します。
+同じ仕組みを他言語の Ferritron ABI コンパニオンにも使えます。
+
+ZKR の画面を使う場合は、シェルに `zkr-ferritron` と `ferritron-macros` を追加し、
+`zkr_ferritron::companion_zkr!("Gain.dll", "ui/main.zkr", &[("gain", Float), ("invert", Bool)]);`
+と書きます。音声処理は Blood のままです。[設定と制限](docs/zkr.md#companion)、
+ZKR リポジトリの `examples/blood-gain` を参照してください。HTML と ZKR のどちらも、
+ライブラリとキーや種類が合わないときは `%TEMP%/ferritron-companion.log` に理由を記録します。
+
+コンパイラは同梱していません。[Blood を入れて](https://github.com/anomalyco/blood) PATH に置くか、環境変数
+`BLOOD` に `blood` の場所を設定してください。見つからなければ警告を出してビルドを続け、プラグインは空に
+なります。Windows では LLVM（Clang、lld-link）と Visual Studio の C++ ツールも必要です。古い CPU でも動くように
+x86-64 の基本命令だけでビルドします。`BLOOD_CPU=x86-64-v3` にすると AVX2 を使い、速くなることがあります。
+
+Blood は 1.0 より前で互換性の約束がなく、公式に製品での使用を勧めていません。Blood 0.0.23 と Windows x64 だけで
+確認しました。macOS と Linux は未確認です。モノラルとステレオに対応します。MIDI 出力、
+ノートエクスプレッション、WebAssembly、iOS、Android にはまだ対応していません。
 
 ### ARA 2（Audio Random Access）
 
@@ -1461,6 +1550,7 @@ C ABI には `ferritron.describe.v1` が加わりました。パラメータの�
 | `crates/ferritron-gpu` | GPU 演算のバックエンド（`Convolver`、IIR バンク、グラフのノード。wgpu） |
 | `crates/ferritron-slang` | ビルド時の Slang カーネルコンパイラ（WGSL + C++） |
 | `bindings/csharp` | C# バインディング（`Ferritron.cs`） |
+| `bindings/blood` / `crates/ferritron-blood` | Blood バインディングと、ビルドスクリプト用のビルド補助（実験的） |
 | `crates/ferritron-wasm` | 分離レベル 2: wasmtime サンドボックス内のプラグイン |
 | `crates/ferritron-vulkan` | ネイティブ Vulkan: パーシステントカーネル、Tensor コア（Slang シェーダー、SPIR-V 同梱） |
 | `crates/ferritron-graph` | ノードグラフ: レイテンシ補正、CPU/GPU の自動配置 |
@@ -1471,6 +1561,7 @@ C ABI には `ferritron.describe.v1` が加わりました。パラメータの�
 | `examples/gpu-chain` | Ferritron Chain: 1つのグラフの3つのモジュールを境界を越えて融合 |
 | `examples/cpp-gain` | `ferritron.hpp` を使って C++ で書いたプラグイン |
 | `examples/csharp-gain` | C# で書いたプラグイン（NativeAOT のコンパニオンライブラリ） |
+| `examples/blood-gain` / `blood-synth` | Blood で書いたエフェクトとシンセサイザー（コンパニオンライブラリ） |
 | `examples/wasm-sandbox` | 分離レベル 2: WebAssembly サンドボックス内の `examples/wasm-crusher` |
 | `examples/gain-match` | DirectLink: エフェクトを挟むゲインマッチのペア |
 | `examples/gpu-modal` | GPU モーダルシンセサイザーのサンプル（インストゥルメント、レイテンシを報告） |
@@ -1486,7 +1577,7 @@ C ABI には `ferritron.describe.v1` が加わりました。パラメータの�
 
 Ferritron のすべてのクレートは1つのバージョンを共有します（現在 **2.0.0**）。
 [CHANGELOG.md](CHANGELOG.md) を参照してください。プラグインでは
-`ferritron = { path = "...", version = "2.0.0" }` で固定できます。`ferritron::VERSION` と
+`ferritron = { path = "...", version = "3.0.0" }` で固定できます。`ferritron::VERSION` と
 `cargo ferritron --version` で確認できます。
 
 > **Ferritron 1.4.x 以前は非推奨です。** 新しい開発には 2.0.0 を使い、既存のプラグインも

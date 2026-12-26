@@ -4,8 +4,43 @@
 
 Ferritron における主な変更点です。バージョンは [Semantic Versioning](https://semver.org/) に従い、
 ワークスペース内のすべてのクレートが 1 つのバージョンを共有します（`Cargo.toml` の
-`[workspace.package]`）。プラグインからは `ferritron = { path = "...", version = "2.0.0" }` のように
+`[workspace.package]`）。プラグインからは `ferritron = { path = "...", version = "3.0.0" }` のように
 バージョンを指定でき、実行時には `ferritron::VERSION` で読み取れます。
+
+## 3.0.0 Experimental 1 — 2026-12-26
+
+Blood でプラグインを書けるようにした、試用のためのリリースです。`experimental` ブランチで公開しています。
+安定した版が必要なら 2.5.0 Alpha 8（`main`）を使ってください。
+
+プラグインのコード、C ABI（版 3）、パラメータの ID、保存データを壊す変更はありません。すべてのクレートが 3.0.0 なので、
+版の指定が `version = "2.x"` のプラグインは `"3.0.0"` に書き換えてください（`docs/migration-3.0.md`）。
+このあとの 2.5.1 の変更も含みます。
+
+- Blood（実験的）: [Blood](https://blood-lang.org) でプラグインを書けるようにしました（`bindings/blood`、
+  `crates/ferritron-blood`）。C++ や C# と同じく、C ABI は Blood 側が実装します。サンプルは
+  `examples/blood-gain` と `examples/blood-synth`。Blood 0.0.23 と Windows x64 だけで確認しています。
+  コンパイラは別に必要です。
+  値の平滑化、対数スケール、選択肢の名前、MIDI 入力、余韻の長さに対応します。
+  blood-gain は HTML エディタを埋め込み、blood-synth は Blood の `pkg/audio` のスカラー近似で正弦波を生成します。
+- コンパニオンライブラリ（Blood など、Ferritron の C ABI を実装したライブラリ）に、HTML のエディタを付けられるようにしました
+  （`ferritron_macros::companion_web!`）。[ZKR の画面](docs/zkr.md#companion)を付けるための入口もあります。
+  エディタは、キーや種類がライブラリと合わない場合に `ferritron-companion.log` に記録します。
+
+## 2.5.1 — 単独では未公開（3.0.0 Experimental 1 に含む）
+
+不具合の修正と、FNG の小さな追加です。破壊的変更はなく、`version = "2.5.0"` の指定で受け入れられます。
+
+- FNG: 記録した描画命令を読み取れるようにしました（`Scene::commands`、`fng::Command`、`Stops::iter`）。
+  FNG のエディタの絵を、別のレンダラ（ZKR など）で描くためのものです。
+- macOS の gpu-view: ⌘ を押しながらのキー（⌘C、⌘V、⌘A など）が、ホストのメニューより先に、フォーカスのあるエディタへ届くようにしました
+  （`wants_key` が true のものだけ）。⌘ や Control を押している間の文字は、`Input::Char` として届きません。
+
+- GPU エディタ（Windows、D3D12）: GPU のデバイスを失ったあと（エラー、ドライバの更新やリセット）、
+  エディタが約 5 秒止まっていた不具合を直しました。新しいデバイスに古いサーフェスを使い回していたため、
+  1 回目の作り直しが必ず失敗し、次の試行を待っていました。サーフェスも作り直すようにし、
+  約 0.3 秒で描画に戻ります。切り替わるまでは最後のフレームが表示されたままです。
+  デバイスを明示的に破棄（`wgpu::Device::destroy`）したときにプロセスごと終了する問題も直りました。
+  macOS も同じ処理になりますが、型確認のみです。
 
 ## 2.5.0 Alpha 8 — 2026-12-21
 

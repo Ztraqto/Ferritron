@@ -15,6 +15,18 @@ A simple, fast and extensible audio plugin framework written in Rust.
 > clap-validator (0 failures). See [docs/architecture.md](docs/architecture.md)
 > (Japanese) for the design and roadmap.
 
+## New in 3.0.0 Experimental 1
+
+A release for trying things out, published on the `experimental` branch. For a steadier version use
+[2.5.0 Alpha 8 on the `main` branch](https://github.com/Ztraqto/Ferritron/tree/main).
+Nothing breaks plugin code, but a plugin that pins `"2.x"` has to change the pin to `"3.0.0"`
+([docs/migration-3.0.md](docs/migration-3.0.md), Japanese).
+
+| Feature | What it does | How / details | Status |
+|---|---|---|---|
+| Plugins in Blood | After Rust, C++ and C#, the audio code can be written in [Blood](https://blood-lang.org). The Blood side implements the C ABI; the result is a VST3 and a CLAP | [Writing plugins in Blood](#writing-plugins-in-blood-experimental), `examples/blood-gain`, `examples/blood-synth` | Experimental; tested with Blood 0.0.23 on Windows x64, not in a DAW |
+| HTML editors for companion libraries | A plugin whose library implements the C ABI (Blood and others) can embed an HTML editor | `ferritron_macros::companion_web!`, `examples/blood-gain` | Experimental |
+
 ## New in 2.5.0 Alpha 8
 
 New since 2.1.0 Alpha 6 (2.2.0 Alpha 7 was not published on its own, so it is included here). No breaking changes.
@@ -733,6 +745,85 @@ later) and, for NativeAOT on Windows, the Visual Studio C++ tools.
 
 Other languages with their own runtime (Python, for example) plug in the
 same way: a companion library that exports `ferritron_plugin_entry`.
+
+### Writing plugins in Blood (experimental)
+
+`bindings/blood/ferritron.blood` turns a [Blood](https://blood-lang.org) package into a Ferritron plugin.
+As in C++ and C#, the Blood side implements the C ABI itself:
+
+```text
+// blood/plugin.blood
+namespace plugin
+
+pub const INFO: ferritron.PluginInfo =
+    ferritron.PluginInfo { id: "com.example.gain", name: "Gain", vendor: "Example" }
+pub const PARAMS: [ferritron.Param; 1] = [
+    ferritron.Param { key: "gain", name: "Gain", unit: "dB", min: -60.0, max: 12.0 },
+]
+
+pub struct Plugin {}
+
+pub fn Plugin.new(_setup: ferritron.Setup) -> Plugin { Plugin {} }
+
+impl ferritron.Process for Plugin {
+    fn process(mut _p: Self, block: ferritron.Block, mut audio: ferritron.Audio) {
+        let gain = ferritron.db_to_gain(block.params[0])
+        for c in 0..audio.channels() {
+            let samples = audio.channel(c)
+            for s in mut samples { s *= gain }
+        }
+    }
+}
+```
+
+Parameter changes take effect at their exact sample, a bypass parameter is added and state is saved.
+`audio` is the host's own buffers, without a copy. Notes are in `block.notes`, the sidechain in
+`block.sidechain(c)`, tempo and position in `block.transport`. Write `reset` and `latency` only when
+needed. If Blood traps (an index out of range, for example), that instance is silent until the host
+activates it again. `process` must not allocate.
+
+`smooth_ms: 10.0` in a `Param` makes its value move in a straight line; read it per sample with
+`block.param_at(index, sample)`. `log: true` is a logarithmic scale, and `choices: "Off|Low|High"` (with
+`steps: 2`) names the steps. MIDI such as CC and pitch bend is in `block.midi`; an effect asks for it with
+`midi_input: true` in its `PluginInfo`. `tail` returns how long the plugin rings on, in samples; without
+it hosts are told that the length is unknown.
+
+The bypass switches at once (no crossfade, no latency compensation); after it the plugin's `reset` is
+called before it runs again.
+
+As in C#, the library is a *companion*: the plugin binary is a small Rust crate with the format
+adapters and `ferritron_core::companion_plugin!("Gain.dll")`; `ferritron_blood::build("blood", "Gain")`
+in its `build.rs` builds the library. See [examples/blood-gain](examples/blood-gain) and
+[examples/blood-synth](examples/blood-synth). The synth uses the scalar `fast_sin01` and
+`wrap01` from Blood 0.0.23's `pkg/audio` (MIT, see `blood/LICENSE.audio`). This keeps the package
+offline and its capability list empty. Depending on `audio` via `.Blood` requires `.Fs` in both
+the dependency grant and the plugin's capabilities, plus a populated package cache.
+
+For an embedded HTML editor, add `ferritron-web` and `ferritron-macros` to the shell, set
+`[view]` as in blood-gain, and replace the entry macro with
+`ferritron_macros::companion_web!("Gain.dll", &[("gain", Float), ("invert", Bool)]);`.
+List each non-bypass key once. The shell checks IDs and step counts on open. It reads bounds,
+names, units, conversions and formatted values from the library. Use `Int` for unit steps and
+`Enum` for zero-based choices labelled by the library. Bypass is in `ferritron.builtins["ferritron.bypass"]`.
+The editor runs in the host process and honors `preload`. Without a Rust instance, `instance` is null,
+`send` does nothing, message and stream listeners receive nothing, and `t` returns its key.
+The UI can provide its own translations. The same interface accepts other Ferritron ABI companions.
+
+For a ZKR screen, add `zkr-ferritron` and `ferritron-macros` to the shell and use
+`zkr_ferritron::companion_zkr!("Gain.dll", "ui/main.zkr", &[("gain", Float), ("invert", Bool)]);`.
+Blood still processes the audio. See [setup and limits](docs/zkr.md#companion) and
+`examples/blood-gain` in the ZKR repository. Both HTML and ZKR editors report mismatched
+keys or kinds in `%TEMP%/ferritron-companion.log`.
+
+The compiler is not included: [install Blood](https://github.com/anomalyco/blood) so that it is on PATH,
+or set the environment variable `BLOOD` to `blood`'s path. Without it the build goes on with a warning and
+the plugin is empty. Windows also needs LLVM (Clang, lld-link) and the Visual Studio C++ tools. Plugins
+are built for any x86-64 CPU; `BLOOD_CPU=x86-64-v3` uses AVX2, which can be faster.
+
+Blood is before its 1.0, promises no compatibility and is not recommended for production by its authors.
+This was tested with Blood 0.0.23 on Windows x64 only; macOS and Linux are untested. Mono and stereo are
+supported. Not supported yet: MIDI output, note expression, WebAssembly, iOS
+and Android.
 
 ### ARA 2 (Audio Random Access)
 
@@ -1548,6 +1639,7 @@ WAM and the Android app).
 | `crates/ferritron-gpu` | GPU compute backend (`Convolver`, IIR banks, graph nodes; wgpu) |
 | `crates/ferritron-slang` | Build-time Slang kernel compiler (WGSL + C++) |
 | `bindings/csharp` | C# binding (`Ferritron.cs`) |
+| `bindings/blood` / `crates/ferritron-blood` | Blood binding and its build-script helper (experimental) |
 | `crates/ferritron-wasm` | Isolation Level 2: plugins in a wasmtime sandbox |
 | `crates/ferritron-vulkan` | Native Vulkan: persistent kernels, Tensor cores (Slang shaders, SPIR-V kept) |
 | `crates/ferritron-graph` | Node graph: latency compensation, automatic CPU/GPU placement |
@@ -1558,6 +1650,7 @@ WAM and the Android app).
 | `examples/gpu-chain` | Ferritron Chain: three modules in one graph, fused across their borders |
 | `examples/cpp-gain` | A plugin written in C++ with `ferritron.hpp` |
 | `examples/csharp-gain` | A plugin written in C# (NativeAOT companion library) |
+| `examples/blood-gain` / `blood-synth` | An effect and a synthesizer written in Blood (companion libraries) |
 | `examples/wasm-sandbox` | Isolation Level 2: `examples/wasm-crusher` in a WebAssembly sandbox |
 | `examples/gain-match` | DirectLink: a gain-match pair around an effect |
 | `examples/gpu-modal` | GPU modal synthesizer example (instrument, reports latency) |
@@ -1573,7 +1666,7 @@ WAM and the Android app).
 
 All Ferritron crates share one version (currently **2.0.0**); see
 [CHANGELOG.en.md](CHANGELOG.en.md). Pin it in a plugin with
-`ferritron = { path = "...", version = "2.0.0" }`; `ferritron::VERSION` and
+`ferritron = { path = "...", version = "3.0.0" }`; `ferritron::VERSION` and
 `cargo ferritron --version` report it.
 
 > **Ferritron 1.4.x and older are deprecated.** Use 2.0.0 for new work and move existing

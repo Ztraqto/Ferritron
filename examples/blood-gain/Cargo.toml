@@ -1,0 +1,23 @@
+[package]
+name = "blood-gain"
+description = "Ferritron Blood example: a gain plugin written in Blood"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Format adapters and embedded web editor: the plugin itself is Blood (blood/plugin.blood).
+# The core's default parts (the C ABI host has no `ferritron` crate to choose them).
+ferritron-core = { workspace = true, features = ["mcp", "directlink", "megalink", "share", "isolation", "hot-reload"] }
+ferritron-vst3.workspace = true
+ferritron-clap.workspace = true
+
+ferritron-web.workspace = true
+ferritron-macros.workspace = true
+
+[build-dependencies]
+ferritron-blood.workspace = true

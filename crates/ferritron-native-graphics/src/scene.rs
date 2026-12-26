@@ -60,6 +60,14 @@ impl Stops {
     pub fn is_empty(&self) -> bool {
         self.n == 0
     }
+    /// The stops as `(offset, color)`.
+    pub fn iter(&self) -> impl Iterator<Item = (f32, Color)> + '_ {
+        self.offsets
+            .iter()
+            .copied()
+            .zip(self.colors.iter().copied())
+            .take(self.len())
+    }
     /// The color at position `t` (straight alpha, sRGB).
     pub fn color_at(&self, t: f32) -> Color {
         let n = self.n as usize;
@@ -251,7 +259,7 @@ pub(crate) fn layer_scale(current: &crate::geom::Affine, base: f32, size: (f32, 
 
 /// A positioned glyph in a [`GlyphRun`], in the local coordinates of the scene.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct SceneGlyph {
+pub struct SceneGlyph {
     pub glyph: u16,
     pub x: f32,
     pub y: f32,
@@ -288,6 +296,14 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 fn fnv(mut h: u64, v: u32) -> u64 {
     h ^= v as u64;
     h.wrapping_mul(FNV_PRIME)
+}
+
+impl std::fmt::Debug for Scene {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Scene")
+            .field("commands", &self.ops.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Scene {
@@ -1055,5 +1071,244 @@ mod tests {
             Color::BLACK,
         );
         assert_eq!(s.len(), 3);
+    }
+}
+
+/// One recorded command, as [`Scene::commands`] reads it: for another renderer that draws the
+/// same picture. Coordinates are the scene's (logical pixels, under the transforms pushed before).
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub enum Command<'a> {
+    Rect {
+        rect: Rect,
+        paint: &'a Paint,
+    },
+    RoundRect {
+        rect: Rect,
+        radius: f32,
+        paint: &'a Paint,
+    },
+    Ellipse {
+        center: Point,
+        rx: f32,
+        ry: f32,
+        paint: &'a Paint,
+    },
+    Line {
+        a: Point,
+        b: Point,
+        width: f32,
+        cap: Cap,
+        paint: &'a Paint,
+    },
+    /// Joined round.
+    Polyline {
+        points: &'a [Point],
+        width: f32,
+        cap: Cap,
+        paint: &'a Paint,
+    },
+    /// The area between a polyline and `y = baseline`.
+    FillUnder {
+        points: &'a [Point],
+        baseline: f32,
+        paint: &'a Paint,
+    },
+    FillPath {
+        verbs: &'a [Verb],
+        points: &'a [Point],
+        rule: FillRule,
+        paint: &'a Paint,
+    },
+    StrokePath {
+        verbs: &'a [Verb],
+        points: &'a [Point],
+        stroke: &'a Stroke,
+        paint: &'a Paint,
+    },
+    Shadow {
+        rect: Rect,
+        radius: f32,
+        style: ShadowStyle,
+    },
+    BackdropBlur {
+        rect: Rect,
+        radius: f32,
+        blur: f32,
+    },
+    Image {
+        image: ImageId,
+        dst: Rect,
+        sampling: Sampling,
+    },
+    /// Glyphs of one font at one size, each placed by its origin on the baseline.
+    Glyphs {
+        font: &'a std::sync::Arc<crate::font::FontData>,
+        size: f32,
+        glyphs: &'a [SceneGlyph],
+        paint: &'a Paint,
+    },
+    /// Rounded to whole device pixels under a scale and translation (see
+    /// [`Scene::push_clip_rect`]).
+    PushClipRect(Rect),
+    PushClipRoundRect {
+        rect: Rect,
+        radius: f32,
+    },
+    PushClipPath {
+        verbs: &'a [Verb],
+        points: &'a [Point],
+        rule: FillRule,
+    },
+    PopClip,
+    PushTransform(Affine),
+    PopTransform,
+    PushOpacity(f32),
+    PopOpacity,
+    /// A cached layer: its content, clipped to `size`, at the current transform.
+    Layer {
+        size: (f32, f32),
+        scene: &'a Scene,
+    },
+}
+
+impl Scene {
+    /// The recorded commands, in drawing order.
+    pub fn commands(&self) -> impl Iterator<Item = Command<'_>> {
+        self.ops.iter().map(|op| self.command(op))
+    }
+
+    fn command(&self, op: &Op) -> Command<'_> {
+        let paint = |i: u32| &self.paints[i as usize];
+        let points = |a: u32, b: u32| &self.pts[a as usize..b as usize];
+        let verbs = |p: &PathRef| &self.verbs[p.v0 as usize..p.v1 as usize];
+        match *op {
+            Op::Rect { rect, paint: p } => Command::Rect {
+                rect,
+                paint: paint(p),
+            },
+            Op::RoundRect {
+                rect,
+                radius,
+                paint: p,
+            } => Command::RoundRect {
+                rect,
+                radius,
+                paint: paint(p),
+            },
+            Op::Ellipse {
+                center,
+                rx,
+                ry,
+                paint: p,
+            } => Command::Ellipse {
+                center,
+                rx,
+                ry,
+                paint: paint(p),
+            },
+            Op::Line {
+                a,
+                b,
+                width,
+                cap,
+                paint: p,
+            } => Command::Line {
+                a,
+                b,
+                width,
+                cap,
+                paint: paint(p),
+            },
+            Op::Polyline {
+                p0,
+                p1,
+                width,
+                cap,
+                paint: p,
+            } => Command::Polyline {
+                points: points(p0, p1),
+                width,
+                cap,
+                paint: paint(p),
+            },
+            Op::FillUnder {
+                p0,
+                p1,
+                baseline,
+                paint: p,
+            } => Command::FillUnder {
+                points: points(p0, p1),
+                baseline,
+                paint: paint(p),
+            },
+            Op::FillPath {
+                ref path,
+                rule,
+                paint: p,
+            } => Command::FillPath {
+                verbs: verbs(path),
+                points: points(path.p0, path.p1),
+                rule,
+                paint: paint(p),
+            },
+            Op::StrokePath {
+                ref path,
+                stroke,
+                paint: p,
+            } => Command::StrokePath {
+                verbs: verbs(path),
+                points: points(path.p0, path.p1),
+                stroke: &self.strokes[stroke as usize],
+                paint: paint(p),
+            },
+            Op::Shadow {
+                rect,
+                radius,
+                style,
+            } => Command::Shadow {
+                rect,
+                radius,
+                style,
+            },
+            Op::BackdropBlur { rect, radius, blur } => Command::BackdropBlur { rect, radius, blur },
+            Op::Image {
+                image,
+                dst,
+                sampling,
+            } => Command::Image {
+                image,
+                dst,
+                sampling,
+            },
+            Op::Glyphs { run, paint: p } => {
+                let r = &self.runs[run as usize];
+                Command::Glyphs {
+                    font: &r.font,
+                    size: r.size,
+                    glyphs: &self.glyphs[r.g0 as usize..r.g1 as usize],
+                    paint: paint(p),
+                }
+            }
+            Op::PushClipRect(rect) => Command::PushClipRect(rect),
+            Op::PushClipRoundRect { rect, radius } => Command::PushClipRoundRect { rect, radius },
+            Op::PushClipPath { ref path, rule } => Command::PushClipPath {
+                verbs: verbs(path),
+                points: points(path.p0, path.p1),
+                rule,
+            },
+            Op::PopClip => Command::PopClip,
+            Op::PushTransform(t) => Command::PushTransform(t),
+            Op::PopTransform => Command::PopTransform,
+            Op::PushOpacity(o) => Command::PushOpacity(o),
+            Op::PopOpacity => Command::PopOpacity,
+            Op::Layer(i) => {
+                let l = &self.layers[i as usize];
+                Command::Layer {
+                    size: l.size,
+                    scene: &l.scene,
+                }
+            }
+        }
     }
 }

@@ -5,8 +5,43 @@
 All notable changes to Ferritron. Versions follow [Semantic Versioning](https://semver.org/):
 every crate of the workspace shares one version (`[workspace.package]` in
 `Cargo.toml`). A plugin can pin it with
-`ferritron = { path = "...", version = "2.0.0" }`, and read it at run time as
+`ferritron = { path = "...", version = "3.0.0" }`, and read it at run time as
 `ferritron::VERSION`.
+
+## 3.0.0 Experimental 1 — 2026-12-26
+
+A release for trying out plugins written in Blood, published on the `experimental` branch. For a
+steadier version use 2.5.0 Alpha 8 (`main`).
+
+Nothing breaks plugin code, the C ABI (version 3), parameter IDs or saved data. Every crate is 3.0.0,
+so a plugin that pins `version = "2.x"` has to change the pin to `"3.0.0"` (`docs/migration-3.0.md`,
+Japanese). The changes of 2.5.1 below are included.
+
+- Blood (experimental): plugins can be written in [Blood](https://blood-lang.org) (`bindings/blood`,
+  `crates/ferritron-blood`). As in C++ and C#, the Blood side implements the C ABI itself. Examples:
+  `examples/blood-gain`, `examples/blood-synth`. Tested with Blood 0.0.23 on Windows x64 only; the
+  compiler is installed separately.
+  Smoothed values, logarithmic scales, named choices, MIDI input and tail lengths are supported.
+  Blood Gain embeds an HTML editor. Blood Synth uses the scalar sine approximation from Blood's `pkg/audio`.
+- Companion libraries (Blood, or any library that implements Ferritron's C ABI) can have an HTML
+  editor (`ferritron_macros::companion_web!`), and there is an entry point for
+  [ZKR screens](docs/zkr.md#companion). Editors log mismatched keys or kinds in `ferritron-companion.log`.
+
+## 2.5.1 — not published on its own; included in 3.0.0 Experimental 1
+
+A fix and small additions. No breaking changes; a pin of `version = "2.5.0"` accepts it.
+
+- FNG: a scene's recorded commands can be read (`Scene::commands`, `fng::Command`, `Stops::iter`),
+  so that another renderer (such as ZKR) can draw an FNG editor's picture.
+- gpu-view on macOS: a key pressed with Command (⌘C, ⌘V, ⌘A, ...) goes to the focused editor before
+  the host's menu (only editors whose `wants_key` is true). Text typed while Command or Control is
+  held is not sent as `Input::Char`.
+- GPU editors (Windows, D3D12): after the GPU's device was lost (an error, a driver update or
+  reset) the editor stood still for about five seconds. The new device was given the old surface,
+  so the first attempt always failed and the view waited for the next one. The surface is now made
+  again too, and the editor draws again after about 0.3 s; its last frame stays until then. The
+  process also no longer ends when the device is destroyed on purpose (`wgpu::Device::destroy`).
+  macOS takes the same path (type-checked only).
 
 ## 2.5.0 Alpha 8 — 2026-12-21
 

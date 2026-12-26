@@ -1,0 +1,1289 @@
+// Written by ferritron-blood from bindings/blood. Do not edit.
+
+/// Write Ferritron plugins in Blood (https://blood-lang.org).
+///
+/// The package becomes a native library that exports `ferritron_plugin_entry`, the C ABI of
+/// ferritron_abi.h, as plugins in C++ and C# do. A small Rust crate with the format adapters
+/// loads it as a companion (`ferritron_core::companion_plugin!`); nothing but this file stands
+/// between the C ABI and the plugin. The package's `plugin.blood`:
+///
+///     namespace plugin
+///
+///     pub const INFO: ferritron.PluginInfo =
+///         ferritron.PluginInfo { id: "com.example.gain", name: "Gain", vendor: "Example" }
+///     pub const PARAMS: [ferritron.Param; 1] = [
+///         ferritron.Param { key: "gain", name: "Gain", unit: "dB", min: -60.0, max: 12.0 },
+///     ]
+///
+///     pub struct Plugin {}
+///
+///     pub fn Plugin.new(_setup: ferritron.Setup) -> Plugin { Plugin {} }
+///
+///     impl ferritron.Process for Plugin {
+///         fn process(mut _p: Self, block: ferritron.Block, mut audio: ferritron.Audio) {
+///             let gain = ferritron.db_to_gain(block.params[0])
+///             for c in 0..audio.channels() {
+///                 let samples = audio.channel(c)
+///                 for s in mut samples { s *= gain }
+///             }
+///         }
+///     }
+///
+/// As in C++ and C#, parameter changes take effect at their exact sample (the block is split
+/// there), a bypass parameter is added and state is saved. A trap (an index out of range, an
+/// integer overflow) never reaches the host: the plugin outputs silence until the host activates
+/// it again. The Rust side that loads the library flushes denormals around `process`.
+///
+/// `process` runs on the audio thread: do not allocate there. The plugin is moved out of its box
+/// and back for every call, so keep large buffers in a `Vec` made in `Plugin.new`.
+///
+/// 64-bit targets only.
+///
+/// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace ferritron
+
+@derive(Copy)
+pub enum Kind { Effect, Instrument }
+
+pub struct PluginInfo {
+    /// Reverse-domain identifier; never changes.
+    pub id: str
+    pub name: str
+    pub vendor: str
+    pub version: str = "0.1.0"
+    pub url: str = ""
+    pub email: str = ""
+    pub kind: Kind = Kind.Effect
+    /// Whether the plugin has a sidechain input, as wide as the main one.
+    pub sidechain: bool = false
+    /// Request MIDI input for an effect. Instruments already receive it.
+    pub midi_input: bool = false
+}
+
+/// A parameter: plain values from `min` to `max`, `steps` > 0 for stepped ones.
+pub struct Param {
+    /// Stable: the parameter's ID is derived from it.
+    pub key: str
+    pub name: str
+    pub unit: str = ""
+    pub min: f64 = 0.0
+    pub max: f64 = 1.0
+    pub default: f64 = 0.0
+    pub steps: u32 = 0
+    /// Labels separated by | in step order, including both endpoints.
+    pub choices: str = ""
+    pub log: bool = false
+    /// Linear ramp in plain units for a continuous parameter.
+    pub smooth_ms: f64 = 0.0
+}
+
+/// What the plugin is made for. `Plugin.new` gets it at every activation.
+@derive(Copy)
+pub struct Setup {
+    pub sample_rate: f64
+    /// The most frames `process` gets at once.
+    pub max_block: u64
+}
+
+/// A note starting (`on` 1) or ending (`on` 0), at sample `offset` of the stretch.
+@repr(C)
+@derive(Copy)
+pub struct Note {
+    pub offset: u32
+    pub on: u32
+    /// 0 to 127, 60 = middle C.
+    pub key: u32
+    /// 0 to 15.
+    pub channel: u32
+    /// The host's note ID, or -1.
+    pub id: i32
+    /// 0.0 to 1.0.
+    pub velocity: f32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Midi {
+    pub offset: u32
+    /// Status without channel bits (e.g. 0xB0 for CC).
+    pub status: u8
+    pub channel: u8
+    pub data1: u8
+    pub data2: u8
+}
+
+/// The host's transport at the start of the stretch. What the host does not say is 0 (`tempo`:
+/// 120, `numerator` and `denominator`: 4).
+@repr(C)
+@derive(Copy)
+pub struct Transport {
+    pub sample_rate: f64
+    /// Beats per minute.
+    pub tempo: f64
+    /// The position and the current bar's start, in quarter notes from the project start.
+    pub position_beats: f64
+    pub bar_start_beats: f64
+    /// The position in samples from the project start.
+    pub position_samples: i64
+    pub numerator: u32
+    pub denominator: u32
+    /// 1 while the host plays.
+    pub playing: u32
+    /// 1 while the host renders offline (bounce, export).
+    pub offline: u32
+}
+
+// One audio-owned slot per smoothed parameter. Keep the current stretch's
+// ramp available until the plugin returns.
+@repr(C)
+@derive(Copy)
+priv struct Ramp {
+    index: u64
+    target: f64
+    step: f64
+    remaining: u64
+}
+
+/// Plain value at sample i, including any linear smoothing.
+@inline
+pub fn Block.param_at(b: Block, index: u64, i: u64) -> f64 {
+    let start = b.params[index]
+    for r in b.ramps {
+        if r.index == index {
+            if i >= r.remaining { return r.target }
+            return start + r.step * i.to_f64()
+        }
+    }
+    start
+}
+
+/// One stretch between automation points.
+pub struct Block {
+    pub frames: u64
+    /// Plain values at the start of this stretch, in the order of `PARAMS`.
+    pub params: [f64]
+    pub notes: [Note]
+    /// Up to 512 messages, with offsets relative to this stretch like notes.
+    pub midi: [Midi]
+    priv ramps: [Ramp]
+    pub transport: Transport
+    priv side_left: [f32]
+    priv side_right: [f32]
+}
+
+/// 0 when nothing is connected to the sidechain.
+pub fn Block.sidechain_channels(b: Block) -> u64 {
+    if b.side_right.len() > 0 { 2 } else if b.side_left.len() > 0 { 1 } else { 0 }
+}
+
+/// Channel `c` of the sidechain input.
+pub fn Block.sidechain(b: Block, c: u64) -> [f32] from { b } {
+    if c == 0 { b.side_left } else { b.side_right }
+}
+
+/// The host's own buffers: input on entry, output on return. Mono or stereo.
+pub struct Audio { priv left: [f32], priv right: [f32], priv count: u64 }
+
+pub fn Audio.channels(a: Audio) -> u64 { a.count }
+
+/// The samples of channel `c`, to change in place: `let samples = audio.channel(c)`.
+@inline
+pub fn Audio.channel(mut a: Audio, c: u64) -> [f32] from { a } {
+    if c == 0 { a.left } else { a.right }
+}
+
+@inline
+pub fn Audio.get(a: Audio, c: u64, i: u64) -> f32 { if c == 0 { a.left[i] } else { a.right[i] } }
+
+/// Sets sample `i` of channel `c`.
+@inline
+pub fn Audio.set(mut a: Audio, c: u64, i: u64, value: f32) {
+    if c == 0 { a.left[i] = value } else { a.right[i] = value }
+}
+
+/// The plugin. `Plugin.new` is a plain function next to it.
+pub trait Process {
+    fn process(mut p: Self, block: Block, mut audio: Audio);
+    /// Clears delay lines, voices and filter memory.
+    fn reset(mut _p: Self) {}
+    /// The delay the plugin adds, in samples; read once after `Plugin.new`.
+    fn latency(_p: Self) -> u32 { 0 }
+    /// How long the plugin sounds after its input stopped, in samples without the latency; read
+    /// once after `Plugin.new`. Hosts may stop calling a plugin after it.
+    fn tail(_p: Self) -> u32 { TAIL_UNKNOWN }
+}
+
+/// No length is known, or the sound never ends.
+pub const TAIL_UNKNOWN: u32 = 0xffffffff
+
+pub fn db_to_gain(db: f64) -> f32 { std.f64.pow(10.0, db / 20.0).to_f32() }
+
+/// The frequency of a MIDI key in Hz (69 = 440 Hz).
+pub fn key_to_hz(key: u32) -> f64 { 440.0 * std.f64.exp2((key.to_f64() - 69.0) / 12.0) }
+
+// --- Memory shared with the host ------------------------------------------------------------
+//
+// Blood has no global variables. The C ABI needs a few: `ferritron_blood_shared` (in the C
+// file, `ferritron.g.c`) holds the addresses below. `ferritron_plugin_entry` fills them once,
+// before the host can call anything else; nothing changes them later.
+
+priv const SHARED_API: u64 = 0
+priv const SHARED_LATENCY: u64 = 1
+priv const SHARED_ROWS: u64 = 2
+/// Parameters, with the bypass at the end.
+priv const SHARED_COUNT: u64 = 3
+priv const SHARED_SLEEP: u64 = 4
+priv const SHARED_RAMPS: u64 = 5
+
+/// A parameter as the functions below use it; its texts live as long as the library.
+@repr(C)
+@derive(Copy)
+priv struct Row {
+    id: u32
+    steps: u32
+    min: f64
+    max: f64
+    default: f64
+    name: abi.Str
+    unit: abi.Str
+    labels: u64
+    log: bool
+    smooth_ms: f64
+}
+
+// An instance is a block of aligned 8-byte words. Only targets, latency,
+// tail and the state-load generation are shared. Access those via C atomics.
+// Audio owns the plain values, ramps, event buffers and queue positions.
+priv const AT_PLUGIN: u64 = 0
+priv const AT_FAILED: u64 = 1
+priv const AT_LATENCY: u64 = 2
+priv const AT_RATE: u64 = 3
+priv const AT_TAIL: u64 = 4
+priv const AT_GENERATION: u64 = 5
+priv const AT_SEEN: u64 = 6
+/// 1 after a stretch in which the bypass kept the plugin from running.
+priv const AT_SKIPPED: u64 = 7
+priv const AT_VALUES: u64 = 8
+
+priv const MAX_NOTES: u64 = 512
+/// `Note` in words.
+priv const NOTE_WORDS: u64 = 3
+
+priv extern service C {
+    @c_symbol("ferritron_blood_shared")
+    fn shared() -> std.ffi.MutPtr<u64>;
+    fn load(base: u64, index: u64) -> u64 = "ferritron_blood_load";
+    fn store(base: u64, index: u64, value: u64) = "ferritron_blood_store";
+    fn calloc(count: u64, size: u64) -> u64 = "calloc";
+    fn free(address: u64) = "free";
+    /// `c_reset` below, through C so that a trap in it ends there.
+    fn reset(instance: u64) = "ferritron_blood_reset";
+    /// `c_run` below: its slices as the addresses and lengths they are in C.
+    fn run(
+        plugin: u64,
+        transport: Transport,
+        frames: u64,
+        params: u64,
+        num_params: u64,
+        notes: u64,
+        num_notes: u64,
+        midi: u64,
+        num_midi: u64,
+        ramps: u64,
+        num_ramps: u64,
+        left: u64,
+        left_len: u64,
+        right: u64,
+        right_len: u64,
+        side_left: u64,
+        side_left_len: u64,
+        side_right: u64,
+        side_right_len: u64,
+    ) -> u32 = "ferritron_blood_run";
+}
+
+priv fn shared(at: u64) -> u64 needs { std.Unsafe, C } { C.shared().read_at(at) }
+
+priv fn word(instance: u64, at: u64) -> u64 needs { std.Unsafe } {
+    std.ffi.Ptr.from_raw<u64>(instance).read_at(at)
+}
+priv fn set_word(instance: u64, at: u64, value: u64) needs { std.Unsafe } {
+    std.ffi.MutPtr.from_raw<u64>(instance).write_at(at, value)
+}
+
+/// Memory for one `T`, never freed.
+priv fn keep<T: std.Copy>(move value: T) -> u64 needs { std.Unsafe, C } {
+    let at = C.calloc(1, std.mem.size_of<T>())
+    std.ffi.MutPtr.from_raw<T>(at).write(move value)
+    at
+}
+
+priv fn keep_text(text: str) -> abi.Str needs { std.Unsafe, C } {
+    let bytes: [u8] = text
+    let at = C.calloc(bytes.len() + 1, 1)
+    for i in 0..bytes.len() { std.ffi.MutPtr.from_raw<u8>(at).write_at(i, bytes[i]) }
+    abi.Str { ptr: at, len: bytes.len().to_u32() }
+}
+
+// --- Parameters -----------------------------------------------------------------------------
+
+/// Same IDs as the Rust core (FNV-1a), so a plugin keeps its automation whichever language it is
+/// written in.
+priv fn fnv1a64(text: str, seed: u64) -> u64 {
+    let hash = 0xcbf2_9ce4_8422_2325 ^ seed
+    let bytes: [u8] = text
+    for b in bytes { hash = (hash ^ b.to_u64()).wrapping_mul(0x0000_0100_0000_01b3) }
+    hash
+}
+
+priv fn param_id(key: str) -> u32 {
+    let h = fnv1a64(key, 0)
+    ((h ^ (h >> 32)) & 0x7fff_ffff).to_u32()
+}
+
+/// Between 0 and 1; not a number is 0.
+priv fn unit_range(x: f64) -> f64 { if x >= 1.0 { 1.0 } else if x > 0.0 { x } else { 0.0 } }
+
+priv fn Row.normalize(r: Row, plain: f64) -> f64 {
+    if r.log && r.min > 0.0 && r.max > r.min {
+        if plain <= r.min { return 0.0 }
+        return unit_range(std.f64.ln(plain / r.min) / std.f64.ln(r.max / r.min))
+    }
+    if r.max > r.min { unit_range((plain - r.min) / (r.max - r.min)) } else { 0.0 }
+}
+
+priv fn Row.plain(r: Row, normalized: f64) -> f64 {
+    let n = unit_range(normalized)
+    let v = if r.log && r.min > 0.0 && r.max > r.min { r.min * std.f64.pow(r.max / r.min, n) }
+        else { r.min + (r.max - r.min) * n }
+    if r.steps == 0 { return v }
+    let step = (r.max - r.min) / r.steps.to_f64()
+    if step > 0.0 { r.min + step * std.f64.round((v - r.min) / step) } else { v }
+}
+
+priv fn row(index: u64) -> Row needs { std.Unsafe, C } {
+    std.ffi.Ptr.from_raw<Row>(shared(SHARED_ROWS)).read_at(index)
+}
+
+/// The parameter's index, or the number of parameters.
+priv fn index_of(id: u32) -> u64 needs { std.Unsafe, C } {
+    let count = shared(SHARED_COUNT)
+    for i in 0..count { if row(i).id == id { return i } }
+    count
+}
+
+priv fn value(instance: u64, index: u64) -> f64 needs { std.Unsafe, C } {
+    std.f64.from_bits(C.load(instance, AT_VALUES + index))
+}
+
+priv fn set_value(instance: u64, id: u32, normalized: f64) -> bool needs { std.Unsafe, C } {
+    let i = index_of(id)
+    if i == shared(SHARED_COUNT) { return false }
+    C.store(instance, AT_VALUES + i, unit_range(normalized).to_bits())
+    true
+}
+
+priv fn bypassed(instance: u64) -> bool needs { std.Unsafe, C } {
+    value(instance, shared(SHARED_COUNT) - 1) >= 0.5
+}
+
+/// `v` with `digits` (0 or 2) digits after the point.
+priv fn decimal(v: f64, digits: u32) -> str {
+    let scale: i64 = if digits == 0 { 1 } else { 100 }
+    let n = std.f64.round(v * scale.to_f64()).to_i64()
+    let sign = if n < 0 { "-" } else { "" }
+    let a = if n < 0 { -n } else { n }
+    if digits == 0 { return "$sign$a" }
+    let (whole, tens, ones) = (a / 100, a / 10 % 10, a % 10)
+    "$sign$whole.$tens$ones"
+}
+
+// --- The C ABI ------------------------------------------------------------------------------
+// Every function answers 0 (false, NULL, a result without `OK`) after a trap.
+
+priv const KEY: std.hot.BoxKey<plugin.Plugin> = std.hot.box_key<plugin.Plugin>()
+
+priv const EVENT_NOTE_ON: u32 = 1
+priv const EVENT_NOTE_OFF: u32 = 2
+priv const EVENT_MIDI: u32 = 3
+priv const PARAM_LIST: u32 = 1
+priv const AUDIO_MIDI_INPUT: u32 = 1
+priv const PARAM_BYPASS: u32 = 2
+priv const AUDIO_SIDECHAIN: u32 = 2
+priv const RESULT_OK: u32 = 1
+
+priv const HAS_TEMPO: u32 = 1
+priv const HAS_TIME_SIGNATURE: u32 = 2
+priv const HAS_PLAYING: u32 = 4
+priv const HAS_POSITION_BEATS: u32 = 16
+priv const HAS_BAR_START: u32 = 32
+priv const HAS_POSITION_SAMPLES: u32 = 64
+priv const PROCESS_OFFLINE: u32 = 1
+
+/// The addresses of the functions below, checked against their signatures.
+priv extern service Table {
+    @c_symbol("ferritron_blood_create") fn create() -> std.ffi.CFn<fn() -> u64>;
+    @c_symbol("ferritron_blood_destroy") fn destroy() -> std.ffi.CFn<fn(u64)>;
+    @c_symbol("ferritron_blood_param_count") fn param_count() -> std.ffi.CFn<fn() -> u32>;
+    @c_symbol("ferritron_blood_param_info") fn param_info() -> std.ffi.CFn<fn(u32, Option<std.ffi.MutPtr<abi.ParamInfo>>) -> bool>;
+    @c_symbol("ferritron_blood_get_param") fn get_param() -> std.ffi.CFn<fn(u64, u32) -> f64>;
+    @c_symbol("ferritron_blood_set_param") fn set_param() -> std.ffi.CFn<fn(u64, u32, f64) -> bool>;
+    @c_symbol("ferritron_blood_to_plain") fn to_plain() -> std.ffi.CFn<fn(u32, f64) -> f64>;
+    @c_symbol("ferritron_blood_to_normalized") fn to_normalized() -> std.ffi.CFn<fn(u32, f64) -> f64>;
+    @c_symbol("ferritron_blood_format_param") fn format_param() -> std.ffi.CFn<fn(u32, f64, Option<std.ffi.MutPtr<u8>>, u32) -> i32>;
+    @c_symbol("ferritron_blood_parse_param") fn parse_param() -> std.ffi.CFn<fn(u32, move abi.Str, Option<std.ffi.MutPtr<f64>>) -> bool>;
+    @c_symbol("ferritron_blood_activate") fn activate() -> std.ffi.CFn<fn(u64, f64, u32) -> bool>;
+    @c_symbol("ferritron_blood_process") fn process() -> std.ffi.CFn<fn(u64, abi.ProcessData) -> abi.ProcessResult>;
+    @c_symbol("ferritron_blood_save_state") fn save_state() -> std.ffi.CFn<fn(u64, Option<std.ffi.MutPtr<u8>>, u32) -> u32>;
+    @c_symbol("ferritron_blood_load_state") fn load_state() -> std.ffi.CFn<fn(u64, Option<std.ffi.Ptr<u8>>, u32) -> bool>;
+    @c_symbol("ferritron_blood_get_extension") fn get_extension() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> u64>;
+    @c_symbol("ferritron_blood_reset") fn reset() -> std.ffi.CFn<fn(u64)>;
+    @c_symbol("ferritron_blood_tail") fn tail() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("ferritron_blood_latency") fn latency() -> std.ffi.CFn<fn(u64) -> u32>;
+}
+
+priv fn class_id(id: str) -> [u8; 16] {
+    let (a, b) = (fnv1a64(id, 0x6665_7272_6974_726f), fnv1a64(id, 0x6e00_0000_0000_0001))
+    let out: [u8; 16] = [0; 16]
+    for k in 0..8 {
+        out[k] = (a >> (56 - 8 * k) & 0xff).to_u8()
+        out[k + 8] = (b >> (56 - 8 * k) & 0xff).to_u8()
+    }
+    out
+}
+
+priv fn keep_info() -> u64 needs { std.Unsafe, C } {
+    let none = abi.Str { ptr: 0, len: 0 }
+    keep(abi.PluginInfo {
+        id: keep_text(plugin.INFO.id),
+        name: keep_text(plugin.INFO.name),
+        vendor: keep_text(plugin.INFO.vendor),
+        version: keep_text(plugin.INFO.version),
+        url: keep_text(plugin.INFO.url),
+        email: keep_text(plugin.INFO.email),
+        kind: match plugin.INFO.kind { .Effect => 0, .Instrument => 1 },
+        class_id: class_id(plugin.INFO.id),
+        isolation: 0,
+        // Empty texts and 0 IDs: the formats' defaults.
+        vst3_subcategories: none,
+        clap_features: none,
+        audio_flags: (if plugin.INFO.sidechain { AUDIO_SIDECHAIN } else { 0 }) |
+            (if plugin.INFO.midi_input { AUDIO_MIDI_INPUT } else { 0 }),
+        min_channels: 1,
+        max_channels: 2,
+        sidechain_channels: 0,
+        vst2_id: 0,
+    })
+}
+
+priv fn keep_row(at: u64, p: Param) -> bool needs { std.Unsafe, C } {
+    let labels: u64 = 0
+    let bytes: [u8] = p.choices
+    if bytes.len() > 0 {
+        if p.steps == 0 || p.log || p.steps.to_u64() >= bytes.len() { return false }
+        let text = keep_text(p.choices)
+        labels = C.calloc(p.steps.to_u64() + 1, std.mem.size_of<abi.Str>())
+        let (start, index): (u64, u64) = (0, 0)
+        for k in 0..bytes.len() + 1 {
+            if k < bytes.len() && bytes[k] != '|' { continue }
+            if k == start || index > p.steps.to_u64() { return false }
+            std.ffi.MutPtr.from_raw<abi.Str>(labels).write_at(index, abi.Str {
+                ptr: text.ptr + start, len: (k - start).to_u32(),
+            })
+            index += 1
+            start = k + 1
+        }
+        if index != p.steps.to_u64() + 1 { return false }
+    }
+    std.ffi.MutPtr.from_raw<Row>(shared(SHARED_ROWS)).write_at(at, Row {
+        id: param_id(p.key),
+        steps: p.steps,
+        min: p.min,
+        max: p.max,
+        default: p.default,
+        name: keep_text(p.name),
+        unit: keep_text(p.unit),
+        labels,
+        log: p.log,
+        smooth_ms: p.smooth_ms,
+    })
+    true
+}
+
+/// The library's only entry point: its function table, or NULL.
+@export("ferritron_plugin_entry")
+pub fn c_entry() -> u64 {
+    provide { std.Unsafe, C, Table } {
+        let globals = C.shared()
+        if globals.read_at(SHARED_API) != 0 { return globals.read_at(SHARED_API) }
+        if !abi.sizes_match() || std.mem.size_of<Note>() != NOTE_WORDS * 8 ||
+            std.mem.size_of<Midi>() != 8 || std.mem.size_of<Ramp>() % 8 != 0 { return 0 }
+        let count = plugin.PARAMS.len() + 1
+        globals.write_at(SHARED_ROWS, C.calloc(count, std.mem.size_of<Row>()))
+        globals.write_at(SHARED_COUNT, count)
+        let ramps: u64 = 0
+        for i in 0..count - 1 {
+            let p = plugin.PARAMS[i]
+            if p.smooth_ms > 0.0 {
+                if p.steps > 0 { return 0 }
+                ramps += 1
+            }
+            if !keep_row(i, p) { return 0 }
+        }
+        globals.write_at(SHARED_RAMPS, ramps)
+        globals.write_at(SHARED_SLEEP, keep(abi.SleepApi { tail: Table.tail().raw() }))
+        let _ = keep_row(count - 1, Param { key: "ferritron.bypass", name: "Bypass", steps: 1 })
+        globals.write_at(SHARED_LATENCY, keep(abi.LatencyApi { get: Table.latency().raw() }))
+        globals.write_at(SHARED_API, keep(abi.PluginApi {
+            struct_size: std.mem.size_of<abi.PluginApi>().to_u32(),
+            abi_version: abi.VERSION,
+            info: keep_info(),
+            create: Table.create().raw(),
+            destroy: Table.destroy().raw(),
+            param_count: Table.param_count().raw(),
+            param_info: Table.param_info().raw(),
+            get_param: Table.get_param().raw(),
+            set_param: Table.set_param().raw(),
+            to_plain: Table.to_plain().raw(),
+            to_normalized: Table.to_normalized().raw(),
+            format_param: Table.format_param().raw(),
+            parse_param: Table.parse_param().raw(),
+            activate: Table.activate().raw(),
+            process: Table.process().raw(),
+            save_state: Table.save_state().raw(),
+            load_state: Table.load_state().raw(),
+            get_extension: Table.get_extension().raw(),
+            reset: Table.reset().raw(),
+        }))
+        globals.read_at(SHARED_API)
+    }
+}
+
+@c_fn("ferritron_blood_create")
+pub fn c_create() -> u64 {
+    provide { std.Unsafe, C } {
+        let count = shared(SHARED_COUNT)
+        let words = ramps_at(count) + shared(SHARED_RAMPS) * (std.mem.size_of<Ramp>() / 8)
+        let instance = C.calloc(words, 8)
+        if instance == 0 { return 0 }
+        // Silent until it is activated.
+        set_word(instance, AT_FAILED, 1)
+        for i in 0..count {
+            let r = row(i)
+            C.store(instance, AT_VALUES + i, r.normalize(r.default).to_bits())
+        }
+        instance
+    }
+}
+
+/// Drops the plugin in box `handle`. After a trap the box stays leased and is not freed.
+priv fn drop_plugin(handle: u64) {
+    if handle == 0 { return }
+    match std.hot.try_box_lease<plugin.Plugin>(handle, KEY) {
+        .Claimed(pair) => {
+            let (lease, _p) = move pair
+            std.hot.box_retire(move lease)
+        },
+        .Invalid | .Busy => (),
+    }
+}
+
+@c_fn("ferritron_blood_destroy")
+pub fn c_destroy(instance: u64) {
+    provide { std.Unsafe, C } {
+        let handle = word(instance, AT_PLUGIN)
+        C.free(instance)
+        drop_plugin(handle)
+    }
+}
+
+@c_fn("ferritron_blood_param_count")
+pub fn c_param_count() -> u32 { provide { std.Unsafe, C } { shared(SHARED_COUNT).to_u32() } }
+
+@c_fn("ferritron_blood_param_info")
+pub fn c_param_info(index: u32, out: Option<std.ffi.MutPtr<abi.ParamInfo>>) -> bool {
+    provide { std.Unsafe, C } {
+        let count = shared(SHARED_COUNT)
+        let .Some(to) = out else { return false }
+        if index.to_u64() >= count { return false }
+        let r = row(index.to_u64())
+        to.write(abi.ParamInfo {
+            id: r.id,
+            name: r.name,
+            unit: r.unit,
+            step_count: r.steps,
+            default_normalized: r.normalize(r.default),
+            flags: if index.to_u64() == count - 1 { PARAM_BYPASS }
+                else if r.labels != 0 { PARAM_LIST } else { 0 },
+        })
+        true
+    }
+}
+
+@c_fn("ferritron_blood_get_param")
+pub fn c_get_param(instance: u64, id: u32) -> f64 {
+    provide { std.Unsafe, C } {
+        let i = index_of(id)
+        if i == shared(SHARED_COUNT) { 0.0 } else { value(instance, i) }
+    }
+}
+
+@c_fn("ferritron_blood_set_param")
+pub fn c_set_param(instance: u64, id: u32, normalized: f64) -> bool {
+    provide { std.Unsafe, C } { set_value(instance, id, normalized) }
+}
+
+@c_fn("ferritron_blood_to_plain")
+pub fn c_to_plain(id: u32, normalized: f64) -> f64 {
+    provide { std.Unsafe, C } {
+        let i = index_of(id)
+        if i == shared(SHARED_COUNT) { 0.0 } else { row(i).plain(normalized) }
+    }
+}
+
+@c_fn("ferritron_blood_to_normalized")
+pub fn c_to_normalized(id: u32, plain: f64) -> f64 {
+    provide { std.Unsafe, C } {
+        let i = index_of(id)
+        if i == shared(SHARED_COUNT) { 0.0 } else { row(i).normalize(plain) }
+    }
+}
+
+@c_fn("ferritron_blood_format_param")
+pub fn c_format_param(id: u32, normalized: f64, buf: Option<std.ffi.MutPtr<u8>>, cap: u32) -> i32 {
+    provide { std.Unsafe, C } {
+        let (i, count) = (index_of(id), shared(SHARED_COUNT))
+        let .Some(to) = buf else { return -1 }
+        if i == count || cap == 0 { return -1 }
+        let r = row(i)
+        let v = r.plain(normalized)
+        if r.labels != 0 {
+            let j = std.f64.round(unit_range(normalized) * r.steps.to_f64()).to_u64()
+            let label = std.ffi.Ptr.from_raw<abi.Str>(r.labels).read_at(j)
+            let n = if label.len < cap { label.len } else { cap }
+            for k in 0..n.to_u64() { to.write_at(k, std.ffi.Ptr.from_raw<u8>(label.ptr).read_at(k)) }
+            return n.to_i32()
+        }
+        // The value only: hosts show the unit next to it.
+        let text = if i == count - 1 { if v >= 0.5 { "On" } else { "Off" } }
+            else { decimal(v, if r.steps > 0 { 0 } else { 2 }) }
+        let bytes: [u8] = text
+        let n = if bytes.len() < cap.to_u64() { bytes.len() } else { cap.to_u64() }
+        for k in 0..n { to.write_at(k, bytes[k]) }
+        n.to_i32()
+    }
+}
+
+@c_fn("ferritron_blood_parse_param")
+pub fn c_parse_param(id: u32, move text: abi.Str, out: Option<std.ffi.MutPtr<f64>>) -> bool {
+    provide { std.Unsafe, C } {
+        let (i, count) = (index_of(id), shared(SHARED_COUNT))
+        let .Some(to) = out else { return false }
+        if i == count || text.ptr == 0 { return false }
+        let r = row(i)
+        if r.labels != 0 {
+            for j in 0..r.steps.to_u64() + 1 {
+                let label = std.ffi.Ptr.from_raw<abi.Str>(r.labels).read_at(j)
+                if label.len != text.len { continue }
+                let k: u64 = 0
+                let bytes = std.ffi.Ptr.from_raw<u8>(label.ptr)
+                while k < label.len.to_u64() && bytes.read_at(k) == std.ffi.Ptr.from_raw<u8>(text.ptr).read_at(k) { k += 1 }
+                if k == label.len.to_u64() {
+                    to.write(j.to_f64() / r.steps.to_f64())
+                    return true
+                }
+            }
+            return false
+        }
+        let bytes: Vec<u8> = []
+        for k in 0..text.len.to_u64() {
+            let b = std.ffi.Ptr.from_raw<u8>(text.ptr).read_at(k)
+            if bytes.len() == 0 && (b == ' ' || b == '+') { continue }
+            bytes.push(b)
+        }
+        if i == count - 1 {
+            let on = bytes.len() > 0 && bytes[0] == '1' ||
+                bytes.len() > 1 && (bytes[0] | 0x20) == 'o' && (bytes[1] | 0x20) == 'n'
+            to.write(if on { 1.0 } else { 0.0 })
+            return true
+        }
+        let end: u64 = 0
+        while end < bytes.len() && number_part(bytes[end]) { end += 1 }
+        let v = std.num.parse_f64_bytes(bytes[0..end]) catch { _ => { return false } }
+        to.write(row(i).normalize(v))
+        true
+    }
+}
+
+priv fn number_part(b: u8) -> bool {
+    b >= '0' && b <= '9' || b == '-' || b == '+' || b == '.' || b == 'e' || b == 'E'
+}
+
+@c_fn("ferritron_blood_activate")
+pub fn c_activate(instance: u64, sample_rate: f64, max_block: u32) -> bool {
+    provide { std.Unsafe, C } {
+        set_word(instance, AT_FAILED, 1)
+        let old = word(instance, AT_PLUGIN)
+        set_word(instance, AT_PLUGIN, 0)
+        drop_plugin(old)
+        let made = plugin.Plugin.new(Setup { sample_rate, max_block: max_block.to_u64() })
+        let latency = made.latency()
+        let tail = made.tail().to_u64() + latency.to_u64()
+        let .Ok(handle) = std.hot.try_box_new_shared_with_key<plugin.Plugin>(move made, KEY) else { return false }
+        set_word(instance, AT_PLUGIN, handle)
+        C.store(instance, AT_LATENCY, latency.to_u64())
+        C.store(instance, AT_TAIL, if tail > 0xffffffff { 0xffffffff } else { tail })
+        set_word(instance, AT_SEEN, 0)
+        set_word(instance, AT_SKIPPED, 0)
+        C.store(instance, AT_GENERATION, 1)
+        set_word(instance, AT_RATE, sample_rate.to_bits())
+        set_word(instance, AT_FAILED, 0)
+        true
+    }
+}
+
+@c_fn("ferritron_blood_reset")
+pub fn c_reset(instance: u64) {
+    provide { std.Unsafe, C } {
+        if word(instance, AT_FAILED) != 0 { return }
+        // Stays so if `reset` traps.
+        set_word(instance, AT_FAILED, 1)
+        match std.hot.try_box_lease<plugin.Plugin>(word(instance, AT_PLUGIN), KEY) {
+            .Claimed(pair) => {
+                let (lease, p) = move pair
+                p.reset()
+                snap(instance)
+                std.hot.box_restore(move lease, move p)
+                set_word(instance, AT_FAILED, 0)
+            },
+            .Invalid | .Busy => (),
+        }
+    }
+}
+
+@c_fn("ferritron_blood_latency")
+pub fn c_latency(instance: u64) -> u32 {
+    provide { std.Unsafe, C } { C.load(instance, AT_LATENCY).to_u32() }
+}
+
+@c_fn("ferritron_blood_tail")
+pub fn c_tail(instance: u64) -> u32 {
+    provide { std.Unsafe, C } { C.load(instance, AT_TAIL).to_u32() }
+}
+
+/// The plugin's `process`, called through C so that the host's buffers arrive as slices. 1: done.
+@c_fn("ferritron_blood_run")
+pub fn c_run(
+    handle: u64,
+    transport: Transport,
+    frames: u64,
+    params: [f64],
+    notes: [Note],
+    midi: [Midi],
+    ramps: [Ramp],
+    mut left: [f32],
+    mut right: [f32],
+    side_left: [f32],
+    side_right: [f32],
+) -> u32 {
+    match std.hot.try_box_lease<plugin.Plugin>(handle, KEY) {
+        .Claimed(pair) => {
+            let (lease, p) = move pair
+            let audio = Audio { left, right, count: if right.len() > 0 { 2 } else { 1 } }
+            p.process(Block { frames, params, notes, midi, ramps, transport, side_left, side_right }, mut audio)
+            std.hot.box_restore(move lease, move p)
+            1
+        },
+        .Invalid | .Busy => 0,
+    }
+}
+
+/// Channel `c` of the table at `channels`, from sample `start` on; 0 if there is none.
+priv fn channel(channels: u64, count: u32, c: u32, start: u64) -> u64 needs { std.Unsafe } {
+    if channels == 0 || c >= count { return 0 }
+    let at = std.ffi.Ptr.from_raw<u64>(channels).read_at(c.to_u64())
+    if at == 0 { 0 } else { at + start * 4 }
+}
+
+/// Silence in frames [start, end).
+priv fn clear(data: abi.ProcessData, start: u64, end: u64) needs { std.Unsafe } {
+    for c in 0..data.num_channels {
+        let to = std.ffi.MutPtr.from_raw<f32>(channel(data.channels, data.num_channels, c, 0))
+        for i in start..end { to.write_at(i, 0.0) }
+    }
+}
+
+priv fn transport_at(data: abi.ProcessData, sample_rate: f64, start: u64) -> Transport needs { std.Unsafe } {
+    let t = Transport {
+        sample_rate,
+        tempo: 120.0,
+        position_beats: 0.0,
+        bar_start_beats: 0.0,
+        position_samples: 0,
+        numerator: 4,
+        denominator: 4,
+        playing: 0,
+        offline: data.flags & PROCESS_OFFLINE,
+    }
+    if data.transport == 0 { return t }
+    let host = std.ffi.Ptr.from_raw<abi.Transport>(data.transport).read()
+    if host.flags & HAS_TEMPO != 0 && host.tempo > 0.0 { t.tempo = host.tempo }
+    if host.flags & HAS_TIME_SIGNATURE != 0 && host.numerator > 0 && host.denominator > 0 {
+        t.numerator = host.numerator.to_u32()
+        t.denominator = host.denominator.to_u32()
+    }
+    if host.flags & HAS_PLAYING != 0 { t.playing = 1 }
+    // The host gives the block's start; while it plays, a later stretch is further on.
+    let later = if t.playing == 1 { start } else { 0 }
+    if host.flags & HAS_POSITION_BEATS != 0 {
+        t.position_beats = host.position_beats + later.to_f64() * t.tempo / (60.0 * sample_rate)
+    }
+    if host.flags & HAS_BAR_START != 0 { t.bar_start_beats = host.bar_start_beats }
+    if host.flags & HAS_POSITION_SAMPLES != 0 { t.position_samples = host.position_samples + later.to_i64() }
+    t
+}
+
+priv fn queues_at(count: u64) -> u64 {
+    AT_VALUES + 2 * count + MAX_NOTES * (NOTE_WORDS + 1)
+}
+
+priv fn ramps_at(count: u64) -> u64 { queues_at(count) + abi.MAX_PARAM_QUEUES }
+
+// Snap before applying the first automation point, including one at offset zero.
+priv fn snap(instance: u64) needs { std.Unsafe, C } {
+    let count = shared(SHARED_COUNT)
+    let ramps = std.ffi.MutPtr.from_raw<Ramp>(instance + ramps_at(count) * 8)
+    let slot: u64 = 0
+    for i in 0..count - 1 {
+        let r = row(i)
+        if r.smooth_ms > 0.0 {
+            ramps.write_at(slot, Ramp { index: i, target: r.plain(value(instance, i)), step: 0.0, remaining: 0 })
+            slot += 1
+        }
+    }
+}
+
+// Reconstruct the current value from the samples left and retarget from there.
+priv fn smooth(instance: u64, count: u64) needs { std.Unsafe, C } {
+    let ramps = std.ffi.MutPtr.from_raw<Ramp>(instance + ramps_at(count) * 8)
+    let rate = std.f64.from_bits(word(instance, AT_RATE))
+    for j in 0..shared(SHARED_RAMPS) {
+        let r = ramps.read_at(j)
+        let at = AT_VALUES + count + r.index
+        let target = std.f64.from_bits(word(instance, at))
+        let current = if r.remaining == 0 { r.target } else { r.target - r.step * r.remaining.to_f64() }
+        if target != r.target {
+            r.target = target
+            r.remaining = std.f64.ceil(row(r.index).smooth_ms * 0.001 * rate).to_u64()
+            if r.remaining == 0 { r.remaining = 1 }
+            r.step = (target - current) / r.remaining.to_f64()
+        }
+        set_word(instance, at, current.to_bits())
+        ramps.write_at(j, r)
+    }
+}
+
+/// Runs the plugin on frames [start, end) with the current parameters. Bypassed, an effect leaves
+/// its input as it is and an instrument is silent.
+priv fn run(instance: u64, data: abi.ProcessData, start: u64, end: u64) -> bool needs { std.Unsafe, C } {
+    if end <= start { return true }
+    if bypassed(instance) {
+        set_word(instance, AT_SKIPPED, 1)
+        if plugin.INFO.kind is .Instrument { clear(data, start, end) }
+        return true
+    }
+    // The plugin missed the note-offs during the bypass: it starts afresh, as in the Rust core.
+    if word(instance, AT_SKIPPED) != 0 {
+        set_word(instance, AT_SKIPPED, 0)
+        C.reset(instance)
+        if word(instance, AT_FAILED) != 0 { return false }
+    }
+    let count = shared(SHARED_COUNT)
+    let plain = AT_VALUES + count
+    for i in 0..count - 1 {
+        set_word(instance, plain + i, row(i).plain(value(instance, i)).to_bits())
+    }
+    let num_ramps = shared(SHARED_RAMPS)
+    let ramps = instance + ramps_at(count) * 8
+    if num_ramps > 0 { smooth(instance, count) }
+    let notes_at = plain + count
+    let midi_at = notes_at + MAX_NOTES * NOTE_WORDS
+    let midi: u64 = 0
+    let notes: u64 = 0
+    for e in 0..data.num_events.to_u64() {
+        let at = data.events + e * std.mem.size_of<abi.Event>()
+        let event = std.ffi.Ptr.from_raw<abi.Event>(at).read()
+        let offset = event.offset.to_u64()
+        if offset < start || offset >= end { continue }
+        if event.kind == EVENT_MIDI && midi < MAX_NOTES {
+            let m = std.ffi.Ptr.from_raw<abi.EventMidi>(at + abi.EVENT_DATA).read()
+            std.ffi.MutPtr.from_raw<Midi>(instance + midi_at * 8).write_at(midi, Midi {
+                offset: (offset - start).to_u32(), status: m.status, channel: m.channel,
+                data1: m.data1, data2: m.data2,
+            })
+            midi += 1
+            continue
+        }
+        if notes == MAX_NOTES || (event.kind != EVENT_NOTE_ON && event.kind != EVENT_NOTE_OFF) { continue }
+        let n = std.ffi.Ptr.from_raw<abi.EventNote>(at + abi.EVENT_DATA).read()
+        if n.key < 0 || n.key > 127 { continue }
+        std.ffi.MutPtr.from_raw<Note>(instance + (notes_at + notes * NOTE_WORDS) * 8).write(Note {
+            offset: (offset - start).to_u32(),
+            on: if event.kind == EVENT_NOTE_ON { 1 } else { 0 },
+            key: n.key.to_u32(),
+            channel: if n.channel < 0 { 0 } else { n.channel.to_u32() },
+            id: n.note_id,
+            velocity: n.velocity,
+        })
+        notes += 1
+    }
+    let frames = end - start
+    let left = channel(data.channels, data.num_channels, 0, start)
+    let right = channel(data.channels, data.num_channels, 1, start)
+    let side_left = channel(data.sidechain, data.num_sidechain, 0, start)
+    let side_right = channel(data.sidechain, data.num_sidechain, 1, start)
+    let ok = C.run(
+        word(instance, AT_PLUGIN),
+        transport_at(data, std.f64.from_bits(word(instance, AT_RATE)), start),
+        frames,
+        instance + plain * 8,
+        count - 1,
+        instance + notes_at * 8,
+        notes,
+        instance + midi_at * 8,
+        midi,
+        ramps,
+        num_ramps,
+        left,
+        if left == 0 { 0 } else { frames },
+        right,
+        if right == 0 { 0 } else { frames },
+        side_left,
+        if side_left == 0 { 0 } else { frames },
+        side_right,
+        if side_right == 0 { 0 } else { frames },
+    ) == 1
+    for j in 0..num_ramps {
+        let slots = std.ffi.MutPtr.from_raw<Ramp>(ramps)
+        let r = slots.read_at(j)
+        r.remaining = if r.remaining > frames { r.remaining - frames } else { 0 }
+        slots.write_at(j, r)
+    }
+    ok
+}
+
+priv fn queue(data: abi.ProcessData, q: u64) -> abi.ParamQueue needs { std.Unsafe } {
+    std.ffi.Ptr.from_raw<abi.ParamQueue>(data.queues).read_at(q)
+}
+
+priv fn point(queue: abi.ParamQueue, i: u64) -> abi.ParamPoint needs { std.Unsafe } {
+    std.ffi.Ptr.from_raw<abi.ParamPoint>(queue.points).read_at(i)
+}
+
+/// The whole block, split at each parameter change. False if the plugin failed.
+priv fn process(instance: u64, data: abi.ProcessData) -> bool needs { std.Unsafe, C } {
+    let frames = data.frames.to_u64()
+    let queues = if data.queues == 0 { 0 }
+        else if data.num_queues.to_u64() > abi.MAX_PARAM_QUEUES { abi.MAX_PARAM_QUEUES }
+        else { data.num_queues.to_u64() }
+    // Each queue's next point.
+    let next = queues_at(shared(SHARED_COUNT))
+    if shared(SHARED_RAMPS) > 0 {
+        let generation = C.load(instance, AT_GENERATION)
+        if generation != word(instance, AT_SEEN) {
+            snap(instance)
+            set_word(instance, AT_SEEN, generation)
+        }
+    }
+    for q in 0..queues { set_word(instance, next + q, 0) }
+    let at: u64 = 0
+    while true {
+        let (best, best_offset) = (queues, frames)
+        for q in 0..queues {
+            let (items, i) = (queue(data, q), word(instance, next + q))
+            if i >= items.count.to_u64() { continue }
+            let offset = point(items, i).offset.to_u64()
+            if offset < best_offset { best = q; best_offset = offset }
+        }
+        if best == queues { break }
+        let (items, i) = (queue(data, best), word(instance, next + best))
+        set_word(instance, next + best, i + 1)
+        if best_offset > at {
+            if !run(instance, data, at, best_offset) { return false }
+            at = best_offset
+        }
+        let _ = set_value(instance, items.id, point(items, i).normalized)
+    }
+    if !run(instance, data, at, frames) { return false }
+    // Changes at or past the end of the block: after it.
+    for q in 0..queues {
+        let items = queue(data, q)
+        if word(instance, next + q) >= items.count.to_u64() { continue }
+        let _ = set_value(instance, items.id, point(items, items.count.to_u64() - 1).normalized)
+    }
+    true
+}
+
+@c_fn("ferritron_blood_process")
+pub fn c_process(instance: u64, data: abi.ProcessData) -> abi.ProcessResult {
+    provide { std.Unsafe, C } {
+        if data.size.to_u64() < std.mem.size_of<abi.ProcessData>() { return abi.ProcessResult { status: 0, out_count: 0 } }
+        if word(instance, AT_FAILED) == 0 && process(instance, data) {
+            return abi.ProcessResult { status: RESULT_OK, out_count: 0 }
+        }
+        set_word(instance, AT_FAILED, 1)
+        clear(data, 0, data.frames.to_u64())
+        abi.ProcessResult { status: 0, out_count: 0 }
+    }
+}
+
+/// `value`'s low `n` bytes at `to[at]`, little-endian (states are not aligned).
+priv fn put(to: std.ffi.MutPtr<u8>, at: u64, value: u64, n: u64) needs { std.Unsafe } {
+    for k in 0..n { to.write_at(at + k, (value >> (8 * k) & 0xff).to_u8()) }
+}
+priv fn take(from_: std.ffi.Ptr<u8>, at: u64, n: u64) -> u64 needs { std.Unsafe } {
+    let v: u64 = 0
+    for k in 0..n { v |= from_.read_at(at + k).to_u64() << (8 * k) }
+    v
+}
+
+/// "FRTB"
+priv const STATE: u64 = 0x4254_5246
+
+/// State: "FRTB", the number of parameters, then (id, normalized) for each.
+@c_fn("ferritron_blood_save_state")
+pub fn c_save_state(instance: u64, buf: Option<std.ffi.MutPtr<u8>>, cap: u32) -> u32 {
+    provide { std.Unsafe, C } {
+        let count = shared(SHARED_COUNT)
+        let size = 8 + count * 12
+        let .Some(to) = buf else { return size.to_u32() }
+        if cap.to_u64() < size { return size.to_u32() }
+        put(to, 0, STATE, 4)
+        put(to, 4, count, 4)
+        for i in 0..count {
+            put(to, 8 + i * 12, row(i).id.to_u64(), 4)
+            put(to, 12 + i * 12, C.load(instance, AT_VALUES + i), 8)
+        }
+        size.to_u32()
+    }
+}
+
+@c_fn("ferritron_blood_load_state")
+pub fn c_load_state(instance: u64, data: Option<std.ffi.Ptr<u8>>, len: u32) -> bool {
+    provide { std.Unsafe, C } {
+        let .Some(state) = data else { return false }
+        if len < 8 || take(state, 0, 4) != STATE { return false }
+        let count = take(state, 4, 4)
+        if len.to_u64() < 8 + count * 12 { return false }
+        for i in 0..count {
+            // Parameters the plugin no longer has are skipped.
+            let _ = set_value(instance, take(state, 8 + i * 12, 4).to_u32(), std.f64.from_bits(take(state, 12 + i * 12, 8)))
+        }
+        C.store(instance, AT_GENERATION, C.load(instance, AT_GENERATION) + 1)
+        true
+    }
+}
+
+priv fn matches(name: std.ffi.Ptr<u8>, want: [u8]) -> bool needs { std.Unsafe } {
+    for i in 0..want.len() { if name.read_at(i) != want[i] { return false } }
+    name.read_at(want.len()) == 0
+}
+
+@c_fn("ferritron_blood_get_extension")
+pub fn c_get_extension(id: Option<std.ffi.Ptr<u8>>) -> u64 {
+    provide { std.Unsafe, C } {
+        let .Some(name) = id else { return 0 }
+        if matches(name, b"ferritron.latency.v1") { return shared(SHARED_LATENCY) }
+        if matches(name, b"ferritron.sleep.v1") { return shared(SHARED_SLEEP) }
+        0
+    }
+}
+
+// Generated from crates/ferritron-core/src/abi_layout.rs by
+// `FERRITRON_UPDATE_ABI=1 cargo test -p ferritron-core --lib abi_layout`. Do not edit.
+// The structs of ferritron_abi.h on 64-bit targets. Pointers are addresses.
+
+namespace ferritron.abi
+
+pub const VERSION: u32 = 3
+pub const MAX_PARAM_QUEUES: u64 = 256
+
+@repr(C)
+@derive(Copy)
+pub struct Str {
+    pub ptr: u64
+    pub len: u32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct PluginInfo {
+    pub id: Str
+    pub name: Str
+    pub vendor: Str
+    pub version: Str
+    pub url: Str
+    pub email: Str
+    pub kind: u32
+    pub class_id: [u8; 16]
+    pub isolation: u32
+    pub vst3_subcategories: Str
+    pub clap_features: Str
+    pub audio_flags: u32
+    pub min_channels: u32
+    pub max_channels: u32
+    pub sidechain_channels: u32
+    pub vst2_id: u32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct ParamInfo {
+    pub id: u32
+    pub name: Str
+    pub unit: Str
+    pub step_count: u32
+    pub default_normalized: f64
+    pub flags: u32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct EventNote {
+    pub note_id: i32
+    pub channel: i16
+    pub key: i16
+    pub velocity: f32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct EventMidi {
+    pub status: u8
+    pub channel: u8
+    pub data1: u8
+    pub data2: u8
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Event {
+    pub offset: u32
+    pub kind: u32
+    pub data: [u64; 2]
+}
+
+@repr(C)
+@derive(Copy)
+pub struct ParamPoint {
+    pub offset: u32
+    pub reserved: u32
+    pub normalized: f64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct ParamQueue {
+    pub id: u32
+    pub count: u32
+    pub points: u64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Transport {
+    pub flags: u32
+    pub numerator: u16
+    pub denominator: u16
+    pub tempo: f64
+    pub position_beats: f64
+    pub bar_start_beats: f64
+    pub position_samples: i64
+    pub loop_start: f64
+    pub loop_end: f64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct LatencyApi {
+    pub get: u64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct SleepApi {
+    pub tail: u64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct ProcessData {
+    pub size: u32
+    pub frames: u32
+    pub num_channels: u32
+    pub num_events: u32
+    pub channels: u64
+    pub events: u64
+    pub executor: u64
+    pub out_events: u64
+    pub out_capacity: u32
+    pub num_queues: u32
+    pub queues: u64
+    pub sidechain: u64
+    pub transport: u64
+    pub silent_inputs: u64
+    pub num_sidechain: u32
+    pub flags: u32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct ProcessResult {
+    pub status: u32
+    pub out_count: u32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct PluginApi {
+    pub struct_size: u32
+    pub abi_version: u32
+    pub info: u64
+    pub create: u64
+    pub destroy: u64
+    pub param_count: u64
+    pub param_info: u64
+    pub get_param: u64
+    pub set_param: u64
+    pub to_plain: u64
+    pub to_normalized: u64
+    pub format_param: u64
+    pub parse_param: u64
+    pub activate: u64
+    pub process: u64
+    pub save_state: u64
+    pub load_state: u64
+    pub get_extension: u64
+    pub reset: u64
+}
+
+/// Where the part of an event that depends on its kind starts (`EventNote`), in bytes.
+pub const EVENT_DATA: u64 = 8
+
+/// Whether Blood lays the structs out as the C ABI does.
+pub fn sizes_match() -> bool {
+    std.mem.size_of<Str>() == 16 &&
+    std.mem.size_of<PluginInfo>() == 176 &&
+    std.mem.size_of<ParamInfo>() == 64 &&
+    std.mem.size_of<EventNote>() == 12 &&
+    std.mem.size_of<EventMidi>() == 4 &&
+    std.mem.size_of<Event>() == 24 &&
+    std.mem.size_of<ParamPoint>() == 16 &&
+    std.mem.size_of<ParamQueue>() == 16 &&
+    std.mem.size_of<Transport>() == 56 &&
+    std.mem.size_of<LatencyApi>() == 8 &&
+    std.mem.size_of<SleepApi>() == 8 &&
+    std.mem.size_of<ProcessData>() == 96 &&
+    std.mem.size_of<ProcessResult>() == 8 &&
+    std.mem.size_of<PluginApi>() == 144
+}

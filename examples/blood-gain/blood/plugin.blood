@@ -1,0 +1,30 @@
+/// A gain plugin in Blood.
+namespace plugin
+
+pub const INFO: ferritron.PluginInfo = ferritron.PluginInfo {
+    id: "dev.ferritron.examples.blood-gain",
+    name: "Ferritron Blood Gain",
+    vendor: "Ztraqto",
+}
+
+pub const PARAMS: [ferritron.Param; 2] = [
+    ferritron.Param { key: "gain", name: "Gain", unit: "dB", min: -60.0, max: 12.0 },
+    ferritron.Param { key: "invert", name: "Invert", steps: 1 },
+]
+const GAIN: u64 = 0
+const INVERT: u64 = 1
+
+pub struct Plugin {}
+
+pub fn Plugin.new(_setup: ferritron.Setup) -> Plugin { Plugin {} }
+
+impl ferritron.Process for Plugin {
+    fn process(mut _p: Self, block: ferritron.Block, mut audio: ferritron.Audio) {
+        let gain = ferritron.db_to_gain(block.params[GAIN])
+        if block.params[INVERT] >= 0.5 { gain = -gain }
+        for c in 0..audio.channels() {
+            let samples = audio.channel(c)
+            for s in mut samples { s *= gain }
+        }
+    }
+}

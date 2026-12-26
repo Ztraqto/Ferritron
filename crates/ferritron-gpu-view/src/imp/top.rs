@@ -469,17 +469,20 @@ fn make<E: GpuEditor>(
         scale = now;
     }
     let size = client_px(options, scale);
-    let target = wgpu::SurfaceTargetUnsafe::RawHandle {
-        raw_display_handle: Some(RawDisplayHandle::Windows(WindowsDisplayHandle::new())),
-        raw_window_handle: RawWindowHandle::Win32(Win32WindowHandle::new(NonZeroIsize::new(
-            hwnd as isize,
-        )?)),
+    let make_surface = move || {
+        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+            raw_display_handle: Some(RawDisplayHandle::Windows(WindowsDisplayHandle::new())),
+            raw_window_handle: RawWindowHandle::Win32(Win32WindowHandle::new(NonZeroIsize::new(
+                hwnd as isize,
+            )?)),
+        };
+        // SAFETY: the window outlives the surface (`close` drops the view first).
+        unsafe { instance().create_surface_unsafe(target) }.ok()
     };
-    // SAFETY: the window outlives the surface (`close` drops the view first).
-    let surface = unsafe { instance().create_surface_unsafe(target) }.ok()?;
     let window_ui = ui.for_window(id, options.size, scale);
     let canvas = Canvas::with_ui::<E>(
-        surface,
+        make_surface()?,
+        Box::new(make_surface),
         window_ui,
         (size.0 as u32, size.1 as u32),
         scale,

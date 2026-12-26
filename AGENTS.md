@@ -11,14 +11,14 @@ file** (`<name>.ferritroject`, TOML) that declares everything static, and a **Ru
 the typed parameters, stable parameter IDs and the VST3/CLAP entry points from
 the project file.
 
-**Version: 2.5.0** (2.5.0 Alpha 8; all crates share it; history in [CHANGELOG.en.md](CHANGELOG.en.md)).
-2.5 has no breaking changes from 2.2 (see `docs/migration-2.5.md`), 2.2 none from 2.1 (`docs/migration-2.2.md`), and 2.1 none from 2.0 (`docs/migration-2.1.md`).
-**Ferritron 1.4.x and older are deprecated**: new plugins and fixes target 2.5.0; do not start
+**Version: 3.0.0** (3.0.0 Experimental 1, on the `experimental` branch; `main` has 2.5.0 Alpha 8; all crates share it; history in [CHANGELOG.en.md](CHANGELOG.en.md)).
+3.0 has no breaking changes from 2.5, but a pin of `"2.x"` must become `"3.0.0"` (`docs/migration-3.0.md`). 2.5 has none from 2.2 (see `docs/migration-2.5.md`), 2.2 none from 2.1 (`docs/migration-2.2.md`), and 2.1 none from 2.0 (`docs/migration-2.1.md`).
+**Ferritron 1.4.x and older are deprecated**: new plugins and fixes target 2.5.0 or 3.0.0; do not start
 work against an older version, and move existing plugins up (see `docs/migration-2.0.md` and
 "Moving up from 1.4.x" in the CHANGELOG: `Context` fields became methods, automation is
 applied per control period, the C ABI is v2, the built-in bypass crossfades).
 When you develop against Ferritron, state the version you target and pin it:
-`ferritron = { path = "...", version = "2.5.0" }`. `ferritron::VERSION` and
+`ferritron = { path = "...", version = "3.0.0" }`. `ferritron::VERSION` and
 `cargo ferritron --version` report the version in use.
 
 **Current state (read first):** [release/plans/ferritron-2.5-status.md](release/plans/ferritron-2.5-status.md) says which branch holds the latest 2.5.0, what is verified and what is not ([2.2](release/plans/ferritron-2.2-status.md), [2.1](release/plans/ferritron-2.1-status.md) and [2.0](release/plans/ferritron-2.0-status.md) have the earlier history).
@@ -183,6 +183,16 @@ instead of audio input: iterate `ctx.notes()` (each has `offset` in samples,
 - (2.5) **ZKR editors** (the recommended GUI for new plugins; FNG's successor): `backend = "gpu"`,
   `editor = "ZkrAdapter<Editor>"` from the `zkr-ferritron` crate of the ZKR repository, the screen in
   a `.zkr` file. Setup and limits: [docs/zkr.md](docs/zkr.md). FNG editors keep working unchanged.
+
+### Blood and companion editors (3.0, experimental)
+
+See `examples/blood-gain` for `ferritron_macros::companion_web!` and an embedded `[view]`.
+For a GPU/CPU screen see [docs/zkr.md](docs/zkr.md#companion) and ZKR's separate `examples/blood-gain`.
+Use `zkr_ferritron::companion_zkr!` there. Keep the dependency from ZKR to Ferritron only.
+Declare each non-bypass key and kind once in the macro. The editor checks them against the ABI
+and uses the library for labels and conversions. No instance messages or streams. Editors run
+in the host process and honor `preload`. Keep `companion_plugin!` for headless shells. Blood 0.0.23,
+Windows x64 only tested. Keep the MIT notice with blood-synth's two vendored audio functions.
 
 ### 2.0 additions (see `docs/migration-2.0.md` and the CHANGELOG)
 
@@ -355,7 +365,7 @@ a region longer than the maximum block size the host announced is not rendered.
 | `[view]` | Editor (see above) |
 
 By default a panic in plugin code is caught and the plugin outputs silence.
-GPU processing, node graphs, Slang kernels, C++ and C# plugins and WebAssembly
+GPU processing, node graphs, Slang kernels, C++, C# and Blood plugins and WebAssembly
 sandboxing exist too; see the README sections of the same names.
 
 ## 6. Rules for agents working in this repository
@@ -371,7 +381,7 @@ sandboxing exist too; see the README sections of the same names.
 - Real-time code (`process`) must not allocate, lock or block.
 - (2.1) The C ABI's layout comes from the Rust structs (`ferritron_core::abi_layout`). After changing
   an ABI struct, run `FERRITRON_UPDATE_ABI=1 cargo test -p ferritron-core --lib abi_layout` to rewrite
-  `ferritron_abi_layout.h`, `bindings/csharp/FerritronAbi.g.cs` and `crates/ferritron-wam/web/abi.js`;
+  `ferritron_abi_layout.h`, `bindings/csharp/FerritronAbi.g.cs`, `bindings/blood/abi.g.blood` and `crates/ferritron-wam/web/abi.js`;
   never edit those by hand. Keep structs append-only.
 - (2.1) A new extension goes into `abi::EXTENSIONS`, and the hot-reload proxy, process isolation and
   WebAssembly isolation each declare how they answer it (`abi::Coverage`); the tests fail otherwise.
@@ -400,6 +410,7 @@ sandboxing exist too; see the README sections of the same names.
 | `crates/ferritron-wasm` | Isolation level 2 (WebAssembly) |
 | `crates/ferritron-cli` | `cargo ferritron` (new, bundle, i18n) |
 | `crates/ferritron-build` | Shared build-script helpers (SDK lookup, `FERRITRON_SKIP_NATIVE`) |
+| `crates/ferritron-blood` | Builds plugins written in Blood (experimental; the binding is `bindings/blood`, tested through the C ABI in its `tests/`) |
 | `tools/testhost` | Minimal VST3 host for testing |
 | `tools/ferritron-mcp` | MCP hub for AI clients |
 | (Releases) | Ferritron Editor: closed source, not in this repository; downloaded alone or in the starter kit |

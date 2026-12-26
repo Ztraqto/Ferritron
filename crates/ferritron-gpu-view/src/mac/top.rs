@@ -547,9 +547,9 @@ pub(crate) fn open<E: GpuEditor>(
             resizing: None,
             on_border: false,
         }),
-        |surface, pixels, backing, raw| {
+        |surface, again, pixels, backing, raw| {
             let window_ui = ui.for_window(id, options.size, backing);
-            Canvas::with_ui::<E>(surface, window_ui, pixels, backing, raw)
+            Canvas::with_ui::<E>(surface, again, window_ui, pixels, backing, raw)
         },
     )
     .ok_or(WindowError::Failed)?;

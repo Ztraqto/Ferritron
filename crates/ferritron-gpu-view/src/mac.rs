@@ -12,10 +12,9 @@
 //! its editor stayed empty.) Without Metal (most virtual machines) the editor
 //! draws on the CPU and each frame becomes the view layer's contents.
 
-use super::common::{Canvas, instance, open_view};
+use super::common::{Canvas, MakeSurface, instance, open_view};
 use super::{Button, GpuEditor, Input, Key, Modifiers};
-use ferritron_core::__private::{PluginMeta, UiTimer};
-use ferritron_core::Process;
+use ferritron_core::__private::UiTimer;
 use ferritron_core::abi::ViewHost;
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
@@ -499,7 +498,8 @@ fn key(this: &AnyObject, event: *mut AnyObject, pressed: bool, superclass: &AnyC
             repeat: pressed && repeat.as_bool(),
             modifiers,
         });
-        if pressed && TAKES_TEXT.with(|t| t.get()) {
+        // With Command (or Control) held a letter is a shortcut, not text.
+        if pressed && !modifiers.ctrl && TAKES_TEXT.with(|t| t.get()) {
             // Text after the keyboard layout; control characters are keys, not text.
             for ch in text_of(event, false)
                 .chars()
@@ -513,6 +513,35 @@ fn key(this: &AnyObject, event: *mut AnyObject, pressed: bool, superclass: &AnyC
 
 extern "C-unwind" fn key_down(this: &AnyObject, _cmd: Sel, event: *mut AnyObject) {
     key(this, event, true, view_class().superclass);
+}
+
+/// A key with Command goes to the views before the application's menu, and only what no view takes
+/// comes as a key press: without this the host's Edit menu had Command+C, V and the like.
+extern "C-unwind" fn key_equivalent(this: &AnyObject, _cmd: Sel, event: *mut AnyObject) -> Bool {
+    let (key_pressed, modifiers) = (key_of(event), modifiers_of(event));
+    let focused = unsafe {
+        let window: *mut AnyObject = msg_send![this, window];
+        let first: *mut AnyObject = if window.is_null() {
+            std::ptr::null_mut()
+        } else {
+            msg_send![window, firstResponder]
+        };
+        std::ptr::eq(first, this)
+    };
+    let mut wanted = false;
+    if focused && modifiers.ctrl {
+        with_view(this, |view| {
+            wanted = view
+                .canvas
+                .editor(|editor, _, _| editor.wants_key(key_pressed, modifiers))
+                .unwrap_or(false)
+        });
+    }
+    if wanted {
+        key(this, event, true, view_class().superclass);
+        return Bool::YES;
+    }
+    unsafe { msg_send![super(this, view_class().superclass), performKeyEquivalent: event] }
 }
 
 extern "C-unwind" fn key_up(this: &AnyObject, _cmd: Sel, event: *mut AnyObject) {
@@ -596,6 +625,10 @@ fn view_class() -> &'static ViewClass {
                 mouse_exited as extern "C-unwind" fn(_, _, _),
             );
             builder.add_method(sel!(keyDown:), key_down as extern "C-unwind" fn(_, _, _));
+            builder.add_method(
+                sel!(performKeyEquivalent:),
+                key_equivalent as extern "C-unwind" fn(_, _, _) -> _,
+            );
             builder.add_method(sel!(keyUp:), key_up as extern "C-unwind" fn(_, _, _));
             builder.add_method(
                 sel!(becomeFirstResponder),
@@ -617,7 +650,7 @@ fn view_class() -> &'static ViewClass {
     })
 }
 
-fn create<P: Process + PluginMeta, E: GpuEditor>(
+fn create<P: super::companion::Source, E: GpuEditor>(
     parent: *mut c_void,
     host: ViewHost,
     width: u32,
@@ -628,18 +661,27 @@ fn create<P: Process + PluginMeta, E: GpuEditor>(
         parent,
         (width, height),
         None,
-        |surface, pixels, backing, raw| Canvas::new::<P, E>(surface, host, pixels, backing, raw),
+        |surface, again, pixels, backing, raw| {
+            Canvas::new::<P, E>(surface, again, host, pixels, backing, raw)
+        },
     )
 }
 
 /// Makes the view inside `parent`, `points` large, drawn by the canvas `canvas` makes for its
-/// surface (with the size in pixels, the backing scale and the `NSView`); `top` for an external
-/// window. `None` (and nothing left in `parent`) when the surface or the canvas cannot be made.
+/// surface (with what makes it again, the size in pixels, the backing scale and the `NSView`);
+/// `top` for an external window. `None` (and nothing left in `parent`) when the surface or the
+/// canvas cannot be made.
 fn make_view(
     parent: &AnyObject,
     (width, height): (u32, u32),
     top: Option<top::Top>,
-    canvas: impl FnOnce(wgpu::Surface<'static>, (u32, u32), f64, usize) -> Option<Canvas>,
+    canvas: impl FnOnce(
+        wgpu::Surface<'static>,
+        MakeSurface,
+        (u32, u32),
+        f64,
+        usize,
+    ) -> Option<Canvas>,
 ) -> Option<Box<View>> {
     let frame = CGRect::new(
         CGPoint::new(0.0, 0.0),
@@ -662,14 +704,19 @@ fn make_view(
     }
     let made = (|| {
         let metal_layer = metal_layer(&ns_view, frame)?;
-        let target = wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(
-            Retained::as_ptr(&metal_layer) as *mut c_void
-        );
-        // SAFETY: a CAMetalLayer; the surface retains it.
-        let surface = unsafe { instance().create_surface_unsafe(target) }.ok()?;
+        let layer = metal_layer.clone();
+        let make_surface = move || {
+            let target = wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(
+                Retained::as_ptr(&layer) as *mut c_void
+            );
+            // SAFETY: a CAMetalLayer; the surface retains it.
+            unsafe { instance().create_surface_unsafe(target) }.ok()
+        };
+        let surface = make_surface()?;
         let backing = backing_scale(&ns_view);
         let canvas = canvas(
             surface,
+            Box::new(make_surface),
             (to_pixels(width, backing), to_pixels(height, backing)),
             backing,
             Retained::as_ptr(&ns_view) as usize,
@@ -781,7 +828,7 @@ fn metal_layer(ns_view: &AnyObject, frame: CGRect) -> Option<Retained<AnyObject>
     }
 }
 
-pub(crate) unsafe extern "C" fn open<P: Process + PluginMeta, E: GpuEditor>(
+pub(crate) unsafe extern "C" fn open<P: super::companion::Source, E: GpuEditor>(
     parent: *mut c_void,
     host: *const ViewHost,
     width: u32,

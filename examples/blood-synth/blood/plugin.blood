@@ -1,0 +1,141 @@
+/// A polyphonic sine synthesizer in Blood.
+namespace plugin
+
+pub const INFO: ferritron.PluginInfo = ferritron.PluginInfo {
+    id: "dev.ferritron.examples.blood-synth",
+    name: "Ferritron Blood Synth",
+    vendor: "Ztraqto",
+    kind: ferritron.Kind.Instrument,
+}
+
+pub const PARAMS: [ferritron.Param; 2] = [
+    ferritron.Param { key: "volume", name: "Volume", unit: "dB", min: -60.0, max: 0.0, default: -12.0, smooth_ms: 10.0 },
+    ferritron.Param { key: "release", name: "Release", unit: "ms", min: 1.0, max: 5000.0, default: 200.0 },
+]
+const VOLUME: u64 = 0
+const RELEASE: u64 = 1
+
+const VOICES: u64 = 16
+// From anomalyco/blood v0.0.23, pkg/audio/core/fast_math.blood (see LICENSE.audio).
+@inline
+priv fn wrap01(u: f32) -> f32 {
+    if u >= -1.0 && u < 2.0 {
+        let f0 = u + 0.0
+        let f1 = if f0 >= 1.0 { f0 - 1.0 } else { f0 }
+        let f2 = if f1 < 0.0 { f1 + 1.0 } else { f1 }
+        return if f2 >= 1.0 { 0.0 } else { f2 }
+    }
+    if !std.f32.is_finite(u) { return 0.0 }
+    let fl = if u > -8388608.0 && u < 8388608.0 {
+        let ti = u.to_i32().to_f32()
+        if u < ti { ti - 1.0 } else { ti }
+    } else {
+        std.f32.floor(u)
+    }
+    let f = u - fl
+    if f < 0.0 { f + 1.0 } else if f >= 1.0 { 0.0 } else { f }
+}
+@inline
+priv fn fast_sin01(phase01: f32) -> f32 {
+    let t = wrap01(phase01)
+    let v = if t >= 0.25 { t - 0.25 } else { t + 0.75 }
+    let d = (v - 0.5).abs()
+    let y = 4.0 * d - 1.0
+    let y2 = y * y
+    let p = (((0.0001515 * y2 - 0.0046738) * y2 + 0.0796897) * y2 - 0.6459637) * y2 + 1.5707963
+    y * p
+}
+
+@derive(Copy)
+struct Voice {
+    channel: u32 = 0
+    key: u32 = 0
+    held: bool = false
+    /// 0 to 1; a voice at 0 that is not held is free.
+    level: f32 = 0.0
+    velocity: f32 = 0.0
+    /// In cycles, and cycles per sample.
+    phase: f64 = 0.0
+    step: f64 = 0.0
+}
+
+pub struct Plugin {
+    bend: [f64; 16]
+    voices: Vec<Voice>
+    /// The voice the next note steals when none is free.
+    next: u64
+    sample_rate: f64
+}
+
+pub fn Plugin.new(setup: ferritron.Setup) -> Plugin {
+    let voices: Vec<Voice> = Vec.with_capacity(VOICES)
+    for _ in 0..VOICES { voices.push(Voice {}) }
+    Plugin { voices, next: 0, sample_rate: setup.sample_rate, bend: [1.0; 16] }
+}
+
+fn note(mut p: Plugin, n: ferritron.Note) {
+    if n.on == 0 {
+        for v in mut p.voices { if v.key == n.key && v.channel == n.channel { v.held = false } }
+        return
+    }
+    let slot = p.next
+    for i in 0..VOICES {
+        if !p.voices[i].held && p.voices[i].level == 0.0 { slot = i; break }
+    }
+    p.next = (slot + 1) % VOICES
+    p.voices[slot] = Voice {
+        key: n.key,
+        channel: n.channel,
+        held: true,
+        velocity: n.velocity,
+        step: ferritron.key_to_hz(n.key) * p.bend[n.channel.to_u64()] / p.sample_rate,
+    }
+}
+
+impl ferritron.Process for Plugin {
+    fn reset(mut p: Self) {
+        p.bend = [1.0; 16]
+        for v in mut p.voices { v = Voice {} }
+    }
+
+    fn process(mut p: Self, block: ferritron.Block, mut audio: ferritron.Audio) {
+        let db = block.params[VOLUME]
+        let volume = ferritron.db_to_gain(db)
+        let attack: f32 = 0.005
+        let fall = (1000.0 / (block.params[RELEASE] * p.sample_rate)).to_f32()
+        let at: u64 = 0
+        let midi: u64 = 0
+        for i in 0..block.frames {
+            let level = block.param_at(VOLUME, i)
+            if level != db { db = level; volume = ferritron.db_to_gain(db) }
+            while midi < block.midi.len() && block.midi[midi].offset.to_u64() == i {
+                let m = block.midi[midi]
+                if m.status == 0xE0 && m.channel < 16 {
+                    // Pitch bend spans two semitones in either direction.
+                    let wheel = m.data1.to_f64() + 128.0 * m.data2.to_f64()
+                    let ratio = std.f64.exp2((wheel - 8192.0) / (8192.0 * 6.0))
+                    p.bend[m.channel.to_u64()] = ratio
+                    for v in mut p.voices {
+                        if v.channel == m.channel.to_u32() { v.step = ferritron.key_to_hz(v.key) * ratio / p.sample_rate }
+                    }
+                }
+                midi += 1
+            }
+            while at < block.notes.len() && block.notes[at].offset.to_u64() == i {
+                if block.notes[at].channel < 16 { note(mut p, block.notes[at]) }
+                at += 1
+            }
+            let sum: f32 = 0.0
+            for v in mut p.voices {
+                if v.held { v.level = std.f32.min(v.level + attack, 1.0) }
+                else { v.level = std.f32.max(v.level - fall, 0.0) }
+                if v.level > 0.0 {
+                    sum += fast_sin01(v.phase.to_f32()) * v.level * v.velocity
+                    v.phase += v.step
+                    if v.phase >= 1.0 { v.phase -= 1.0 }
+                }
+            }
+            for c in 0..audio.channels() { audio.set(c, i, sum * volume) }
+        }
+    }
+}

@@ -1,0 +1,188 @@
+// Generated from crates/ferritron-core/src/abi_layout.rs by
+// `FERRITRON_UPDATE_ABI=1 cargo test -p ferritron-core --lib abi_layout`. Do not edit.
+// The structs of ferritron_abi.h on 64-bit targets. Pointers are addresses.
+
+namespace ferritron.abi
+
+pub const VERSION: u32 = 3
+pub const MAX_PARAM_QUEUES: u64 = 256
+
+@repr(C)
+@derive(Copy)
+pub struct Str {
+    pub ptr: u64
+    pub len: u32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct PluginInfo {
+    pub id: Str
+    pub name: Str
+    pub vendor: Str
+    pub version: Str
+    pub url: Str
+    pub email: Str
+    pub kind: u32
+    pub class_id: [u8; 16]
+    pub isolation: u32
+    pub vst3_subcategories: Str
+    pub clap_features: Str
+    pub audio_flags: u32
+    pub min_channels: u32
+    pub max_channels: u32
+    pub sidechain_channels: u32
+    pub vst2_id: u32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct ParamInfo {
+    pub id: u32
+    pub name: Str
+    pub unit: Str
+    pub step_count: u32
+    pub default_normalized: f64
+    pub flags: u32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct EventNote {
+    pub note_id: i32
+    pub channel: i16
+    pub key: i16
+    pub velocity: f32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct EventMidi {
+    pub status: u8
+    pub channel: u8
+    pub data1: u8
+    pub data2: u8
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Event {
+    pub offset: u32
+    pub kind: u32
+    pub data: [u64; 2]
+}
+
+@repr(C)
+@derive(Copy)
+pub struct ParamPoint {
+    pub offset: u32
+    pub reserved: u32
+    pub normalized: f64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct ParamQueue {
+    pub id: u32
+    pub count: u32
+    pub points: u64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Transport {
+    pub flags: u32
+    pub numerator: u16
+    pub denominator: u16
+    pub tempo: f64
+    pub position_beats: f64
+    pub bar_start_beats: f64
+    pub position_samples: i64
+    pub loop_start: f64
+    pub loop_end: f64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct LatencyApi {
+    pub get: u64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct SleepApi {
+    pub tail: u64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct ProcessData {
+    pub size: u32
+    pub frames: u32
+    pub num_channels: u32
+    pub num_events: u32
+    pub channels: u64
+    pub events: u64
+    pub executor: u64
+    pub out_events: u64
+    pub out_capacity: u32
+    pub num_queues: u32
+    pub queues: u64
+    pub sidechain: u64
+    pub transport: u64
+    pub silent_inputs: u64
+    pub num_sidechain: u32
+    pub flags: u32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct ProcessResult {
+    pub status: u32
+    pub out_count: u32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct PluginApi {
+    pub struct_size: u32
+    pub abi_version: u32
+    pub info: u64
+    pub create: u64
+    pub destroy: u64
+    pub param_count: u64
+    pub param_info: u64
+    pub get_param: u64
+    pub set_param: u64
+    pub to_plain: u64
+    pub to_normalized: u64
+    pub format_param: u64
+    pub parse_param: u64
+    pub activate: u64
+    pub process: u64
+    pub save_state: u64
+    pub load_state: u64
+    pub get_extension: u64
+    pub reset: u64
+}
+
+/// Where the part of an event that depends on its kind starts (`EventNote`), in bytes.
+pub const EVENT_DATA: u64 = 8
+
+/// Whether Blood lays the structs out as the C ABI does.
+pub fn sizes_match() -> bool {
+    std.mem.size_of<Str>() == 16 &&
+    std.mem.size_of<PluginInfo>() == 176 &&
+    std.mem.size_of<ParamInfo>() == 64 &&
+    std.mem.size_of<EventNote>() == 12 &&
+    std.mem.size_of<EventMidi>() == 4 &&
+    std.mem.size_of<Event>() == 24 &&
+    std.mem.size_of<ParamPoint>() == 16 &&
+    std.mem.size_of<ParamQueue>() == 16 &&
+    std.mem.size_of<Transport>() == 56 &&
+    std.mem.size_of<LatencyApi>() == 8 &&
+    std.mem.size_of<SleepApi>() == 8 &&
+    std.mem.size_of<ProcessData>() == 96 &&
+    std.mem.size_of<ProcessResult>() == 8 &&
+    std.mem.size_of<PluginApi>() == 144
+}

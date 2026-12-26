@@ -1,0 +1,71 @@
+/// Writes what it was given into the audio, for `c_abi.rs`.
+namespace plugin
+
+pub const INFO: ferritron.PluginInfo = ferritron.PluginInfo {
+    id: "dev.ferritron.tests.blood-probe",
+    name: "Probe",
+    vendor: "Ztraqto",
+    sidechain: true,
+    midi_input: true,
+}
+pub const PARAMS: [ferritron.Param; 4] = [
+    // 1: a trap in `process`; 2: a trap in `reset`; 3: the sidechain instead of the numbers;
+    // 4: an allocation.
+    ferritron.Param { key: "mode", name: "Mode", max: 4.0, steps: 4, choices: "Report|Trap|Reset|Sidechain|Allocate" },
+    ferritron.Param { key: "level", name: "Level", smooth_ms: 10.0 },
+    ferritron.Param { key: "freq", name: "Frequency", min: 20.0, max: 20000.0, default: 20.0, log: true },
+    ferritron.Param { key: "listen", name: "Listen", steps: 1 },
+]
+
+pub struct Plugin { rate: f64, resets: u64, mode: f64, kept: Vec<u64> }
+
+/// Traps at a sample rate of 1.
+pub fn Plugin.new(setup: ferritron.Setup) -> Plugin {
+    let at: [u64; 2] = [0, 0]
+    let _ = at[if setup.sample_rate == 1.0 { setup.max_block + 2 } else { 0 }]
+    Plugin { rate: setup.sample_rate, resets: 0, mode: 0.0, kept: [] }
+}
+
+impl ferritron.Process for Plugin {
+    fn tail(p: Self) -> u32 { (p.rate * 0.5).to_u32() }
+    fn latency(p: Self) -> u32 { (p.rate / 1000.0).to_u32() }
+
+    fn reset(mut p: Self) {
+        p.resets += 1
+        let one: [u64; 1] = [0]
+        let _ = one[if p.mode == 2.0 { p.resets } else { 0 }]
+    }
+
+    fn process(mut p: Self, block: ferritron.Block, mut audio: ferritron.Audio) {
+        p.mode = block.params[0]
+        if block.params[3] > 0.0 {
+            for i in 0..block.frames {
+                audio.set(0, i, block.param_at(1, i).to_f32())
+                audio.set(1, i, block.params[1].to_f32())
+            }
+            for m in block.midi {
+                let packed = m.status.to_u32() * 65536 + m.channel.to_u32() * 4096 +
+                    m.data1.to_u32() * 128 + m.data2.to_u32()
+                audio.set(1, m.offset.to_u64(), packed.to_f32())
+            }
+            return
+        }
+        if p.mode == 1.0 { audio.set(0, block.frames, 1.0) }
+        if p.mode == 4.0 { p.kept = Vec.with_capacity(1000) }
+        if p.mode == 3.0 {
+            for c in 0..block.sidechain_channels() {
+                let from_host = block.sidechain(c)
+                for i in 0..block.frames { audio.set(c, i, from_host[i]) }
+            }
+            return
+        }
+        let t = block.transport
+        let numbers: [f64; 13] = [
+            block.frames.to_f64(), t.sample_rate, t.tempo, t.position_beats, t.bar_start_beats,
+            t.position_samples.to_f64(), t.numerator.to_f64(), t.denominator.to_f64(),
+            t.playing.to_f64(), t.offline.to_f64(), block.sidechain_channels().to_f64(),
+            p.resets.to_f64(), std.perf.heap_allocs().to_f64(),
+        ]
+        for i in 0..numbers.len() { audio.set(0, i, numbers[i].to_f32()) }
+    }
+}

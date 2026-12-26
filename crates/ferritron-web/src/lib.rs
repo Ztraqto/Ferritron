@@ -108,6 +108,14 @@ pub const fn view_api<P: Process + PluginMeta + WebAssets>(
     min: (u32, u32),
     max: (u32, u32),
 ) -> ViewApi {
+    make_view::<P, companion::RustSource<P>>(size, min, max)
+}
+
+const fn make_view<P: WebAssets + 'static, S: companion::Source>(
+    size: (u32, u32),
+    min: (u32, u32),
+    max: (u32, u32),
+) -> ViewApi {
     ViewApi {
         width: size.0,
         height: size.1,
@@ -115,7 +123,7 @@ pub const fn view_api<P: Process + PluginMeta + WebAssets>(
         min_height: min.1,
         max_width: max.0,
         max_height: max.1,
-        open: open::<P>,
+        open: open::<P, S>,
         close,
         set_size,
     }
@@ -400,6 +408,8 @@ fn push_stream_script(out: &mut String, name: &str, values: &[f32]) {
     buf.extend_from_slice(b"\");");
 }
 
+mod companion;
+pub use companion::{Companion, Kind, companion_entry, companion_view};
 mod dialog;
 #[cfg(windows)]
 mod environment;
@@ -410,7 +420,7 @@ mod imp;
 use imp::{close, open, set_size};
 
 #[cfg(not(any(windows, target_os = "macos")))]
-unsafe extern "C" fn open<P: Process + PluginMeta + WebAssets>(
+unsafe extern "C" fn open<P: WebAssets + 'static, S: companion::Source>(
     _parent: *mut c_void,
     _host: *const ViewHost,
     _width: u32,

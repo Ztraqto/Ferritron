@@ -1,0 +1,13 @@
+[package]
+name = "ferritron-blood"
+description = "Build-script helper for Ferritron plugins written in Blood"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dev-dependencies]
+ferritron-core = { workspace = true, features = ["mcp", "directlink", "megalink", "share", "isolation", "hot-reload"] }
+ferritron-manifest.workspace = true
+libloading = "0.8"

@@ -5,8 +5,6 @@
 
 use super::pacing::{Clock, IDLE_CHECK, Pacer, Tick};
 use super::{Frame, Gpu, GpuEditor, Input, Ui};
-use ferritron_core::__private::PluginMeta;
-use ferritron_core::Process;
 use ferritron_core::abi::ViewHost;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -396,6 +394,9 @@ fn cpu_config(width: u32, height: u32) -> wgpu::SurfaceConfiguration {
     }
 }
 
+/// Makes the window's surface again (see [`Canvas::renewed_gpu`]).
+pub(crate) type MakeSurface = Box<dyn Fn() -> Option<wgpu::Surface<'static>>>;
+
 /// What a view draws with on the GPU: the device, the configuration of the surface for it, the
 /// device's lost flag and its generation.
 struct GpuSide {
@@ -407,12 +408,11 @@ struct GpuSide {
     serial: u64,
 }
 
-/// The process's device for `surface`, with the surface configured for `pixels`. None when no
-/// device can present to the surface or no configuration fits.
+/// The process's device for `surface` and the configuration for `pixels`, which the caller gives
+/// the surface. None when no device can present to the surface or no configuration fits.
 fn gpu_side(surface: &wgpu::Surface<'static>, pixels: (u32, u32)) -> Option<GpuSide> {
     let shared = shared(surface)?;
     let config = surface_config(surface, &shared, pixels.0, pixels.1)?;
-    surface.configure(&shared.device, &config);
     let gpu = Gpu {
         device: shared.device.clone(),
         queue: shared.queue.clone(),
@@ -459,6 +459,8 @@ pub(crate) struct Canvas {
     /// Makes the editor for the CPU mode.
     make_cpu: fn(&Ui) -> Option<Box<dyn GpuEditor>>,
     surface: wgpu::Surface<'static>,
+    /// Makes the surface again: a new device gets a new one.
+    make_surface: MakeSurface,
     /// The surface configuration of the GPU. In the CPU mode only its size is used (the window's).
     config: wgpu::SurfaceConfiguration,
     /// The device, while the view draws on the GPU; `None` in the CPU mode.
@@ -544,20 +546,23 @@ impl Canvas {
     /// `FERRITRON_GPU_VIEW=cpu` takes the CPU mode even when the GPU works.
     ///
     /// `window` is the view's native window (see `Ui::window`), known to the editor from `new` on.
-    pub fn new<P: Process + PluginMeta, E: GpuEditor>(
+    /// `make_surface` makes `surface` again, for a new device after a loss.
+    pub fn new<P: super::companion::Source, E: GpuEditor>(
         surface: wgpu::Surface<'static>,
+        make_surface: MakeSurface,
         host: ViewHost,
         pixels: (u32, u32),
         scale: f64,
         window: usize,
     ) -> Option<Self> {
-        let ui = Ui::new::<P>(host, (pixels.0 as f64 / scale, pixels.1 as f64 / scale));
-        Self::with_ui::<E>(surface, ui, pixels, scale, window)
+        let ui = P::ui(host, (pixels.0 as f64 / scale, pixels.1 as f64 / scale))?;
+        Self::with_ui::<E>(surface, make_surface, ui, pixels, scale, window)
     }
 
     /// As [`new`](Self::new), with a `Ui` made beforehand (an external window's).
     pub fn with_ui<E: GpuEditor>(
         surface: wgpu::Surface<'static>,
+        make_surface: MakeSurface,
         ui: Ui,
         pixels: (u32, u32),
         scale: f64,
@@ -572,6 +577,9 @@ impl Canvas {
         } else {
             gpu_side(&surface, pixels)
         };
+        if let Some(side) = &side {
+            surface.configure(&side.gpu.device, &side.config);
+        }
         ui.set_scale_factor(scale);
         ui.set_window(window);
         let (gpu, config, lost, generation, editor) = match side {
@@ -636,6 +644,7 @@ impl Canvas {
             make: make_editor::<E>,
             make_cpu: make_cpu_editor::<E>,
             surface,
+            make_surface,
             config,
             gpu,
             generation,
@@ -713,15 +722,40 @@ impl Canvas {
         self.gpu.is_none()
     }
 
-    /// Makes the view draw with the GPU on `side`: the editor is made again on that device, and
-    /// the previous one goes. False when the editor cannot be made (the view keeps what it had).
-    fn adopt_gpu(&mut self, side: GpuSide) -> bool {
+    /// (2.5.1) The process's device (a new one after a loss) and a new surface of the window for
+    /// it. A surface cannot move to another device: on D3D12 its swap chain belongs to the queue
+    /// it was made with, so configuring the old surface failed, which marked the new device lost
+    /// as well, and the editor stood still until the next attempt five seconds later.
+    fn renewed_gpu(&self) -> Option<(wgpu::Surface<'static>, GpuSide)> {
+        let surface = (self.make_surface)()?;
+        let pixels = (self.config.width, self.config.height);
+        let side = gpu_side(&surface, pixels)?;
+        Some((surface, side))
+    }
+
+    /// Makes the view draw with the GPU on `side` and `surface`: the editor is made again on that
+    /// device, and the previous one goes. False when the editor cannot be made (the view keeps
+    /// what it had).
+    fn adopt_gpu(&mut self, (surface, side): (wgpu::Surface<'static>, GpuSide)) -> bool {
         let Some(editor) = super::with_device_key(side.serial, || (self.make)(&side.gpu, &self.ui))
         else {
             return false;
         };
         self.close_editor();
         self.editor = Some(editor);
+        // The old surface goes first (a window has one swap chain at a time), and as late as
+        // possible: the window shows its last frame until then. The old device lets go of the
+        // swap chain's buffers once its work is done, which only a poll finds out (the other
+        // editors may still hold that device).
+        let old = self.gpu.take();
+        self.surface = surface;
+        if let Some(old) = old {
+            let _ = old.device.poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(Duration::from_millis(200)),
+            });
+        }
+        self.surface.configure(&side.gpu.device, &side.config);
         self.gpu = Some(side.gpu);
         self.config = side.config;
         self.lost = side.lost;
@@ -772,8 +806,8 @@ impl Canvas {
         // once, and the view replaced it on every check). One that is lost again right away
         // counts as a failure; the count starts over once a frame was drawn on a sound device.
         self.retry_at = Some(Instant::now() + RETRY);
-        if let Some(side) = gpu_side(&self.surface, (self.config.width, self.config.height))
-            && self.adopt_gpu(side)
+        if let Some(renewed) = self.renewed_gpu()
+            && self.adopt_gpu(renewed)
             && !self.lost.load(Ordering::Acquire)
         {
             return true;
@@ -803,13 +837,13 @@ impl Canvas {
             return;
         }
         self.retry_at = Some(Instant::now() + RETRY);
-        let Some(side) = gpu_side(&self.surface, (self.config.width, self.config.height)) else {
+        let Some(renewed) = self.renewed_gpu() else {
             return;
         };
-        if side.generation == self.fell_back_at {
+        if renewed.1.generation == self.fell_back_at {
             return;
         }
-        if self.adopt_gpu(side) {
+        if self.adopt_gpu(renewed) {
             if self.lost.load(Ordering::Acquire) {
                 // It failed at once (on GL, FNG's pipelines do not build): back to the CPU now,
                 // rather than showing an empty view until the next check.

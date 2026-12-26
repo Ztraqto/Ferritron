@@ -9,7 +9,7 @@ Ferritron のエディタにつなぐのは ZKR の `crates/zkr-ferritron` で�
 
 ## 使うもの
 
-- Ferritron 2.5.0（このリポジトリ）
+- Ferritron 3.0.0（このリポジトリ。ZKR のエディタは 2.5.0 から使えます）
 - ZKR のリポジトリ。`zkr-ferritron` は Ferritron を `../ProjectRvst`（ZKR の隣）から読みます。
 
 **プラグインと `zkr-ferritron` は、同じ Ferritron の checkout を使ってください。** 別の場所の Ferritron を
@@ -21,7 +21,7 @@ Ferritron のエディタにつなぐのは ZKR の `crates/zkr-ferritron` で�
 
 ```toml
 [dependencies]
-ferritron = { path = "../ProjectRvst/crates/ferritron", version = "2.5.0", default-features = false, features = [
+ferritron = { path = "../ProjectRvst/crates/ferritron", version = "3.0.0", default-features = false, features = [
   "dsp", "gpu-view", "vst3", "clap"] }
 zkr-ferritron = { path = "../ZKR/crates/zkr-ferritron" }
 zkr-ui = { path = "../ZKR/crates/zkr-ui" }
@@ -68,6 +68,39 @@ impl ZkrEditor for Editor {
 `ZkrEditor::frame` で渡します。GPU が使えないときは CPU（zkr-cpu）で同じ絵を描きます。
 
 フォントやテーマの作り方、`.zkr` の書き方は ZKR の README と `docs/` にあります。
+
+<a id="companion"></a>
+## Blood などのコンパニオンライブラリ（3.0、実験的）
+
+C ABI を実装するライブラリに、ホストのプロセス内で動く画面を付けられます。
+シェルの形式別アダプタと `[companion]` はそのままに、依存に `zkr-ferritron` と
+`ferritron-macros` を加え、エントリのマクロを次に替えます。
+
+```rust
+zkr_ferritron::companion_zkr!("Gain.dll", "ui/main.zkr", &[("gain", Float), ("invert", Bool)]);
+```
+
+```toml
+[view]
+backend = "gpu"
+editor = "ZkrAdapter<CompanionEditor>"
+size = [380, 208]
+resizable = true
+min_size = [380, 208]
+max_size = [760, 416]
+keep_aspect = true
+```
+
+画面はシェルのフォルダからの相対パスで指定します。バイパス以外のキーを一度ずつ、
+`Float`、`Int`（刻み幅 1）、`Bool`、`Enum`（0 始まり）のいずれかと組にして並べます。
+バイパスには `bind=ferritron.bypass` を使います。表示文字列と値の変換はライブラリが決めます。
+最初に画面を開くときに ID とステップ数を照合します。不一致や画面の読み込みエラーは
+`%TEMP%/ferritron-companion.log` で確認できます。
+
+キットを組み込む場合は画面のパスの代わりに `editor = Editor` を渡し、`Editor` に
+`ZkrEditor` を実装します。ZKR の `examples/blood-gain` がこの例です。
+音声処理は Blood のままです。Rust のインスタンス、メッセージ、ストリーム、ライブラリへの
+ボタンコマンドは使えません。Blood 0.0.23、Windows x64 で確認しました。
 
 ## 使える機能
 

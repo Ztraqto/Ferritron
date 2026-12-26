@@ -65,6 +65,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use wgpu;
+pub mod companion;
 
 mod dialog;
 mod dock;
@@ -617,23 +618,38 @@ unsafe extern "C" fn test_gesture(_ctx: *mut c_void, _id: u32) {}
 impl Ui {
     pub(crate) fn new<P: Process + PluginMeta>(host: ViewHost, size: (f64, f64)) -> Self {
         let localized = P::localized();
+        let mut ui = Self::base(
+            host,
+            size,
+            P::Params::infos(),
+            <P::Params as ParamSet>::index_of_key,
+        );
+        ui.format = |index, info, plain| P::localized().format(index, info, plain);
+        ui.messages = localized.ui_messages().iter().cloned().collect();
+        ui.language = localized.language.clone();
+        ui.instance = InstanceHandle::for_shim_ctx(host.ctx);
+        if let Some(i) = &ui.instance {
+            i.editor_opened(true);
+        }
+        ui.with_streams()
+    }
+
+    fn base(
+        host: ViewHost,
+        size: (f64, f64),
+        infos: &'static [ParamInfo],
+        key_index: fn(&str) -> Option<usize>,
+    ) -> Self {
         let redraw = Arc::new(AtomicBool::new(false));
         Self {
             host,
-            infos: P::Params::infos(),
-            key_index: <P::Params as ParamSet>::index_of_key,
-            format: |index, info, plain| P::localized().format(index, info, plain),
-            messages: localized.ui_messages().iter().cloned().collect(),
-            language: localized.language.clone(),
+            infos,
+            key_index,
+            format: |_, info, plain| info.format(plain),
+            messages: HashMap::new(),
+            language: String::new(),
             size: Cell::new(size),
-            // The shim's object for the instance is the view host's context.
-            instance: {
-                let instance = InstanceHandle::for_shim_ctx(host.ctx);
-                if let Some(i) = &instance {
-                    i.editor_opened(true);
-                }
-                instance
-            },
+            instance: None,
             cursor: Cell::new(Cursor::Arrow),
             windows: Rc::new(external::Windows::new(redraw.clone())),
             window_id: None,
@@ -656,7 +672,6 @@ impl Ui {
             drag_out: RefCell::new(Vec::new()),
             peer: None,
         }
-        .with_streams()
     }
 
     fn with_streams(mut self) -> Self {
@@ -793,7 +808,10 @@ impl Ui {
     /// clock, redraws, the window) is this `Ui`'s. `None` when `handle` is another plugin or gone.
     /// For an editor that shows other instances (tabs); it never marks their editors open.
     pub fn for_instance(&self, handle: &InstanceHandle) -> Option<Ui> {
-        if !handle.is_alive() || !std::ptr::eq(handle.param_infos(), self.infos) {
+        if !handle.is_alive()
+            || !std::ptr::eq(handle.param_infos(), self.infos)
+            || ferritron_core::companion::editor_parameters(self.infos).is_some()
+        {
             return None;
         }
         let peer = Box::new(PeerCtx {
@@ -1343,7 +1361,14 @@ impl Ui {
     /// Sets parameter `key` to a normalized value (0..1) during a gesture.
     pub fn set_normalized(&self, key: &str, normalized: f64) {
         if let Some((_, i)) = self.info(key) {
-            unsafe { (self.host.perform_edit)(self.host.ctx, i.id, normalized.clamp(0.0, 1.0)) };
+            let value = if i.step_count() > 0
+                && ferritron_core::companion::editor_parameters(self.infos).is_some()
+            {
+                i.normalize(i.denormalize(normalized))
+            } else {
+                normalized.clamp(0.0, 1.0)
+            };
+            unsafe { (self.host.perform_edit)(self.host.ctx, i.id, value) };
         }
     }
 
@@ -1541,6 +1566,14 @@ pub const fn view_api<P: Process + PluginMeta, E: GpuEditor>(
     min: (u32, u32),
     max: (u32, u32),
 ) -> ViewApi {
+    make_view::<companion::RustSource<P>, E>(size, min, max)
+}
+
+const fn make_view<P: companion::Source, E: GpuEditor>(
+    size: (u32, u32),
+    min: (u32, u32),
+    max: (u32, u32),
+) -> ViewApi {
     ViewApi {
         width: size.0,
         height: size.1,
@@ -1603,7 +1636,7 @@ unsafe extern "C" fn view_limits(_view: *mut std::ffi::c_void, _out: *mut ViewLi
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-unsafe extern "C" fn open<P: Process + PluginMeta, E: GpuEditor>(
+unsafe extern "C" fn open<P: companion::Source, E: GpuEditor>(
     _parent: *mut std::ffi::c_void,
     _host: *const ViewHost,
     _width: u32,

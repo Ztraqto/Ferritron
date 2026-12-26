@@ -1,0 +1,9 @@
+# Read by `cargo ferritron bundle`. The plugin's metadata and parameters
+# live in blood/plugin.blood.
+[plugin]
+id   = "dev.ferritron.examples.blood-synth"
+name = "Ferritron Blood Synth"
+
+# Built by build.rs into OUT_DIR; bundled next to the plugin binary.
+[companion]
+files = ["blood/BloodSynth.dll"]
