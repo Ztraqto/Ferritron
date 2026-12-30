@@ -8,12 +8,78 @@ every crate of the workspace shares one version (`[workspace.package]` in
 `ferritron = { path = "...", version = "2.0.0" }`, and read it at run time as
 `ferritron::VERSION`.
 
+## 2.5.2 Alpha 10 — 2026-12-30
+
+Mostly fixes for macOS (Apple Silicon), and small additions. No breaking changes; every crate is 2.5.2,
+and a pin of `version = "2.5.0"` accepts it.
+
+**What was checked**: most of the macOS fixes and `Input::Pinch` were tested by [@asonas](https://github.com/asonas)
+on Apple Silicon, with the fixes applied to 2.5.0 Alpha 8 or 2.5.1 Alpha 9 (with test programs and `auval`, not in a
+DAW). Universal bundles of 2.5.2, built on Windows, ran in a virtual machine with macOS 26.7 for Intel: the test
+programs, `auval` for the AU v2 and the AUv3, AUv3s starting in their own process, and resizing the standalone app. 2.5.2 has
+not run on a Mac with Apple Silicon or in a DAW.
+
+**Thanks** to @asonas, who found these issues on macOS, reproduced them and wrote the patches
+(everything under "Fixed on macOS" except the class name in universal builds, the fixes for `auval` and
+`family()`, and the Command key), and also added `Input::Pinch`.
+
+### Added
+
+- GPU editors (macOS): a trackpad pinch arrives as `Input::Pinch { x, y, factor, modifiers }`. `factor`
+  multiplies the current scale: above 1 when the fingers spread, and it comes repeatedly during a gesture.
+  `Input` is `#[non_exhaustive]`, so existing editors build unchanged. Tested with a simulated event only,
+  not with fingers. Windows does not send it yet.
+- FNG: a scene's recorded commands can be read (`Scene::commands`, `fng::Command`, `Stops::iter`), so that
+  another renderer (ZKR, for example) can draw an FNG editor's picture.
+
+### Fixed on macOS
+
+- AUv3: `cargo ferritron bundle` stopped at the AUv3, and the CLAP and VST3 after it were not made.
+- AUv3: opened by a host in a separate process, the extension never finished starting: it loaded the plugin's
+  dylib in a way the sandbox denies. The start itself was tested on 2.5.0 Alpha 8.
+- AUv3: in a universal build the two architectures had different class names, so the AUv3 could not open on
+  one of them (a fix of our own; only the Intel side was run).
+- AUv3: it did not pass `auval`: its saved state carried another manufacturer code (`FrV2`) than the plugin's.
+  States saved before still load. (Found by @asonas; the fix is our own.)
+- AU: a web editor panicked while opening, and no view appeared. The editor now opens when its view enters
+  the host's window. When an editor cannot open, the host has an empty view instead of `nil`,
+  and Ferritron's log says so.
+- AU: closing the unit on a thread other than the main one with its editor open could crash.
+- AU: in a block the plugin failed to process, the input could stay in the output, or zeros could be written
+  past the end of the host's buffers.
+- AU: notes and scheduled parameter changes sent from another thread during a render were sometimes refused
+  (-50) and lost. The event queue no longer uses a lock.
+- GPU editors: a change made while the window was covered was not drawn when it became visible again (tested
+  with a simulated covered window).
+- GPU editors: a key with Command (⌘C, ⌘V, ⌘A, ...) reaches the focused editor before the host's menu (only
+  the keys `wants_key` accepts). Letters typed with Command or Control held do not come as `Input::Char`.
+- FNG: bold Menlo got the regular face.
+- FNG: a font with names in the old Macintosh form only (Helvetica, for one) had an empty `family()`, and was not
+  found by its name when registered.
+- Standalone: the editor follows the window's size; its minimum, maximum and aspect ratio hold, and its own
+  resize requests (`request_resize`) work. The app has a menu (Hide, Quit, Minimize, Close; in English). The
+  aspect ratio and request_resize were tested with a hidden window only.
+- `cargo ferritron bundle --dev` stopped at the code signature.
+
+### Fixed on Windows
+
+- GPU editors (D3D12): after the GPU's device was lost (an error, a driver update or
+  reset) the editor froze for about five seconds. The new device was given the old surface,
+  so the first attempt always failed and the view waited for the next one. The surface is now made
+  again too, and the editor draws again after about 0.3 s; its last frame stays until then. The
+  process also no longer ends when the device is destroyed on purpose (`wgpu::Device::destroy`).
+  macOS takes the same path (type-checked only).
+- `cargo ferritron bundle --target universal-apple-darwin` stopped at the app's launcher when run on an
+  OS other than macOS.
+- `cargo ferritron bundle` for macOS from Windows, signed with `rcodesign`: the AUv3 extension was signed without
+  its App Sandbox entitlement, and macOS did not register the AUv3.
+
 ## 2.5.1 Alpha 9 — 2026-12-27
 
 2.5.0 Alpha 8 with one fix, and nothing else. No breaking changes; every crate is 2.5.1, and a pin of
 `version = "2.5.0"` accepts it.
 
-- Fixed (macOS on Apple silicon): shared memory (DirectLink, MegaLink, `ferritron::share`) could
+- Fixed (macOS on Apple Silicon): shared memory (DirectLink, MegaLink, `ferritron::share`) could
   not always be opened a second time, in the same or another process. `shm_open` was declared
   with fixed arguments, but it is variadic: on arm64 the permissions of a new region were chance.
   Intel Macs, Windows and Linux were not affected.

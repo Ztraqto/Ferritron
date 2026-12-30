@@ -13,6 +13,8 @@ mod describe;
 pub mod directlink;
 pub mod display;
 pub mod ear_safety;
+#[doc(hidden)]
+pub mod event_queue;
 pub mod extend;
 pub mod i18n;
 pub mod instance;

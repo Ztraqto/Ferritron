@@ -8,12 +8,18 @@ Rust で書かれた、シンプルで速く、拡張しやすいオーディオ
 
 > **状況: 開発初期。** Ferritron では現在、**Windows 向けの VST3 / CLAP** として
 > ステレオの**エフェクトとインストゥルメント**をビルドできます（macOS 版は
-> 2.0.0 Alpha 4 で Intel Mac 上の AU / VST3 / CLAP の動作を確認しました。Apple シリコンではまだです）。サンプル単位の
+> 2.0.0 Alpha 4 で Intel Mac 上の AU / VST3 / CLAP の動作を確認しました。Apple Silicon ではまだです）。サンプル単位の
 > オートメーション、状態の保存、組み込みのバイパス、多言語対応、**HTML/JS と GPU の
 > エディタ**、**ホットリロード**（DAW を動かしたまま再ビルド）に対応しています。
 > サンプルは Steinberg 公式の VST3 バリデータ（詳細テスト 537/537）と
 > clap-validator（失敗 0）に合格しています。設計とロードマップは
 > [docs/architecture.md](docs/architecture.md) を参照してください。
+
+## 2.5.2 Alpha 10
+
+おもに macOS（Apple Silicon）での不具合の修正です。AUv3、AU、GPU エディタ、スタンドアロン、`cargo ferritron bundle` を直しました。
+破壊的変更はありません。
+詳しくは [CHANGELOG.md](CHANGELOG.md) の「2.5.2 Alpha 10」を参照してください。
 
 ## 2.5.0 Alpha 8 の新機能
 
@@ -65,7 +71,7 @@ Ferritron は、[Ztraqto Audio](https://audio.ztraqto.com/) の製品で実際�
   パーサで読み、バイナリを読み込む検査用ホストで音・MIDI・状態を確認（DAW での確認はまだ）。
   WAM はブラウザで音・オートメーション・MIDI・状態・エディタを確認。Android アプリは
   エミュレータ（x86_64、API 34）で音・エディタ・保存を確認し、実機ではまだ）
-- ✅（Intel）: 2.0.0 Alpha 4 で Intel Mac 上の動作を確認しました（VST3・CLAP・AU）。Apple シリコンではまだです
+- ✅（Intel）: 2.0.0 Alpha 4 で Intel Mac 上の動作を確認しました（VST3・CLAP・AU）。Apple Silicon ではまだです
 - 🚧 実装済み・型検査済みですが、Mac の実機ではまだ確認していません
   （[macOS 開発者募集](#macos-開発者募集)）。iPhone / iPad 向けも同じです
 - 🧪 Avid の AAX SDK（2.10.0）に対してビルドとリンクまで確認しました。Pro Tools がないため、
@@ -88,7 +94,8 @@ LV2 とスタンドアロンの経路で確かめました。2.0.0 で、全例�
 
 macOS 版（VST3 / CLAP / Audio Unit、エディタ、ARA、プロセス分離、ホットリロード）は
 コードを書き終え、型検査も通っています。VST3・CLAP・AU は Intel Mac 上で動作を確認しました（2.0.0 Alpha 4）が、
-Apple シリコンとそれ以外の部分は、Mac の実機での確認がまだです。**Mac を
+Apple Silicon では、協力者が AU・AUv3・スタンドアロンを検証用のプログラムで確かめた段階です（2.5.2 の修正。DAW では未確認）。
+それ以外の部分は、Mac の実機での確認がまだです。**Mac を
 お持ちで、ビルドと動作確認、不具合の修正に協力してくださる開発者を募集しています。**
 
 - Mac 上で `cargo ferritron bundle` を実行し、`.vst3` / `.clap` / `.component` を作る
@@ -104,6 +111,14 @@ Ferritron の開発に参加するには、**Discord サーバー（<https://dis
 サーバーに参加したら `verify_developers` チャンネルで認証してください。認証が完了すると「Ferritron Project」のカテゴリーが表示され、開発に参加できるようになります。
 不具合の報告、機能の提案、プルリクエストの前に、Discord で参加の旨をお知らせください。
 macOS 版の開発への協力もこちらで受け付けています。
+
+## コントリビューター
+
+Ferritron の開発に協力してくださった方々です。ありがとうございます。
+
+| | 協力の内容 |
+|---|---|
+| <a href="https://github.com/asonas"><img src="https://github.com/asonas.png?size=96" width="48" alt=""></a><br>[@asonas](https://github.com/asonas) | macOS（Apple Silicon）での不具合の発見、再現、修正と、トラックパッドのピンチ対応（2.5.2 Alpha 10） |
 
 ## プラグインの全体
 
@@ -279,6 +294,7 @@ impl GpuEditor for Editor {
 処理後）として届き、`Input::Focus` も届きます。それ以外のキーはホストのウィンドウに
 渡るので、エディタにフォーカスがあっても DAW のショートカット（スペースで再生など）は
 そのまま使えます。別プロセスのエディタ（`[view] process = true`）でも同じです。
+macOS では、トラックパッドのピンチが `Input::Pinch`（今の拡大率に掛ける `factor`）として届きます（2.5.2）。
 [examples/gpu-view](examples/gpu-view)（1つのシェーダーで描くレベルバー）を参照してください。
 
 文字を入力するエディタは、`Ui::set_text_input` で入力欄の位置（論理ピクセル）を知らせます。Windows では、

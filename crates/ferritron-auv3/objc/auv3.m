@@ -5,8 +5,6 @@
 // latency and tail behave exactly as in the AU v2. On macOS the view is the
 // plugin's editor (web or GPU); on iOS hosts show the parameters.
 //
-// Written against Apple's documented API; never built or run on a Mac.
-//
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 #import <AudioToolbox/AudioToolbox.h>
@@ -24,9 +22,26 @@ extern NSView* ferritron_au_view(AudioUnit unit, CGSize size);
 // so the bridge never finds the extension's own AUv3 component.
 static const OSType kPrivateManufacturer = 'FrV2';
 
+// The manufacturer hosts know the plugin by. Set before the v2 unit is registered.
+static OSType gManufacturer;
+
+// The v2 unit saves the codes it is made with in its state, and hosts compare them with the
+// component's: it gets the public ones, whatever it is registered under.
+static void* v2_factory(const AudioComponentDescription* desc) {
+    AudioComponentDescription known = *desc;
+    known.componentManufacturer = gManufacturer;
+    return ferritron_auv3_factory(&known);
+}
+
 @interface FERRITRON_AUV3_CLASS : AUViewController <AUAudioUnitFactory>
 @property (nonatomic, strong) AUAudioUnit* unit;
 @end
+
+// Rust calls this through an exported marker so the linker keeps this object
+// and its principal class. The class object is borrowed, not retained.
+void* ferritron_auv3_class(void) {
+    return (__bridge void*)[FERRITRON_AUV3_CLASS class];
+}
 
 @implementation FERRITRON_AUV3_CLASS
 
@@ -35,8 +50,9 @@ static const OSType kPrivateManufacturer = 'FrV2';
     inner.componentManufacturer = kPrivateManufacturer;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        gManufacturer = desc.componentManufacturer;
         AudioComponentRegister(&inner, CFSTR("Ferritron v2"), 0x00010000,
-                               (AudioComponentFactoryFunction)ferritron_auv3_factory);
+                               (AudioComponentFactoryFunction)v2_factory);
     });
     AUAudioUnitV2Bridge* unit = [[AUAudioUnitV2Bridge alloc] initWithComponentDescription:inner error:error];
     self.unit = unit;

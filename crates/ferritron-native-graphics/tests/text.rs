@@ -1,21 +1,31 @@
 //! Text (M3): layout, measuring, fallback, wrapping, hit testing and drawing.
 //!
-//! These tests use the operating system's fonts (Segoe UI and Yu Gothic UI on Windows). Where
+//! These tests use the operating system's fonts (Segoe UI and Yu Gothic UI on Windows, Helvetica
+//! and a Japanese one on a Mac). Where
 //! the fonts are missing they skip themselves with a message.
+#[cfg(windows)]
 mod common;
+#[cfg(windows)]
 use common::*;
 use fng::*;
+
+/// The system's font for Latin text.
+const LATIN: &str = if cfg!(target_os = "macos") {
+    "Helvetica"
+} else {
+    "Segoe UI"
+};
 
 fn setup() -> Option<(Fonts, FontChain)> {
     let mut fonts = Fonts::new();
     let chain = fonts.query(&FontQuery {
-        families: &["Segoe UI"],
+        families: &[LATIN],
         language: Some("ja"),
         ..Default::default()
     });
     if chain.0.len() < 2 {
         eprintln!(
-            "skipped: needs Segoe UI and a Japanese font (found {} fonts)",
+            "skipped: needs {LATIN} and a Japanese font (found {} fonts)",
             chain.0.len()
         );
         return None;
@@ -32,7 +42,7 @@ fn query_returns_a_fallback_chain_with_japanese() {
     let Some((fonts, chain)) = setup() else {
         return;
     };
-    assert_eq!(fonts.get(chain.0[0]).unwrap().family(), "Segoe UI");
+    assert_eq!(fonts.get(chain.0[0]).unwrap().family(), LATIN);
     let japanese = chain.0.iter().any(|id| {
         let f = fonts.get(*id).unwrap();
         f.face().glyph_index('音').is_some()
@@ -258,20 +268,21 @@ fn registered_fonts_win_over_system_fonts() {
     let Some((mut fonts, _)) = setup() else {
         return;
     };
-    // register a copy of Segoe UI under the registry: the app's own font is preferred
+    // register a copy of the system's font under the registry: the app's own font is preferred
     let chain = fonts.query(&FontQuery {
-        families: &["Segoe UI"],
+        families: &[LATIN],
         ..Default::default()
     });
     let data = fonts.get(chain.0[0]).unwrap().bytes().to_vec();
     let ids = fonts.register(data).unwrap();
     let chain2 = fonts.query(&FontQuery {
-        families: &["Segoe UI"],
+        families: &[LATIN],
         ..Default::default()
     });
     assert_eq!(chain2.0[0], ids[0]);
 }
 
+#[cfg(windows)]
 fn render_text(scene: &Scene, scale: f32) -> RgbaImage {
     CpuRenderer::new().render(
         scene,
@@ -281,6 +292,7 @@ fn render_text(scene: &Scene, scale: f32) -> RgbaImage {
 }
 
 /// The text scene used by the reference picture and the GPU comparison.
+#[cfg(windows)]
 pub fn scene_text(fonts: &mut Fonts, chain: &FontChain) -> Scene {
     let mut s = Scene::new();
     s.fill_rect(Rect::new(0.0, 0.0, W as f32, H as f32), BG);
@@ -378,6 +390,8 @@ fn sub_pixel_positions_change_the_picture_but_whole_pixels_only_shift_it() {
     }
 }
 
+// The reference picture shows Windows' fonts.
+#[cfg(windows)]
 #[test]
 fn reference_text() {
     let Some((mut fonts, chain)) = setup() else {

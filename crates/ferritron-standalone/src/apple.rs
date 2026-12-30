@@ -2,7 +2,7 @@
 //! iOS, with the input for effects), Core MIDI (every source), and the app's
 //! window with the plugin's editor (AppKit; UIKit full screen on iOS).
 //!
-//! Written and type-checked, never built or run on a Mac.
+//! macOS: run on an Apple Silicon Mac by a contributor (2.5.0 Alpha 8, 2.5.1). iOS: type-checked only.
 
 #![allow(non_upper_case_globals, non_snake_case)]
 
@@ -485,6 +485,7 @@ fn start_midi(shared: &'static Shared) {
 static SHARED: OnceLock<&'static Shared> = OnceLock::new();
 
 /// Opens the plugin's editor in `parent` (NSView / UIView) of `width` x `height` points.
+#[cfg(target_os = "ios")]
 fn open_editor(shared: &'static Shared, parent: *mut c_void, width: u32, height: u32) {
     let Some(api) =
         (unsafe { ((shared.api.get_extension)(EXT_VIEW.as_ptr()) as *const ViewApi).as_ref() })
@@ -513,7 +514,331 @@ pub fn run(api: &'static PluginApi) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 mod mac {
     use super::*;
+    use ferritron_core::abi::{EXT_VIEW_ASPECT, EXT_VIEW_LIMITS, ViewLimits, ViewLimitsApi};
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    use std::cell::Cell;
+
+    const FULL_SCREEN: usize = 1 << 14;
+
+    fn resizable_style(current: usize, resizable: bool) -> usize {
+        if resizable { current | 8 } else { current & !8 }
+    }
+
+    /// Returns the nearest size within limits; rounded results stay unchanged on refitting.
+    fn fit(limits: &ViewLimits, size: CGSize) -> CGSize {
+        if limits.aspect_width > 0 && limits.aspect_height > 0 {
+            let (aw, ah) = (limits.aspect_width as f64, limits.aspect_height as f64);
+            let min = (limits.min_width as f64 / aw).max(limits.min_height as f64 / ah);
+            let max = (limits.max_width as f64 / aw)
+                .min(limits.max_height as f64 / ah)
+                .max(min);
+            let low = ((size.width - 0.5) / aw).max((size.height - 0.5) / ah);
+            let high = ((size.width + 0.5) / aw).min((size.height + 0.5) / ah);
+            let k = if low < high {
+                (low + high) / 2.0
+            } else {
+                (size.width / aw).min(size.height / ah)
+            }
+            .clamp(min, max);
+            CGSize {
+                width: (aw * k).round(),
+                height: (ah * k).round(),
+            }
+        } else {
+            CGSize {
+                width: size
+                    .width
+                    .clamp(limits.min_width as f64, limits.max_width as f64),
+                height: size
+                    .height
+                    .clamp(limits.min_height as f64, limits.max_height as f64),
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn limits(aspect_width: u32, aspect_height: u32) -> ViewLimits {
+            ViewLimits {
+                min_width: 100,
+                min_height: 200,
+                max_width: 1000,
+                max_height: 800,
+                aspect_width,
+                aspect_height,
+            }
+        }
+
+        #[test]
+        fn fit_without_aspect_clamps_each_dimension() {
+            let l = limits(0, 0);
+            assert_eq!(fit(&l, CGSize::new(50.0, 900.0)), CGSize::new(100.0, 800.0));
+            assert_eq!(
+                fit(&l, CGSize::new(1200.0, 50.0)),
+                CGSize::new(1000.0, 200.0)
+            );
+        }
+
+        #[test]
+        fn fit_with_aspect_fits_wide_and_tall_sizes() {
+            let l = limits(1, 1);
+            assert_eq!(
+                fit(&l, CGSize::new(900.0, 400.0)),
+                CGSize::new(400.0, 400.0)
+            );
+            assert_eq!(
+                fit(&l, CGSize::new(400.0, 900.0)),
+                CGSize::new(400.0, 400.0)
+            );
+        }
+
+        #[test]
+        fn fit_with_aspect_is_stable_and_within_limits() {
+            for (aw, ah) in [(16, 9), (4, 3)] {
+                let l = limits(aw, ah);
+                for w in (0..1400).step_by(7) {
+                    for h in (0..1100).step_by(11) {
+                        let size = fit(&l, CGSize::new(w as f64, h as f64));
+                        assert_eq!(fit(&l, size), size);
+                        assert!((l.min_width as f64..=l.max_width as f64).contains(&size.width));
+                        assert!((l.min_height as f64..=l.max_height as f64).contains(&size.height));
+                    }
+                }
+            }
+            let size = CGSize::new(806.0, 453.0);
+            assert_eq!(fit(&limits(16, 9), size), size);
+        }
+
+        #[test]
+        fn fit_with_conflicting_aspect_limits_prefers_minimum() {
+            let l = ViewLimits {
+                min_width: 900,
+                ..limits(1, 1)
+            };
+            assert_eq!(
+                fit(&l, CGSize::new(500.0, 500.0)),
+                CGSize::new(900.0, 900.0)
+            );
+        }
+    }
+
+    struct Window {
+        raw: *mut AnyObject,
+        api: Option<&'static ViewApi>,
+        limits_api: Option<&'static ViewLimitsApi>,
+        aspect: (u32, u32),
+        view: Cell<*mut c_void>,
+        /// The editor's requested size, applied after its code returns.
+        wanted: Cell<Option<(u32, u32)>>,
+        /// Whether did_resize is correcting the window size.
+        fitting: Cell<bool>,
+        /// The last size reported to the editor.
+        told: Cell<(u32, u32)>,
+    }
+
+    thread_local! {
+        static WINDOW: Cell<*const Window> = const { Cell::new(std::ptr::null()) };
+    }
+
+    impl Window {
+        fn limits(&self) -> Option<ViewLimits> {
+            let api = self.api?;
+            if let Some(own) = self.limits_api.filter(|_| !self.view.get().is_null()) {
+                let mut given = ViewLimits::default();
+                if unsafe { (own.get)(self.view.get(), &mut given) }
+                    && given.min_width <= given.max_width
+                    && given.min_height <= given.max_height
+                {
+                    return Some(given);
+                }
+            }
+            Some(ViewLimits {
+                min_width: api.min_width,
+                min_height: api.min_height,
+                max_width: api.max_width,
+                max_height: api.max_height,
+                aspect_width: self.aspect.0,
+                aspect_height: self.aspect.1,
+            })
+        }
+
+        fn constrain(&self, size: CGSize) -> CGSize {
+            let Some(l) = self.limits() else { return size };
+            fit(&l, size)
+        }
+
+        fn update_limits(&self) {
+            let Some(l) = self.limits() else { return };
+            let min = self.constrain(CGSize {
+                width: l.min_width as f64,
+                height: l.min_height as f64,
+            });
+            let max = self.constrain(CGSize {
+                width: l.max_width as f64,
+                height: l.max_height as f64,
+            });
+            unsafe {
+                let _: () = msg_send![self.raw, setContentMinSize: min];
+                let _: () = msg_send![self.raw, setContentMaxSize: max];
+                let current: usize = msg_send![self.raw, styleMask];
+                let style = resizable_style(current, min != max);
+                if current != style {
+                    let _: () = msg_send![self.raw, setStyleMask: style];
+                }
+            }
+        }
+    }
+
+    unsafe extern "C" fn request_resize(_ctx: *mut c_void, width: u32, height: u32) -> bool {
+        WINDOW.with(|slot| {
+            let Some(win) = (unsafe { slot.get().as_ref() }) else {
+                return false;
+            };
+            let current: usize = unsafe { msg_send![win.raw, styleMask] };
+            if current & FULL_SCREEN != 0 {
+                return false;
+            }
+            if win.wanted.replace(Some((width, height))).is_none() {
+                unsafe {
+                    let delegate: *mut AnyObject = msg_send![win.raw, delegate];
+                    let _: () = msg_send![delegate, performSelector: sel!(ferritronResize), withObject: std::ptr::null_mut::<AnyObject>(), afterDelay: 0.0f64];
+                }
+            }
+            true
+        })
+    }
+
+    /// Applies the editor's pending size request within the current limits.
+    unsafe extern "C" fn resize_wanted(_this: *mut AnyObject, _cmd: Sel) {
+        WINDOW.with(|slot| {
+            let Some(win) = (unsafe { slot.get().as_ref() }) else {
+                return;
+            };
+            let Some((w, h)) = win.wanted.take() else {
+                return;
+            };
+            win.update_limits();
+            let current: usize = unsafe { msg_send![win.raw, styleMask] };
+            if current & FULL_SCREEN == 0 {
+                let size = win.constrain(CGSize::new(w as f64, h as f64));
+                unsafe {
+                    let _: () = msg_send![win.raw, setContentSize: size];
+                }
+            }
+        });
+    }
+
+    unsafe extern "C" fn did_resize(_this: *mut AnyObject, _cmd: Sel, _note: *mut AnyObject) {
+        WINDOW.with(|slot| {
+            let Some(win) = (unsafe { slot.get().as_ref() }) else {
+                return;
+            };
+            if win.view.get().is_null() || win.fitting.replace(true) {
+                return;
+            }
+            unsafe {
+                let content: *mut AnyObject = msg_send![win.raw, contentView];
+                let bounds: CGRect = msg_send![content, bounds];
+                let size = win.constrain(bounds.size);
+                let current: usize = msg_send![win.raw, styleMask];
+                if size != bounds.size && current & FULL_SCREEN == 0 {
+                    let _: () = msg_send![win.raw, setContentSize: size];
+                }
+                win.update_limits();
+                let told = (size.width.max(1.0) as u32, size.height.max(1.0) as u32);
+                if let Some(api) = win.api.filter(|_| win.told.replace(told) != told) {
+                    (api.set_size)(win.view.get(), told.0, told.1, 1.0);
+                }
+            }
+            win.fitting.set(false);
+        });
+    }
+
+    unsafe extern "C" fn will_resize(
+        _this: *mut AnyObject,
+        _cmd: Sel,
+        window: *mut AnyObject,
+        size: CGSize,
+    ) -> CGSize {
+        WINDOW.with(|slot| {
+            let Some(win) = (unsafe { slot.get().as_ref() }) else {
+                return size;
+            };
+            unsafe {
+                win.update_limits();
+                let frame = CGRect {
+                    origin: CGPoint::default(),
+                    size,
+                };
+                let mut content: CGRect = msg_send![window, contentRectForFrameRect: frame];
+                if let Some(l) = win
+                    .limits()
+                    .filter(|l| l.aspect_width > 0 && l.aspect_height > 0)
+                {
+                    let view: *mut AnyObject = msg_send![window, contentView];
+                    let current: CGRect = msg_send![view, bounds];
+                    let ratio = l.aspect_width as f64 / l.aspect_height as f64;
+                    // Follow the dimension being dragged, including a height-only drag.
+                    if (content.size.width - current.size.width).abs()
+                        >= (content.size.height - current.size.height).abs() * ratio
+                    {
+                        content.size.height = content.size.width / ratio;
+                    } else {
+                        content.size.width = content.size.height * ratio;
+                    }
+                }
+                content.size = win.constrain(content.size);
+                let frame: CGRect = msg_send![window, frameRectForContentRect: content];
+                frame.size
+            }
+        })
+    }
+
+    fn menus(app: *mut AnyObject, name: &str) {
+        let hide = format!("Hide {name}");
+        let quit = format!("Quit {name}");
+        unsafe {
+            let main: *mut AnyObject = msg_send![class(c"NSMenu"), new];
+            for (title, items) in [
+                (
+                    name,
+                    vec![
+                        (hide.as_str(), sel!(hide:), "h"),
+                        (quit.as_str(), sel!(terminate:), "q"),
+                    ],
+                ),
+                (
+                    "Window",
+                    vec![
+                        ("Minimize", sel!(performMiniaturize:), "m"),
+                        ("Close", sel!(performClose:), "w"),
+                    ],
+                ),
+            ] {
+                let text = |s: &str| -> *mut AnyObject {
+                    msg_send![class(c"NSString"), stringWithUTF8String: CString::new(s).unwrap_or_default().as_ptr()]
+                };
+                let menu: *mut AnyObject = msg_send![class(c"NSMenu"), alloc];
+                let menu: *mut AnyObject = msg_send![menu, initWithTitle: text(title)];
+                let item: *mut AnyObject = msg_send![class(c"NSMenuItem"), new];
+                let _: () = msg_send![item, setTitle: text(title)];
+                let _: () = msg_send![item, setSubmenu: menu];
+                let _: () = msg_send![main, addItem: item];
+                for (label, action, key) in items {
+                    let _: *mut AnyObject = msg_send![menu, addItemWithTitle: text(label), action: action, keyEquivalent: text(key)];
+                }
+                if title == "Window" {
+                    let _: () = msg_send![app, setWindowsMenu: menu];
+                }
+                let _: () = msg_send![item, release];
+                let _: () = msg_send![menu, release];
+            }
+            let _: () = msg_send![app, setMainMenu: main];
+            let _: () = msg_send![main, release];
+        }
+    }
 
     unsafe extern "C" fn should_quit(
         _this: *mut AnyObject,
@@ -523,7 +848,20 @@ mod mac {
         Bool::YES
     }
 
+    fn close_editor() {
+        WINDOW.with(|slot| {
+            let Some(win) = (unsafe { slot.replace(std::ptr::null()).as_ref() }) else {
+                return;
+            };
+            let view = win.view.replace(std::ptr::null_mut());
+            if let Some(api) = win.api.filter(|_| !view.is_null()) {
+                unsafe { (api.close)(view) };
+            }
+        });
+    }
+
     unsafe extern "C" fn will_terminate(_this: *mut AnyObject, _cmd: Sel, _note: *mut AnyObject) {
+        close_editor();
         if let Some(shared) = SHARED.get() {
             shared.save();
         }
@@ -542,6 +880,18 @@ mod mac {
                     sel!(applicationWillTerminate:),
                     will_terminate as unsafe extern "C" fn(_, _, _),
                 );
+                builder.add_method(
+                    sel!(ferritronResize),
+                    resize_wanted as unsafe extern "C" fn(_, _),
+                );
+                builder.add_method(
+                    sel!(windowDidResize:),
+                    did_resize as unsafe extern "C" fn(_, _, _),
+                );
+                builder.add_method(
+                    sel!(windowWillResize:toSize:),
+                    will_resize as unsafe extern "C" fn(_, _, _, _) -> _,
+                );
             }
             builder.register()
         });
@@ -552,7 +902,9 @@ mod mac {
         unsafe {
             let app: *mut AnyObject = msg_send![class(c"NSApplication"), sharedApplication];
             let _: Bool = msg_send![app, setActivationPolicy: 0isize]; // regular
-            let _: () = msg_send![app, setDelegate: delegate()];
+            let delegate = delegate();
+            let _: () = msg_send![app, setDelegate: delegate];
+            menus(app, &crate::plugin_name(api));
             let view = ((api.get_extension)(EXT_VIEW.as_ptr()) as *const ViewApi).as_ref();
             let (w, h) = view.map_or((420, 160), |v| (v.width, v.height));
             let resizable =
@@ -571,13 +923,45 @@ mod mac {
             let _: () = msg_send![window, setTitle: title];
             let _: () = msg_send![window, setReleasedWhenClosed: Bool::NO];
             let content: *mut AnyObject = msg_send![window, contentView];
+            let state = Box::new(Window {
+                raw: window,
+                api: view,
+                limits_api: ((api.get_extension)(EXT_VIEW_LIMITS.as_ptr()) as *const ViewLimitsApi)
+                    .as_ref(),
+                aspect: ((api.get_extension)(EXT_VIEW_ASPECT.as_ptr()) as *const ViewApi)
+                    .as_ref()
+                    .filter(|a| a.width > 0 && a.height > 0)
+                    .map_or((0, 0), |a| (a.width, a.height)),
+                view: Cell::new(std::ptr::null_mut()),
+                wanted: Cell::new(None),
+                fitting: Cell::new(false),
+                told: Cell::new((w, h)),
+            });
             super::start_audio(shared)?;
             super::start_midi(shared);
-            super::open_editor(shared, content.cast(), w, h);
+            WINDOW.with(|slot| slot.set(&*state));
+            let _: () = msg_send![window, setDelegate: delegate];
+            let host = Box::new(ViewHost {
+                request_resize: Some(request_resize),
+                ..view_host::for_shared(shared)
+            });
+            if let Some(view) = view {
+                state
+                    .view
+                    .set((view.open)(content.cast(), &*host, w, h, 1.0));
+            }
+            state.update_limits();
+            resize_wanted(delegate, sel!(ferritronResize));
+            did_resize(
+                std::ptr::null_mut(),
+                sel!(windowDidResize:),
+                std::ptr::null_mut(),
+            );
             let _: () = msg_send![window, center];
             let _: () = msg_send![window, makeKeyAndOrderFront: std::ptr::null_mut::<AnyObject>()];
             let _: () = msg_send![app, activateIgnoringOtherApps: Bool::YES];
             let _: () = msg_send![app, run];
+            close_editor();
         }
         shared.save();
         Ok(())

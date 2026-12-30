@@ -4,7 +4,7 @@
 //! compiler (Linux, a Mac), Xcode's for iOS, or xclang across to macOS.
 
 use crate::target::Target;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 const SOURCE: &str = include_str!("launcher.c");
@@ -52,9 +52,44 @@ pub fn build(target: &Target, output: &Path, binary: &Path, appex: bool) -> Resu
     )
     .map_err(|e| e.to_string())?;
     let source = work.join("launcher.c");
-    std::fs::write(&source, SOURCE).map_err(|e| e.to_string())?;
-    let result = compile(target, &work, &source, output, appex);
+    // The macOS extension links the plugin library directly: loading it from the constructor
+    // was denied when the extension started. iOS and the standalone app load it as before.
+    let direct_link = appex && target.os == "macos";
+    std::fs::write(&source, if direct_link { "" } else { SOURCE }).map_err(|e| e.to_string())?;
+    let result = if target.crosses_to_macos() && target.arch == "universal" {
+        universal(&work, &source, output, binary, appex)
+    } else {
+        compile(target, &work, &source, output, binary, appex)
+    };
     let _ = std::fs::remove_dir_all(&work);
+    result
+}
+
+/// Universal macOS from another OS: clang given both architectures runs a `lipo`, which xclang
+/// does not have under that name, so each is built on its own and joined here.
+fn universal(
+    work: &Path,
+    source: &Path,
+    output: &Path,
+    binary: &Path,
+    appex: bool,
+) -> Result<(), String> {
+    let mut parts = Vec::new();
+    let result = crate::target::UNIVERSAL_PARTS
+        .iter()
+        .try_for_each(|triple| {
+            let target = Target::parse(Some(triple))?;
+            // Next to the launcher: the library's path is relative to its folder.
+            let mut part = output.as_os_str().to_owned();
+            part.push(format!(".{}", target.arch));
+            let part = PathBuf::from(part);
+            parts.push(part.clone());
+            compile(&target, work, source, &part, binary, appex)
+        })
+        .and_then(|()| crate::target::lipo(&parts, output));
+    for part in &parts {
+        let _ = std::fs::remove_file(part);
+    }
     result
 }
 
@@ -63,6 +98,7 @@ fn compile(
     work: &Path,
     source: &Path,
     output: &Path,
+    binary: &Path,
     appex: bool,
 ) -> Result<(), String> {
     let mut cmd = match target.os.as_str() {
@@ -136,6 +172,9 @@ fn compile(
             ]);
         }
     }
+    if appex && target.os == "macos" {
+        link_library(&mut cmd, target, output, binary)?;
+    }
     let status = cmd
         .current_dir(work)
         .status()
@@ -149,10 +188,67 @@ fn compile(
     Ok(())
 }
 
+/// Links the launcher `output` to the plugin library `binary` itself, found again from the
+/// launcher's folder. Changes the library's install name.
+fn link_library(
+    cmd: &mut Command,
+    target: &Target,
+    output: &Path,
+    binary: &Path,
+) -> Result<(), String> {
+    let binary = std::fs::canonicalize(binary)
+        .map_err(|e| format!("cannot resolve AUv3 library {}: {e}", binary.display()))?;
+    set_install_name(target, &binary)?;
+    let launcher_dir = std::fs::canonicalize(output.parent().ok_or("invalid launcher path")?)
+        .map_err(|e| format!("cannot resolve AUv3 launcher directory: {e}"))?;
+    let library_dir = binary.parent().ok_or("invalid AUv3 library path")?;
+    // Separate linker arguments preserve spaces and commas in paths.
+    cmd.args(["-Xlinker", "-needed_library", "-Xlinker"])
+        .arg(&binary)
+        .args(["-Xlinker", "-rpath", "-Xlinker"])
+        .arg(format!(
+            "@executable_path/{}",
+            relative(&launcher_dir, library_dir)
+        ));
+    Ok(())
+}
+
+/// Names the library `@rpath/<file name>`. Standalone copies the library again after AUv3,
+/// replacing this ID: only the launcher's linked @rpath/<name>.dylib remains in the app.
+fn set_install_name(target: &Target, binary: &Path) -> Result<(), String> {
+    let name = binary.file_name().ok_or("invalid AUv3 library path")?;
+    let mut id = std::ffi::OsString::from("@rpath/");
+    id.push(name);
+    let tool = if target.crosses_to_macos() {
+        let exe = format!("llvm-install-name-tool{}", std::env::consts::EXE_SUFFIX);
+        crate::target::xclang()?.join("bin").join(exe)
+    } else {
+        "install_name_tool".into()
+    };
+    let status = Command::new(&tool)
+        .arg("-id")
+        .arg(id)
+        .arg(binary)
+        .status()
+        .map_err(|e| {
+            format!(
+                "macOS AUv3 needs {} to set the library install name before signing: {e}",
+                tool.display()
+            )
+        })?;
+    if !status.success() {
+        return Err(format!(
+            "{} failed to set the AUv3 library install name for {}",
+            tool.display(),
+            binary.display()
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     #[test]
     fn paths_are_relative_to_the_launcher() {
@@ -163,6 +259,13 @@ mod tests {
                 &root.join("Contents/Frameworks/Gain.dylib")
             ),
             "../Frameworks/Gain.dylib"
+        );
+        assert_eq!(
+            relative(
+                &root.join("Contents/PlugIns/Gain.appex/Contents/MacOS"),
+                &root.join("Contents/Frameworks")
+            ),
+            "../../../../Frameworks"
         );
         assert_eq!(
             relative(&root.join("x"), &root.join("x/Gain.dll")),

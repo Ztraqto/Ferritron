@@ -11,8 +11,8 @@ file** (`<name>.ferritroject`, TOML) that declares everything static, and a **Ru
 the typed parameters, stable parameter IDs and the VST3/CLAP entry points from
 the project file.
 
-**Version: 2.5.1** (2.5.1 Alpha 9, 2.5.0 Alpha 8 with one fix; all crates share it; history in [CHANGELOG.en.md](CHANGELOG.en.md)).
-2.5 has no breaking changes from 2.2 (see `docs/migration-2.5.md`), 2.2 none from 2.1 (`docs/migration-2.2.md`), and 2.1 none from 2.0 (`docs/migration-2.1.md`).
+**Version: 2.5.2** (2.5.2 Alpha 10; all crates share it; history in [CHANGELOG.en.md](CHANGELOG.en.md)).
+2.5.2 has no breaking changes from 2.5.0, 2.5 none from 2.2 (see `docs/migration-2.5.md`), 2.2 none from 2.1 (`docs/migration-2.2.md`), and 2.1 none from 2.0 (`docs/migration-2.1.md`).
 **Ferritron 1.4.x and older are deprecated**: new plugins and fixes target 2.5.0; do not start
 work against an older version, and move existing plugins up (see `docs/migration-2.0.md` and
 "Moving up from 1.4.x" in the CHANGELOG: `Context` fields became methods, automation is
@@ -21,7 +21,7 @@ When you develop against Ferritron, state the version you target and pin it:
 `ferritron = { path = "...", version = "2.5.0" }`. `ferritron::VERSION` and
 `cargo ferritron --version` report the version in use.
 
-**Current state (read first):** [release/plans/ferritron-2.5-status.md](release/plans/ferritron-2.5-status.md) says which branch holds the latest 2.5.0, what is verified and what is not ([2.2](release/plans/ferritron-2.2-status.md), [2.1](release/plans/ferritron-2.1-status.md) and [2.0](release/plans/ferritron-2.0-status.md) have the earlier history).
+**Current state (read first):** [release/plans/ferritron-2.5.2-status.md](release/plans/ferritron-2.5.2-status.md) says which branch holds 2.5.2, what is verified and what is not ([2.5](release/plans/ferritron-2.5-status.md), [2.2](release/plans/ferritron-2.2-status.md), [2.1](release/plans/ferritron-2.1-status.md) and [2.0](release/plans/ferritron-2.0-status.md) have the earlier history).
 
 ## 1. Prerequisites
 
@@ -213,7 +213,7 @@ instead of audio input: iterate `ctx.notes()` (each has `offset` in samples,
   `multiband-test` and `wasm-crusher` (the sandbox guest crashes / hangs on purpose), by design; its preset
   discovery crawl / load tests deadlock in 0.4.1 with 2+ presets and are skipped. DAW: FL Studio's plugin scan loads the VST2 build ("ok"); VST3/CLAP not
   played in a DAW; AAX built only (no Pro Tools);
-  macOS: VST3, CLAP and AU seen working on an Intel Mac by the user (2.0.0 Alpha 4); Apple silicon, iOS and AUv3 type-checked only. MIDI output and the plugin's own parameter edits compile against the SDK; not run in Pro Tools. VST2 is checked with a simulated host only; LV2 MIDI output is not checked in an LV2 host; device loss is only simulated. Say so. The wasm-sandbox example did not load in 2.0.0 before audit fix f1 (its guest did not build); it loads and is checked again after f2.
+  macOS: VST3, CLAP and AU seen working on an Intel Mac by the user (2.0.0 Alpha 4); a contributor ran AU, AUv3 and the standalone app on Apple Silicon with test programs (2.5.0 Alpha 8, 2.5.1 Alpha 9 with the 2.5.2 fixes; no DAW); iOS type-checked only. MIDI output and the plugin's own parameter edits compile against the SDK; not run in Pro Tools. VST2 is checked with a simulated host only; LV2 MIDI output is not checked in an LV2 host; device loss is only simulated. Say so. The wasm-sandbox example did not load in 2.0.0 before audit fix f1 (its guest did not build); it loads and is checked again after f2.
 - `ctx.notify(code)` / `InstanceHandle::notify` from any thread (the audio thread too) run the `on_notify` handler on the
   main thread. `instances_watch(|event| ..)` follows instances and editors (one Ferritron thread); `editors::<P>()`,
   `SingletonView`. `TrackInfo` also has `kind`, `location`, `channels` (mute / solo / fader: no format tells them).
@@ -297,8 +297,8 @@ cargo ferritron bundle gain --target ios        # app + AUv3; needs a Mac with X
 - Phone and web editors are the plugin's HTML/JS editor with the same
   `window.ferritron`; plugins without one get an editor made from their parameters.
 - Verified on this machine: LV2 (test host), standalone on Windows, WAM in a
-  browser, Android on the emulator. Not verified: iOS and Apple-silicon macOS (type-checked
-  only; VST3/CLAP/AU were seen working on an Intel Mac), AAX (compiles and links against the AAX SDK, exports the ACF entry points, but never run in Pro Tools; mono sidechain; no AudioSuite). Say so; do not claim otherwise.
+  browser, Android on the emulator. Not verified here: iOS (type-checked only) and macOS (VST3/CLAP/AU were seen
+  working on an Intel Mac; on Apple Silicon a contributor ran AU, AUv3 and the standalone app, no DAW), AAX (compiles and links against the AAX SDK, exports the ACF entry points, but never run in Pro Tools; mono sidechain; no AudioSuite). Say so; do not claim otherwise.
 - Test LV2 bundles from `target/bundled`, never install them into `%APPDATA%\LV2`
   while testing (same rule as VST3/CLAP).
 
@@ -378,7 +378,8 @@ sandboxing exist too; see the README sections of the same names.
 - (2.1) Logic two shims share goes into `ferritron_events.h` (C) with its Rust twin in the core, and
   a comparison test in `tools/shim-tests`.
 - Windows is the verified platform. **macOS: VST3, CLAP and AU were seen working on an
-  Intel Mac by the user with 2.0.0 Alpha 4; Apple silicon, AUv3 and the other macOS
+  Intel Mac by the user with 2.0.0 Alpha 4; on Apple Silicon a contributor ran AU, AUv3, the
+  standalone app and GPU editors with test programs (fixes of 2.5.2), not in a DAW; the other macOS
   paths are type-checked only**; say so rather than claim more. Linux has no
   editor yet.
 - The framework is named **Ferritron** (`Rvst` is only a codename); the

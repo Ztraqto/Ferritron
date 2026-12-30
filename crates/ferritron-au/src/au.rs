@@ -22,9 +22,9 @@ use std::cell::UnsafeCell;
 use std::collections::HashSet;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Mutex;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release, SeqCst};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize};
+use std::sync::{Arc, Mutex};
 
 const MAX_CHANNELS: usize = 2;
 const MAX_EVENTS: usize = 1024;
@@ -62,28 +62,64 @@ struct ParamMeta {
 }
 
 /// A scheduled ramp keeps its original time base across render calls.
+#[derive(Clone, Copy)]
 struct Scheduled {
     event: Event,
     ramp: Option<(i64, u32, f32, f32)>,
 }
 
-struct EventQueue(Mutex<Vec<Scheduled>>);
+struct EventQueue {
+    incoming: ferritron_core::event_queue::EventQueue<Scheduled>,
+    /// The events in `incoming` and in `RenderState::pending`; `push` lets no more than MAX_EVENTS in.
+    pending: AtomicUsize,
+    ramps: AtomicUsize,
+}
 
 impl EventQueue {
     fn new() -> Self {
-        Self(Mutex::new(Vec::with_capacity(MAX_EVENTS)))
+        Self {
+            incoming: ferritron_core::event_queue::EventQueue::new(MAX_EVENTS),
+            pending: AtomicUsize::new(0),
+            ramps: AtomicUsize::new(0),
+        }
     }
 
     fn push(&self, event: Event, ramp: Option<(i64, u32, f32, f32)>) -> OSStatus {
-        let Ok(mut events) = self.0.try_lock() else { return kAudio_ParamError };
         // Initialize reserves two full-rate ramps in addition to the event queue.
-        if events.len() == MAX_EVENTS
-            || (ramp.is_some() && events.iter().filter(|e| e.ramp.is_some()).count() >= 2)
+        if ramp.is_some()
+            && self
+                .ramps
+                .try_update(Relaxed, Relaxed, |n| (n < 2).then_some(n + 1))
+                .is_err()
         {
             return kAudio_ParamError;
         }
-        events.push(Scheduled { event, ramp });
+        if self
+            .pending
+            .try_update(Acquire, Relaxed, |n| (n < MAX_EVENTS).then_some(n + 1))
+            .is_err()
+        {
+            if ramp.is_some() {
+                self.ramps.fetch_sub(1, Relaxed);
+            }
+            return kAudio_ParamError;
+        }
+        if self.incoming.push(Scheduled { event, ramp }).is_err() {
+            self.pending.fetch_sub(1, Relaxed);
+            if ramp.is_some() {
+                self.ramps.fetch_sub(1, Relaxed);
+            }
+            return kAudio_ParamError;
+        }
         noErr
+    }
+
+    fn finish(&self, ramp: bool) {
+        if ramp {
+            self.ramps.fetch_sub(1, Relaxed);
+        }
+        // Pairs with the Acquire in push: a producer that sees the room also sees the free slot.
+        self.pending.fetch_sub(1, Release);
     }
 }
 
@@ -138,6 +174,8 @@ struct RenderState {
     input: Vec<Vec<f32>>,
     side: Vec<Vec<f32>>,
     playing: bool,
+    /// Events taken from the queue and not due yet: at most MAX_EVENTS, so it never grows.
+    pending: Vec<Scheduled>,
     events: Vec<Event>,
     /// Room for sorting `events` without allocating.
     sort_scratch: Vec<Event>,
@@ -185,7 +223,7 @@ pub(crate) struct Unit {
     pub(crate) size_api: Option<&'static EditorSizeApi>,
     latency_api: Option<&'static LatencyApi>,
     render_api: Option<&'static RenderApi>,
-    /// The open editor (view.rs), closed with the instance.
+    /// The editor container (view.rs), detached when the instance closes.
     pub(crate) editor: AtomicPtr<c_void>,
 }
 
@@ -336,6 +374,7 @@ impl Unit {
                 input: Vec::new(),
                 side: Vec::new(),
                 playing: false,
+                pending: Vec::with_capacity(MAX_EVENTS),
                 events: Vec::with_capacity(MAX_EVENTS),
                 sort_scratch: vec![ferritron_core::abi::Event::midi(0, 0, 0, 0, 0); MAX_EVENTS],
                 queues: ferritron_core::abi::QueueBuilder::with_capacity(MAX_EVENTS),
@@ -424,10 +463,14 @@ impl Unit {
 
     /// Tells the host (automation, other views) about an edit.
     pub(crate) fn notify(&self, kind: u32, id: u32) {
+        let component = self.component.load(Relaxed);
+        if component.is_null() {
+            return;
+        }
         let event = AudioUnitEvent {
             mEventType: kind,
             mArgument: AudioUnitParameter {
-                mAudioUnit: self.component.load(Relaxed),
+                mAudioUnit: component,
                 mParameterID: id,
                 mScope: kAudioUnitScope_Global,
                 mElement: 0,
@@ -1170,10 +1213,10 @@ impl Unit {
             }
         }
         if status == noErr {
-            self.collect_events(frames, &mut state.events);
+            self.collect_events(frames, &mut state.pending, &mut state.events);
             // Stable (same-offset events keep their order), without allocating.
-            let n = state.events.len();
-            ferritron_core::abi::sort_events(&mut state.events, &mut state.sort_scratch[..n]);
+            let count = state.events.len();
+            ferritron_core::abi::sort_events(&mut state.events, &mut state.sort_scratch[..count]);
             // Parameter changes go as queues (ABI 3); the transport with the block.
             let queues = state.queues.take(&mut state.events);
             let transport = self.transport(&mut state.playing);
@@ -1306,9 +1349,17 @@ impl Unit {
         t
     }
 
-    fn collect_events(&self, frames: u32, out: &mut Vec<Event>) {
+    fn collect_events(&self, frames: u32, queued: &mut Vec<Scheduled>, out: &mut Vec<Event>) {
         out.clear();
-        let Ok(mut queued) = self.events.0.try_lock() else { return };
+        // Bound the drain even when producers keep publishing during this block.
+        for _ in queued.len()..MAX_EVENTS {
+            // SAFETY: the host serializes render calls, as required by RenderState.
+            let Some(event) = (unsafe { self.events.incoming.pop() }) else {
+                break;
+            };
+            // The shared pending count includes both this Vec and incoming reservations.
+            queued.push(event);
+        }
         queued.retain_mut(|scheduled| {
             let event = scheduled.event;
             let Some((start, duration, from, to)) = &mut scheduled.ramp else {
@@ -1317,6 +1368,7 @@ impl Unit {
                     return true;
                 }
                 out.push(event);
+                self.events.finish(false);
                 return false;
             };
             let end = *start + i64::from(*duration);
@@ -1330,7 +1382,11 @@ impl Unit {
                 out.push(Event::param(frame as u32, id, self.normalized(id, value)));
             }
             *start -= i64::from(frames);
-            end >= i64::from(frames)
+            let keep = end >= i64::from(frames);
+            if !keep {
+                self.events.finish(true);
+            }
+            keep
         });
     }
 
@@ -1411,6 +1467,10 @@ impl Unit {
 
 impl Drop for Unit {
     fn drop(&mut self) {
+        let core = self.core.swap(std::ptr::null_mut(), SeqCst);
+        if !core.is_null() {
+            unsafe { (self.api.destroy)(core) };
+        }
         for p in &self.params {
             for cf in [p.cf_name, p.cf_unit, p.values] {
                 if !cf.is_null() {
@@ -1485,13 +1545,10 @@ unsafe extern "C" fn close(this: *mut c_void) -> OSStatus {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get_or_insert_with(HashSet::new)
             .remove(&(this as usize));
-        let unit = unsafe { Box::from_raw(this as *mut Unit) };
+        let unit = unsafe { Arc::from_raw(this as *const Unit) };
+        unit.component.store(std::ptr::null_mut(), SeqCst);
         #[cfg(target_os = "macos")]
         crate::view::detach(&unit);
-        let core = unit.core.swap(std::ptr::null_mut(), SeqCst);
-        if !core.is_null() {
-            unsafe { (unit.api.destroy)(core) };
-        }
         drop(unit);
         noErr
     })
@@ -1812,5 +1869,5 @@ pub(crate) fn factory(
     desc: *const AudioComponentDescription,
 ) -> *mut c_void {
     let desc = unsafe { desc.as_ref() }.copied().unwrap_or_default();
-    Box::into_raw(Unit::new(api, desc)) as *mut c_void
+    Arc::into_raw(Arc::<Unit>::from(Unit::new(api, desc))) as *mut c_void
 }

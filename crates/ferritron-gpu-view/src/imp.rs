@@ -1803,15 +1803,24 @@ fn create<P: Process + PluginMeta, E: GpuEditor>(
         return None;
     }
     let made = (|| {
-        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
-            raw_display_handle: Some(RawDisplayHandle::Windows(WindowsDisplayHandle::new())),
-            raw_window_handle: RawWindowHandle::Win32(Win32WindowHandle::new(NonZeroIsize::new(
-                hwnd as isize,
-            )?)),
+        let make_surface = move || {
+            let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+                raw_display_handle: Some(RawDisplayHandle::Windows(WindowsDisplayHandle::new())),
+                raw_window_handle: RawWindowHandle::Win32(Win32WindowHandle::new(
+                    NonZeroIsize::new(hwnd as isize)?,
+                )),
+            };
+            // SAFETY: the window outlives the surface (`close` drops the view first).
+            unsafe { instance().create_surface_unsafe(target) }.ok()
         };
-        // SAFETY: the window outlives the surface (`close` drops the view first).
-        let surface = unsafe { instance().create_surface_unsafe(target) }.ok()?;
-        Canvas::new::<P, E>(surface, host, (width, height), scale, hwnd as usize)
+        Canvas::new::<P, E>(
+            make_surface()?,
+            Box::new(make_surface),
+            host,
+            (width, height),
+            scale,
+            hwnd as usize,
+        )
     })();
     let Some(canvas) = made else {
         unsafe { DestroyWindow(hwnd) };

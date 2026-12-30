@@ -5,6 +5,9 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use ttf_parser::PlatformId;
+use ttf_parser::name::{Name, name_id};
+
 use crate::fonts::FontQuery;
 use crate::geom::Point;
 use crate::path::Path;
@@ -33,6 +36,27 @@ impl fmt::Debug for FontData {
     }
 }
 
+/// The family of a face from its names: the typographic one first, and names in Unicode first.
+fn family_name<'a>(names: impl Iterator<Item = Name<'a>> + Clone) -> Option<String> {
+    let ids = [name_id::TYPOGRAPHIC_FAMILY, name_id::FAMILY];
+    let first = |text: fn(&Name) -> Option<String>| {
+        ids.iter().find_map(|&id| {
+            names
+                .clone()
+                .filter(|n| n.name_id == id)
+                .find_map(|n| text(&n))
+        })
+    };
+    first(|n| n.to_string()).or_else(|| first(macintosh_name))
+}
+
+/// A name with a Macintosh encoding, which `ttf_parser` does not decode. Some of Apple's fonts
+/// have no other names. ASCII only: those bytes mean the same in every such encoding.
+fn macintosh_name(name: &Name) -> Option<String> {
+    (name.platform_id == PlatformId::Macintosh && name.name.is_ascii())
+        .then(|| String::from_utf8_lossy(name.name).into_owned())
+}
+
 static NEXT_UID: AtomicU64 = AtomicU64::new(1);
 
 impl FontData {
@@ -44,17 +68,7 @@ impl FontData {
     fn from_bytes(data: FontBytes, index: u32) -> Option<FontData> {
         let (units_per_em, ascender, descender, line_gap, weight, italic, family) = {
             let face = ttf_parser::Face::parse(data.as_slice(), index).ok()?;
-            let family = face
-                .names()
-                .into_iter()
-                .filter(|n| n.name_id == ttf_parser::name_id::TYPOGRAPHIC_FAMILY)
-                .chain(
-                    face.names()
-                        .into_iter()
-                        .filter(|n| n.name_id == ttf_parser::name_id::FAMILY),
-                )
-                .find_map(|n| n.to_string())
-                .unwrap_or_default();
+            let family = family_name(face.names().into_iter()).unwrap_or_default();
             (
                 face.units_per_em(),
                 face.ascender(),

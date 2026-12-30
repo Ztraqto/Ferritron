@@ -39,8 +39,9 @@
 //! package = "apk"
 //! # Template values from the binary's exported symbols: the first symbol
 //! # starting with the prefix, without anything up to its last `$_`
-//! # (`OBJC_CLASS_$_Name` -> `Name`).
-//! symbol-values = { "auv3.class" = "OBJC_CLASS_$_FerritronAUv3_" }
+//! # (`marker_$_Name` -> `Name`). Of a universal binary only the first
+//! # architecture is read: the symbol must be the same in both.
+//! symbol-values = { "auv3.class" = "ferritron_auv3_class_$_FerritronAUv3_" }
 //! ```
 //!
 //! Templates also get `{file}`: the plugin's name as a file name.

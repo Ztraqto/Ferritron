@@ -251,8 +251,15 @@ pub fn sign_macos(root: &Path) -> Result<(), String> {
                 cmd.arg("--binary-identifier").arg(stem);
             }
             if let Some(entitlements) = &entitlements {
-                cmd.arg("--entitlements-xml-path").arg(entitlements);
+                // By its name alone, from its folder: rcodesign takes what stands before a colon for
+                // the part to sign, so it silently ignored the file at a Windows path (`S:\...`).
+                if let (Some(dir), Some(name)) = (entitlements.parent(), entitlements.file_name()) {
+                    cmd.current_dir(dir);
+                    cmd.arg("--entitlements-xml-path").arg(name);
+                }
             }
+            let target =
+                std::path::absolute(&target).map_err(|e| format!("{}: {e}", target.display()))?;
             let status = cmd
                 .arg(&target)
                 .status()
@@ -291,6 +298,17 @@ fn nested_code(root: &Path) -> Vec<(PathBuf, Option<PathBuf>)> {
         root.to_path_buf()
     };
     let mut code: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+    // codesign treats every file in MacOS as code, including the text marker.
+    // Its location is part of the core's hot-reload lookup contract.
+    for marker in list(contents.join("MacOS")).into_iter().filter(|p| {
+        p.is_file()
+            && p.file_name().is_some_and(|name| {
+                name.to_string_lossy()
+                    .ends_with(crate::HOT_RELOAD_MARKER_SUFFIX)
+            })
+    }) {
+        code.push((marker, None));
+    }
     for item in list(contents.join("Frameworks")) {
         code.push((item, None));
     }
@@ -422,6 +440,32 @@ pub fn notarize(bundle: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hot_reload_marker_is_signed_before_bundle() {
+        let temp = std::env::temp_dir().join(format!(
+            "ferritron-sign-marker-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let root = temp.join("Gain.component");
+        let contents = root.join("Contents");
+        std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+        std::fs::write(contents.join("Info.plist"), "").unwrap();
+        let marker = contents.join("MacOS/Gain.ferritron-hot-reload");
+        std::fs::write(&marker, "/build/libgain.dylib").unwrap();
+        std::fs::write(contents.join("MacOS/unrelated.txt"), "").unwrap();
+        assert_eq!(
+            nested_code(&root),
+            vec![(marker.clone(), None), (root.clone(), None)]
+        );
+        std::fs::remove_file(marker).unwrap();
+        assert_eq!(nested_code(&root), vec![(root, None)]);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
 
     #[test]
     fn targets_parse() {

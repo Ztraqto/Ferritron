@@ -26,7 +26,7 @@
 //! variable); the names found are listed in `standalone/midi-out-ports.txt`.
 //! Nothing is sent unless one is named. macOS, iOS and Android do not send yet.
 //!
-//! macOS and iOS: written and type-checked, never built or run on a Mac.
+//! macOS: run on an Apple Silicon Mac by a contributor (2.5.0 Alpha 8, 2.5.1). iOS: type-checked only.
 
 pub mod engine;
 

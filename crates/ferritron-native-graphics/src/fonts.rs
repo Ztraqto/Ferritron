@@ -401,7 +401,11 @@ mod mac_impl {
                 ttf_parser::Face::parse(&data, i).is_ok_and(|face| {
                     face.names().into_iter().any(|n| {
                         n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME
-                            && n.to_string().as_deref() == Some(wanted)
+                            && n.to_string().map_or_else(
+                                // Legacy Mac names are not decoded; PostScript names are ASCII.
+                                || n.name == wanted.as_bytes(),
+                                |name| name == wanted,
+                            )
                     })
                 })
             })
@@ -456,6 +460,19 @@ mod mac_impl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(target_os = "macos", feature = "system-fonts"))]
+    #[test]
+    fn menlo_bold_uses_a_different_face() {
+        let (regular_path, regular) = find_system_font("Menlo", 400, false).unwrap();
+        let (bold_path, bold) = find_system_font("Menlo", 700, false).unwrap();
+        assert_eq!(regular_path, bold_path);
+        assert_ne!(regular, bold);
+        let data = std::fs::read(bold_path).unwrap();
+        let face = ttf_parser::Face::parse(&data, bold).unwrap();
+        assert!(face.is_bold());
+        assert_eq!(face.weight().to_number(), 700);
+    }
 
     #[test]
     fn fallbacks_for_japanese_start_with_a_japanese_font_after_the_latin_one() {

@@ -358,6 +358,14 @@ pub enum Input {
         delta_x: f64,
         modifiers: Modifiers,
     },
+    /// A trackpad pinch (macOS only), delivered repeatedly during a gesture.
+    /// Multiply the current scale by `factor`; spreading fingers gives a value above 1.
+    Pinch {
+        x: f64,
+        y: f64,
+        factor: f64,
+        modifiers: Modifiers,
+    },
     /// A key went down (`pressed`, with `repeat` for auto-repeat) or up. Only
     /// keys the editor wants ([`GpuEditor::wants_key`]) arrive, and only while
     /// it has the keyboard focus (a click gives it the focus).

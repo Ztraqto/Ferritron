@@ -15,6 +15,12 @@ A simple, fast and extensible audio plugin framework written in Rust.
 > clap-validator (0 failures). See [docs/architecture.md](docs/architecture.md)
 > (Japanese) for the design and roadmap.
 
+## 2.5.2 Alpha 10
+
+Mostly fixes for macOS (Apple Silicon): AUv3, AU, GPU editors, the standalone app and `cargo ferritron bundle`.
+No breaking changes.
+Details: "2.5.2 Alpha 10" in [CHANGELOG.en.md](CHANGELOG.en.md).
+
 ## New in 2.5.0 Alpha 8
 
 New since 2.1.0 Alpha 6 (2.2.0 Alpha 7 was not published on its own, so it is included here). No breaking changes.
@@ -67,7 +73,7 @@ Ferritron is used in shipping products of [Ztraqto Audio](https://audio.ztraqto.
   state and editor in a browser. Android app: audio, editor and saving on
   the emulator (x86_64, API 34), not yet on a phone)
 - ✅ (Intel): seen working on an Intel Mac with 2.0.0 Alpha 4 (VST3, CLAP, AU);
-  not yet checked on Apple silicon
+  not yet checked on Apple Silicon
 - 🚧 Written and type-checked, but not yet checked on a Mac
   ([macOS developers wanted](#macos-developers-wanted)); the same for iPhone / iPad
 - 🧪 Built and linked against Avid's AAX SDK (2.10.0); not run, as there is
@@ -89,7 +95,8 @@ only. AVX-512 and NEON SIMD paths were not run.
 
 The macOS port (VST3 / CLAP / Audio Unit, editors, ARA, process isolation, hot
 reload) is written and type-checked. VST3, CLAP and AU have been seen working on an Intel Mac (2.0.0 Alpha 4);
-Apple silicon and the rest have not been checked on a Mac yet.
+on Apple Silicon a contributor checked AU, AUv3 and the standalone app with test programs (the 2.5.2
+fixes; not in a DAW), and the rest has not been checked on a Mac yet.
 **We are looking for developers with a Mac to build it, test it and fix what
 they find.**
 
@@ -110,6 +117,14 @@ coordinated there too.
 After joining the server, verify yourself in the `verify_developers` channel. Once
 verification is complete, the "Ferritron Project" category appears and you can
 take part in development.
+
+## Contributors
+
+Thank you to the people who have helped develop Ferritron.
+
+| | Contribution |
+|---|---|
+| <a href="https://github.com/asonas"><img src="https://github.com/asonas.png?size=96" width="48" alt=""></a><br>[@asonas](https://github.com/asonas) | Found, reproduced and fixed problems on macOS (Apple Silicon), and added trackpad pinch support (2.5.2 Alpha 10) |
 
 ## A complete plugin
 
@@ -288,7 +303,8 @@ modifiers)` says which keys the editor uses; those arrive as `Input::Key`
 and input method), plus `Input::Focus`. Every other key goes to the host's
 window, so the DAW keeps its shortcuts (space for transport) while the editor
 has the focus. This works the same in an editor in a separate process
-(`[view] process = true`). See
+(`[view] process = true`). On macOS a trackpad pinch arrives as `Input::Pinch`,
+with the `factor` to multiply the current scale by (2.5.2). See
 [examples/gpu-view](examples/gpu-view): a level bar drawn by one shader.
 
 An editor that takes text tells the view where its caret is with

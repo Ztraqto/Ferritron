@@ -393,6 +393,7 @@ unsafe extern "C" {
 
 #[link(name = "System")]
 unsafe extern "C" {
+    pub fn pthread_main_np() -> i32;
     pub static _dispatch_main_q: u8;
     pub fn dispatch_async_f(
         queue: *const c_void,

@@ -1,6 +1,7 @@
 //! The Cocoa editor of an Audio Unit: the view factory (objc/view_factory.m)
 //! asks `ferritron_au_view` for a view; it is a container NSView in which the
 //! plugin's own editor (`ferritron.view.v1`: web or GPU) opens.
+//! The editor opens when the container enters the host's window.
 //!
 //! The container closes the editor when it goes away (dealloc) or when the
 //! instance closes first; host resizes reach the editor and are saved with
@@ -8,29 +9,40 @@
 
 use crate::au::Unit;
 use crate::sys::*;
-use ferritron_core::abi::ViewHost;
+use ferritron_core::abi::{ViewApi, ViewHost};
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
 use objc2::{msg_send, sel};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::{CString, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::OnceLock;
+use std::rc::Rc;
 use std::sync::atomic::Ordering::SeqCst;
+use std::sync::{Arc, OnceLock};
 
 /// An open editor.
 struct Editor {
-    unit: *const Unit,
+    unit: Arc<Unit>,
+    api: &'static ViewApi,
+    /// The view returned to the host; the key in Unit::editor and EDITORS.
     container: usize,
-    view: *mut c_void,
+    /// The inner view in which the editor opens.
+    parent: usize,
+    view: Cell<*mut c_void>,
+    /// Whether open was called; never call it again.
+    started: Cell<bool>,
+    /// Close requested; wait for the outermost editor call to return.
+    closed: Cell<bool>,
+    /// Active editor calls; close when this reaches zero if requested.
+    calls: Cell<u32>,
     host: ViewHost,
 }
 
 thread_local! {
     /// Editors by their container view. AppKit runs on the main thread.
-    static EDITORS: RefCell<HashMap<usize, *mut Editor>> = RefCell::new(HashMap::new());
+    static EDITORS: RefCell<HashMap<usize, Rc<Editor>>> = RefCell::new(HashMap::new());
 }
 
 /// Where hosts find the view factory: this bundle and the class name.
@@ -106,36 +118,64 @@ unsafe extern "C" fn host_end(ctx: *mut c_void, id: u32) {
     unsafe { &*(ctx as *const Unit) }.notify(kAudioUnitEvent_EndParameterChangeGesture, id);
 }
 
+impl Editor {
+    fn close_view(&self) {
+        if self.closed.get() && self.calls.get() == 0 {
+            let view = self.view.replace(std::ptr::null_mut());
+            if !view.is_null() {
+                let _ = catch_unwind(AssertUnwindSafe(|| unsafe { (self.api.close)(view) }));
+            }
+        }
+    }
+
+    /// Calls editor code, catches panics, and closes afterward if requested.
+    fn call(&self, f: impl FnOnce()) {
+        self.calls.set(self.calls.get() + 1);
+        let _ = catch_unwind(AssertUnwindSafe(f));
+        self.calls.set(self.calls.get() - 1);
+        self.close_view();
+    }
+}
+
 /// Closes an editor and forgets it.
-fn close(editor: *mut Editor) {
-    let editor = unsafe { Box::from_raw(editor) };
+fn close(editor: &Editor) {
     EDITORS.with(|e| e.borrow_mut().remove(&editor.container));
-    let unit = unsafe { &*editor.unit };
-    let _ = unit.editor.compare_exchange(
-        &*editor as *const Editor as *mut c_void,
+    let _ = editor.unit.editor.compare_exchange(
+        editor.container as *mut c_void,
         std::ptr::null_mut(),
         SeqCst,
         SeqCst,
     );
-    if let Some(api) = unit.view_api
-        && !editor.view.is_null()
-    {
-        let _ = catch_unwind(AssertUnwindSafe(|| unsafe { (api.close)(editor.view) }));
-    }
+    editor.closed.set(true);
+    editor.close_view();
 }
 
-/// The instance closes: its editor goes first (the container may live on, empty).
-pub(crate) fn detach(unit: &Unit) {
-    let editor = unit.editor.swap(std::ptr::null_mut(), SeqCst) as *mut Editor;
-    if !editor.is_null() {
-        close(editor);
+/// Closes the instance's editor, leaving its container empty.
+/// Off the main thread, schedules closing there; an Arc keeps the Unit alive.
+pub(crate) fn detach(unit: &Arc<Unit>) {
+    let container = unit.editor.swap(std::ptr::null_mut(), SeqCst) as usize;
+    if container == 0 {
+        return;
+    }
+    let unit = unit.clone();
+    let finish = move || {
+        let editor = EDITORS.with(|e| e.borrow().get(&container).cloned());
+        if let Some(editor) = editor.filter(|e| Arc::ptr_eq(&e.unit, &unit)) {
+            close(&editor);
+        }
+    };
+    if unsafe { pthread_main_np() } != 0 {
+        finish();
+    } else {
+        on_main(Box::new(finish));
     }
 }
 
 fn resize_container(unit: &Unit, w: u32, h: u32) -> bool {
-    let editor = unit.editor.load(SeqCst) as *mut Editor;
-    let Some(editor) = (unsafe { editor.as_ref() }) else { return false };
-    let container = editor.container as *mut AnyObject;
+    let container = unit.editor.load(SeqCst) as *mut AnyObject;
+    if container.is_null() {
+        return false;
+    }
     unsafe {
         let _: () = msg_send![container, setFrameSize: CGSize::new(w as f64, h as f64)];
     }
@@ -169,6 +209,54 @@ extern "C-unwind" fn is_flipped(_this: &AnyObject, _cmd: Sel) -> Bool {
     Bool::YES
 }
 
+/// AU and AUv3 hosts attach the returned container later. Web editors need
+/// its window to exist before opening; moving between windows must not reopen.
+extern "C-unwind" fn view_did_move_to_window(this: &AnyObject, _cmd: Sel) {
+    unsafe {
+        let _: () = msg_send![super(this, container_class().1), viewDidMoveToWindow];
+        let window: *mut AnyObject = msg_send![this, window];
+        if window.is_null() {
+            return;
+        }
+    }
+    let editor = EDITORS.with(|e| {
+        e.borrow()
+            .get(&(this as *const AnyObject as usize))
+            .cloned()
+    });
+    let Some(editor) = editor else { return };
+    if editor.closed.get() || editor.unit.editor.load(SeqCst) != editor.container as *mut c_void {
+        return;
+    }
+    if editor.started.replace(true) {
+        let frame: CGRect = unsafe { msg_send![this, frame] };
+        tell_size(this, &editor, frame.size);
+        return;
+    }
+    // Keep both the host callbacks and parent alive across reentrant open.
+    let _container = unsafe { Retained::retain(this as *const AnyObject as *mut AnyObject) };
+    let api = editor.api;
+    let frame: CGRect = unsafe { msg_send![this, frame] };
+    let w = (frame.size.width.round() as u32).clamp(api.min_width, api.max_width);
+    let h = (frame.size.height.round() as u32).clamp(api.min_height, api.max_height);
+    editor.call(|| {
+        let view = unsafe { (api.open)(editor.parent as *mut c_void, &editor.host, w, h, 1.0) };
+        if view.is_null() {
+            ferritron_core::log!(
+                "au",
+                "the editor did not open: the host shows an empty view"
+            );
+        }
+        editor.view.set(view);
+    });
+    if editor.closed.get() {
+        return;
+    }
+    // open may request a host resize or restore state before returning.
+    let frame: CGRect = unsafe { msg_send![this, frame] };
+    tell_size(this, &editor, frame.size);
+}
+
 /// The host resized the view: the editor follows, within its limits, and the
 /// size is saved.
 extern "C-unwind" fn set_frame_size(this: &AnyObject, _cmd: Sel, size: CGSize) {
@@ -178,31 +266,38 @@ extern "C-unwind" fn set_frame_size(this: &AnyObject, _cmd: Sel, size: CGSize) {
     let editor = EDITORS.with(|e| {
         e.borrow()
             .get(&(this as *const AnyObject as usize))
-            .copied()
+            .cloned()
     });
-    let Some(editor) = editor.and_then(|e| unsafe { e.as_ref() }) else {
+    let Some(editor) = editor else {
         return;
     };
-    let unit = unsafe { &*editor.unit };
-    let Some(api) = unit.view_api else { return };
+    let (w, h) = tell_size(this, &editor, size);
+    if !editor.closed.get()
+        && let Some(sizes) = editor.unit.size_api
+    {
+        unsafe { (sizes.set)(editor.unit.core(), w, h) };
+    }
+}
+
+fn tell_size(this: &AnyObject, editor: &Editor, size: CGSize) -> (u32, u32) {
+    let api = editor.api;
     let w = (size.width.round() as u32).clamp(api.min_width, api.max_width);
     let h = (size.height.round() as u32).clamp(api.min_height, api.max_height);
-    let _ = catch_unwind(AssertUnwindSafe(|| unsafe {
-        (api.set_size)(editor.view, w, h, 1.0)
-    }));
-    if let Some(sizes) = unit.size_api {
-        unsafe { (sizes.set)(unit.core(), w, h) };
+    let window: *mut AnyObject = unsafe { msg_send![this, window] };
+    if !editor.closed.get() && !editor.view.get().is_null() && !window.is_null() {
+        editor.call(|| unsafe { (api.set_size)(editor.view.get(), w, h, 1.0) });
     }
+    (w, h)
 }
 
 extern "C-unwind" fn dealloc(this: &AnyObject, cmd: Sel) {
     let editor = EDITORS.with(|e| {
         e.borrow()
             .get(&(this as *const AnyObject as usize))
-            .copied()
+            .cloned()
     });
     if let Some(editor) = editor {
-        close(editor);
+        close(&editor);
     }
     let sup = ObjcSuper {
         receiver: this as *const AnyObject as *mut AnyObject,
@@ -236,6 +331,10 @@ fn container_class() -> (&'static AnyClass, &'static AnyClass) {
                 set_frame_size as extern "C-unwind" fn(_, _, _),
             );
             builder.add_method(sel!(dealloc), dealloc as extern "C-unwind" fn(_, _));
+            builder.add_method(
+                sel!(viewDidMoveToWindow),
+                view_did_move_to_window as extern "C-unwind" fn(_, _),
+            );
         }
         (builder.register(), superclass)
     })
@@ -264,13 +363,19 @@ fn make_view(au: AudioUnit) -> Option<*mut AnyObject> {
         )
     };
     let unit = if status == noErr {
-        unsafe { unit.as_ref() }?
+        if unit.is_null() {
+            return None;
+        }
+        unsafe {
+            Arc::increment_strong_count(unit);
+            Arc::from_raw(unit)
+        }
     } else {
         return None;
     };
     let api = unit.view_api?;
     // One editor per instance: a new view replaces the old one's editor.
-    detach(unit);
+    detach(&unit);
     let (mut w, mut h) = (api.width, api.height);
     if let Some(sizes) = unit.size_api {
         let (mut sw, mut sh) = (0, 0);
@@ -286,30 +391,35 @@ fn make_view(au: AudioUnit) -> Option<*mut AnyObject> {
         let allocated: Allocated<AnyObject> = msg_send![container_class().0, alloc];
         msg_send![allocated, initWithFrame: frame]
     };
-    let editor = Box::into_raw(Box::new(Editor {
-        unit,
+    // The editor retains its parent, not the host's container.
+    let parent: Retained<AnyObject> = unsafe {
+        let allocated: Allocated<AnyObject> = msg_send![container_class().0, alloc];
+        msg_send![allocated, initWithFrame: frame]
+    };
+    unsafe {
+        let _: () = msg_send![&*parent, setAutoresizingMask: 2usize | 16];
+        let _: () = msg_send![&*container, addSubview: &*parent];
+    }
+    let editor = Rc::new(Editor {
+        unit: unit.clone(),
+        api,
         container: &*container as *const AnyObject as usize,
-        view: std::ptr::null_mut(),
+        parent: &*parent as *const AnyObject as usize,
+        view: Cell::new(std::ptr::null_mut()),
+        started: Cell::new(false),
+        closed: Cell::new(false),
+        calls: Cell::new(0),
         host: ViewHost {
-            ctx: unit as *const Unit as *mut c_void,
+            // The unit itself: `InstanceHandle::for_shim_ctx` finds the instance by it.
+            ctx: Arc::as_ptr(&unit) as *mut c_void,
             get_param: host_get,
             begin_edit: host_begin,
             perform_edit: host_perform,
             end_edit: host_end,
             request_resize: Some(host_resize),
         },
-    }));
-    let parent = &*container as *const AnyObject as *mut c_void;
-    let view = unsafe { (api.open)(parent, &(*editor).host, w, h, 1.0) };
-    if view.is_null() {
-        unsafe { drop(Box::from_raw(editor)) };
-        return None;
-    }
-    unsafe { (*editor).view = view };
-    EDITORS.with(|e| {
-        e.borrow_mut()
-            .insert(unsafe { (*editor).container }, editor)
     });
-    unit.editor.store(editor as *mut c_void, SeqCst);
+    unit.editor.store(editor.container as *mut c_void, SeqCst);
+    EDITORS.with(|e| e.borrow_mut().insert(editor.container, editor));
     Some(Retained::autorelease_return(container))
 }

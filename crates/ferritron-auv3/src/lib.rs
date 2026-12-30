@@ -11,8 +11,20 @@
 //! and returns an `AUAudioUnitV2Bridge` of it, so AU v2 and AUv3 behave the
 //! same (parameters, state, MIDI, latency). The extension's component codes
 //! are the project file's `[au]` codes.
-//!
-//! Written and type-checked; never built or run on a Mac (see the README).
+
+/// Keeps the Objective-C principal class linked and exposes its name to the
+/// bundler. rustc's cdylib export list does not include Objective-C symbols.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[unsafe(export_name = concat!("ferritron_auv3_class_$_", env!("FERRITRON_AUV3_CLASS")))]
+pub extern "C" fn principal_class() -> *mut std::ffi::c_void {
+    unsafe { ferritron_auv3_class() }
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+unsafe extern "C" {
+    /// objc/auv3.m: the borrowed principal class object.
+    fn ferritron_auv3_class() -> *mut std::ffi::c_void;
+}
 
 /// The plugin's Audio Unit v2 for `desc`, registered by the principal class.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
